@@ -1,0 +1,8 @@
+{
+  "format": "crypton-revocation/v0",
+  "fingerprint": "e00342f0e04b21ff7ff57e4eae98f8946991331591f123fa09f3820390ee6de4",
+  "reason": "superseded",
+  "revoked_at_unix": 1797860767,
+  "successor": "c34124752707fae65a651e7be88d1100343dd15220574685560df9d7466cf63b",
+  "signature": "4babdb51207a1e11ebbbccbc26025bc64330b5b4ecf991a616822535b2a43ad94bab819a41f928e4c27e2c5443bd5a4834d4b7f1c20760bc7cfc6cb819d0fe0a"
+}

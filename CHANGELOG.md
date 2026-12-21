@@ -3,6 +3,18 @@
 ## [Sin publicar]
 
 ### Añadido
+- Pruebas de propiedades del formato CRP con `proptest` (ida y vuelta, cualquier byte alterado,
+  cortes, entradas arbitrarias).
+- Fuzzing con `cargo-fuzz` (`fuzz/`): cabecera, descifrado completo, documentos de identidad y
+  revocaciones. Campaña inicial de 12,3 M ejecuciones sin fallos.
+- `tools/crypton-bench` e informe `docs/measurements/2026-12-21-windows-x86_64.md` (Argon2id,
+  rendimiento por tamaño de bloque, memoria, sobrecarga, binarios).
+- ADR-0009 (CI y dependencias) y ADR-0010 (pruebas, fuzzing y mediciones).
+- CI: fuzzing breve por objetivo y mediciones informativas en las tres plataformas.
+
+### Corregido
+- El resumen SHA-256 de la firma solo se calcula al firmar o al verificar una firma. Descifrar sin
+  firma pasa de ~135 a ~500 MiB/s.
 - Firma opcional del remitente (CU-02, ADR-0012): formato CRP 0.2 (`docs/specs/crp-v0.2.md`).
   Firma Ed25519 de cabecera y bloques; remitente y firma cifrados, visibles solo para los
   destinatarios.

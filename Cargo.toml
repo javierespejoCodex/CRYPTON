@@ -2,7 +2,8 @@
 # Etapa 1: CRYPTON Software. Ver docs/architecture/README.md para las reglas de dependencia.
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/crypton-cli", "apps/crypton-desktop"]
+members = ["crates/*", "apps/crypton-cli", "apps/crypton-desktop", "tools/crypton-bench"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -50,6 +51,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
 tempfile = "3"
+memory-stats = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive", "env"] }
 rpassword = "7"
 

@@ -1,0 +1,7 @@
+{
+  "format": "crypton-revocation/v0",
+  "fingerprint": "e00342f0e04b21ff7ff57e4eae98f8946991331591f123fa09f3820390ee6de4",
+  "reason": "compromised",
+  "revoked_at_unix": 1797860766,
+  "signature": "9754f6987b6e88e9983c77c076c0fc049574b9ae7ebaa2d3b951108d9542a7b91a299a0234eeb500896d800b9c9cc4a05d0799ade68708c5e6cc24fe07622f06"
+}

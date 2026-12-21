@@ -1,0 +1,29 @@
+# Fuzzing de CRYPTON
+
+Objetivos de [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (libFuzzer + AddressSanitizer)
+sobre todo lo que CRYPTON lee de fuentes no confiables. Estrategia: [ADR-0010](../docs/adr/0010-pruebas-y-fuzzing.md).
+
+| Objetivo | Entrada | Propiedad comprobada |
+|---|---|---|
+| `crp_header` | bytes arbitrarios | la cabecera nunca provoca pánico; si se acepta, se vuelve a leer igual |
+| `crp_decrypt` | bytes arbitrarios, con las claves de los vectores | nunca hay pánico; con esas claves solo se aceptan los dos vectores originales (aceptar otro sería una falsificación) |
+| `identity_document` | JSON arbitrario | nunca hay pánico; un documento aceptado conserva su huella al reserializarlo |
+| `revocation_record` | JSON arbitrario | nunca hay pánico; ninguna revocación sin la clave privada se acepta |
+
+El corpus semilla (`corpus/`) contiene los vectores de interoperabilidad y documentos válidos de
+una identidad de prueba.
+
+## Ejecutar
+
+```powershell
+rustup toolchain install nightly
+cargo install cargo-fuzz
+cargo +nightly fuzz run crp_decrypt -- -max_total_time=300
+```
+
+En Windows (MSVC), la carpeta de la DLL de AddressSanitizer debe estar en el `PATH`, por ejemplo
+`...\VC\Tools\MSVC\<versión>\bin\Hostx64\x64`. Si no, el proceso termina con
+`STATUS_DLL_NOT_FOUND`.
+
+Los fallos se guardan en `artifacts/<objetivo>/`. Para reproducir uno:
+`cargo +nightly fuzz run <objetivo> artifacts/<objetivo>/<archivo>`.

@@ -31,7 +31,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
 
-Pendiente para siguientes iteraciones: roles diferenciados, antigüedad máxima de revocaciones (ST-14), interfaz C ABI, *fuzzing* continuo, parte post-cuántica (D-02).
+Pendiente para siguientes iteraciones: roles diferenciados, antigüedad máxima de revocaciones (ST-14), interfaz C ABI, campañas largas de *fuzzing* y medición de cobertura, parte post-cuántica (D-02).
 Etapas 2–8 según el plan maestro.
 
 ## Compilar y probar
@@ -80,7 +80,10 @@ crates/
 apps/
   crypton-cli        interfaz de terminal (`crypton`)
   crypton-desktop    interfaz de escritorio (egui), sin lógica criptográfica
-docs/                arquitectura, ADR, especificaciones, amenazas, guía de usuario
+tools/
+  crypton-bench      mediciones de rendimiento y recursos (no forma parte del producto)
+fuzz/                objetivos de cargo-fuzz y corpus semilla (fuera del workspace)
+docs/                arquitectura, ADR, especificaciones, amenazas, guía de usuario, mediciones
 ```
 
 Las reglas de dependencia entre módulos se comprueban automáticamente
@@ -95,8 +98,12 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
   carpeta robada sin credencial (ST-01), intentos repetidos (ST-02), secretos en disco y registros
   (ST-03, ST-10), identidad revocada (ST-13), revocación falsificada.
 * **Integración**: ciclo completo entre usuarios, copia/restauración, sin salidas parciales.
-* **Interoperabilidad**: vector CRP 0.1 fijo en `crates/crypton-format/tests/vectors/`.
+* **Interoperabilidad**: vectores CRP 0.1 y 0.2 fijos en `crates/crypton-format/tests/vectors/`.
 * **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
 * **CLI**: prueba de caja negra con códigos de salida.
+* **Propiedades y fuzzing**: `proptest` sobre el formato y cuatro objetivos de `cargo-fuzz`
+  ([fuzz/README.md](fuzz/README.md)).
+* **Mediciones**: `cargo run --release -p crypton-bench`
+  ([informe](docs/measurements/2026-12-21-windows-x86_64.md)).
 * **Escritorio**: reglas de prevención de errores (destinatarios, bloqueo automático) y flujo
   completo a través del trabajador en segundo plano.

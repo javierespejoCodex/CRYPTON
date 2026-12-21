@@ -1,0 +1,51 @@
+[package]
+name = "crypton-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Espacio de trabajo propio: los objetivos se compilan con nightly y
+# sanitizadores, fuera del workspace principal (que usa la toolchain estable).
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+crypton-types = { path = "../crates/crypton-types" }
+crypton-crypto = { path = "../crates/crypton-crypto" }
+crypton-format = { path = "../crates/crypton-format" }
+crypton-identity = { path = "../crates/crypton-identity" }
+
+[[bin]]
+name = "crp_header"
+path = "fuzz_targets/crp_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crp_decrypt"
+path = "fuzz_targets/crp_decrypt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "identity_document"
+path = "fuzz_targets/identity_document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "revocation_record"
+path = "fuzz_targets/revocation_record.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

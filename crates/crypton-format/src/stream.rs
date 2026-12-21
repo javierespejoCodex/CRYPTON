@@ -228,9 +228,13 @@ pub fn encrypt<R: Read, W: Write>(
     let mut out = DigestWriter::new(output);
     let header_bytes = header.to_bytes();
     out.write_all(&header_bytes)?;
-    // Resumen de todo lo que cubre la firma: cabecera completa y bloques.
-    let mut signed_content = Sha256Stream::new();
-    signed_content.update(&header_bytes);
+    // Resumen de lo que cubre la firma; solo se calcula si se firma (SHA-256
+    // por software es más lento que ChaCha20-Poly1305 en CPU sin extensiones SHA).
+    let mut signed_content = opts.signer.as_ref().map(|_| {
+        let mut h = Sha256Stream::new();
+        h.update(&header_bytes);
+        h
+    });
 
     let cipher = AeadKey::new(keys.blocks.expose());
     let mut reader = ChunkReader::new(input, opts.block_size as usize);
@@ -240,15 +244,17 @@ pub fn encrypt<R: Read, W: Write>(
         let (chunk, last) = reader.next_chunk()?;
         let ct = cipher.seal(&block_nonce(index, last), &header.mac, chunk)?;
         out.write_all(&ct)?;
-        signed_content.update(&ct);
+        if let Some(h) = signed_content.as_mut() {
+            h.update(&ct);
+        }
         plaintext_len += chunk.len() as u64;
         index += 1;
         if last {
             break;
         }
     }
-    if let Some(sg) = &opts.signer {
-        let digest = signed_content.finalize();
+    if let (Some(sg), Some(h)) = (&opts.signer, signed_content) {
+        let digest = h.finalize();
         let sig = sg.ed25519.sign(&[DOMAIN_SIGNATURE, &digest].concat());
         let key = kdf::hkdf_sha256(cek.expose(), &salt, INFO_TRAILER);
         let trailer = aead::seal(key.expose(), &[0u8; NONCE_LEN], &header.mac, &sig)?;
@@ -311,8 +317,11 @@ pub fn decrypt<R: Read, W: Write>(
     };
 
     let mut tail = TailReader::new(input, if signer.is_some() { TRAILER_LEN } else { 0 });
-    let mut signed_content = Sha256Stream::new();
-    signed_content.update(&header.to_bytes());
+    let mut signed_content = signer.map(|_| {
+        let mut h = Sha256Stream::new();
+        h.update(&header.to_bytes());
+        h
+    });
 
     let cipher = AeadKey::new(ck.blocks.expose());
     let mut index: u64 = 0;
@@ -324,7 +333,9 @@ pub fn decrypt<R: Read, W: Write>(
             if chunk.len() < TAG_LEN {
                 return Err(Error::IntegrityFailure);
             }
-            signed_content.update(chunk);
+            if let Some(h) = signed_content.as_mut() {
+                h.update(chunk);
+            }
             let mut pt = cipher.open(&block_nonce(index, last), &header.mac, chunk)?;
             let res = output.write_all(&pt);
             plaintext_len += pt.len() as u64;
@@ -338,7 +349,7 @@ pub fn decrypt<R: Read, W: Write>(
     }
 
     // La firma se comprueba antes de dar el contenido por válido (CU-03 paso 6).
-    if let Some(sp) = &signer {
+    if let (Some(sp), Some(h)) = (&signer, signed_content) {
         let trailer = tail.into_tail();
         if trailer.len() != TRAILER_LEN {
             return Err(Error::IntegrityFailure);
@@ -347,7 +358,7 @@ pub fn decrypt<R: Read, W: Write>(
         let sig: [u8; 64] = aead::open(key.expose(), &[0u8; NONCE_LEN], &header.mac, &trailer)?
             .try_into()
             .map_err(|_| Error::IntegrityFailure)?;
-        let digest = signed_content.finalize();
+        let digest = h.finalize();
         if !ed25519::verify(
             &sp.ed25519_public,
             &[DOMAIN_SIGNATURE, &digest].concat(),

@@ -47,6 +47,17 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("crypton-testkit", &["crypton-types"][..]),
         ("crypton-cli", &["crypton-api"][..]),
         ("crypton-desktop", &["crypton-api"][..]),
+        // Herramienta de medición: puede usar el formato y las primitivas
+        // directamente para aislar costes, pero no forma parte del producto.
+        (
+            "crypton-bench",
+            &[
+                "crypton-types",
+                "crypton-crypto",
+                "crypton-format",
+                "crypton-api",
+            ][..],
+        ),
         (
             "crypton-protocol",
             &["crypton-types", "crypton-crypto", "crypton-identity"][..],

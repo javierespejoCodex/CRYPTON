@@ -1,0 +1,9 @@
+{
+  "format": "crypton-identity/v0",
+  "name": "Semilla",
+  "created_unix": 1797860766,
+  "x25519_public": "893f2232dbbb546665e514da763bb6df0229f2587336b0240b31db99325c3a57",
+  "ed25519_public": "7def54dd54921702f618b8f0a176a73089f42aa7a9593afefff9c31041519711",
+  "fingerprint": "e00342f0e04b21ff7ff57e4eae98f8946991331591f123fa09f3820390ee6de4",
+  "self_signature": "494897ed17f4c81d07eb07c9404ea8a0186305c202a295dfe768d56b5330ec5f0e541d385dfbf918902aefda4a4cbf074a9dc36ffb2c2d01e4e04333519e7b05"
+}
