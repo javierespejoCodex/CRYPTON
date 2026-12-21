@@ -1,0 +1,25 @@
+[package]
+name = "crypton-core"
+description = "Orquestación de las operaciones de alto nivel de CRYPTON: cifrar, descifrar, verificar, gestionar identidades y revocar."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+crypton-types.workspace = true
+crypton-format.workspace = true
+crypton-keystore.workspace = true
+crypton-auth.workspace = true
+crypton-identity.workspace = true
+crypton-storage.workspace = true
+crypton-platform.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+crypton-testkit.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

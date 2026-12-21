@@ -1,0 +1,18 @@
+[package]
+name = "crypton-testkit"
+description = "Utilidades de prueba de CRYPTON: datos deterministas, directorios temporales y pruebas de arquitectura."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+crypton-types.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

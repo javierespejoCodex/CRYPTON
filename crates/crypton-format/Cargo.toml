@@ -1,0 +1,16 @@
+[package]
+name = "crypton-format"
+description = "Contenedor CRP de CRYPTON: serialización, cifrado por bloques en streaming y validación estricta."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+crypton-types.workspace = true
+crypton-crypto.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

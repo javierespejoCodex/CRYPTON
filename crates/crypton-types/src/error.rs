@@ -1,0 +1,94 @@
+//! Errores tipados (RNF-13): mensajes no ambiguos y sin material secreto.
+
+/// Resultado con el error de CRYPTON por defecto.
+pub type Result<T, E = Error> = core::result::Result<T, E>;
+
+/// Errores de CRYPTON.
+///
+/// Ningún mensaje incluye claves, credenciales ni contenido en claro (RF-09,
+/// RNF-05). Los fallos de autenticación no distinguen qué factor falló (CU-07 2a)
+/// y el descifrado no revela para quién está cifrado un contenedor (CU-03 4a).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error("autenticación fallida: credencial incorrecta")]
+    AuthenticationFailed,
+
+    #[error("acceso bloqueado temporalmente por intentos fallidos; vuelve a intentarlo en {retry_after_secs} s")]
+    Locked { retry_after_secs: u64 },
+
+    #[error("la sesión está bloqueada; vuelve a autenticarte")]
+    SessionLocked,
+
+    #[error("ninguna identidad local activa puede abrir este contenedor")]
+    NotRecipient,
+
+    #[error(
+        "fallo de integridad o autenticidad: el contenedor está alterado, truncado o corrupto"
+    )]
+    IntegrityFailure,
+
+    #[error("versión de formato CRP no soportada: {major}.{minor}")]
+    UnsupportedVersion { major: u8, minor: u8 },
+
+    #[error("suite criptográfica no soportada: 0x{0:04x}")]
+    UnsupportedSuite(u16),
+
+    #[error("contenedor malformado: {0}")]
+    Malformed(&'static str),
+
+    #[error("operación fuera de política: {0}")]
+    Policy(String),
+
+    #[error("la identidad {0} está revocada")]
+    IdentityRevoked(String),
+
+    #[error("identidad no encontrada: {0}")]
+    IdentityNotFound(String),
+
+    #[error("la referencia «{0}» coincide con varias identidades; usa una huella más larga")]
+    AmbiguousIdentity(String),
+
+    #[error("documento de identidad o de revocación no válido: {0}")]
+    InvalidDocument(String),
+
+    #[error("ya existe un almacén de claves en {0}")]
+    KeystoreExists(String),
+
+    #[error("no hay almacén de claves en {0}; ejecuta `crypton init`")]
+    KeystoreNotFound(String),
+
+    #[error("datos persistentes dañados o no válidos: {0}")]
+    Corrupt(String),
+
+    #[error("el archivo de destino ya existe: {0} (usa --force para sobrescribir)")]
+    OutputExists(String),
+
+    #[error("error criptográfico interno: {0}")]
+    Crypto(&'static str),
+
+    #[error("error de entrada/salida: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl Error {
+    /// Indica si el error procede de una verificación de integridad o de formato
+    /// (el contenido no es fiable).
+    pub fn is_integrity(&self) -> bool {
+        matches!(
+            self,
+            Error::IntegrityFailure
+                | Error::Malformed(_)
+                | Error::UnsupportedVersion { .. }
+                | Error::UnsupportedSuite(_)
+        )
+    }
+
+    /// Indica si el error procede de la autenticación del usuario.
+    pub fn is_authentication(&self) -> bool {
+        matches!(
+            self,
+            Error::AuthenticationFailed | Error::Locked { .. } | Error::SessionLocked
+        )
+    }
+}

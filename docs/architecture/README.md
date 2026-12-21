@@ -1,0 +1,72 @@
+# Arquitectura de CRYPTON 0.1
+
+## Capas
+
+```
+apps/crypton-cli ──▶ crypton-api ──▶ crypton-core
+                                         │
+          ┌──────────┬───────────┬───────┼──────────┬─────────────┐
+          ▼          ▼           ▼       ▼          ▼             ▼
+   crypton-format crypton-auth crypton-identity crypton-storage crypton-platform
+          │          │           │          │          │
+          │          ▼           │          │          │
+          │   crypton-keystore ──┴──────────┘          │
+          ▼          │                                 │
+   crypton-crypto ◀──┘                                 │
+          │                                            │
+          └─────────────▶ crypton-types ◀──────────────┘
+```
+
+Regla principal: **la interfaz nunca contiene lógica criptográfica.** La CLI solo conoce
+`crypton-api`; `crypton-crypto` es la única puerta a las bibliotecas criptográficas.
+
+## Dependencias permitidas
+
+Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/architecture.rs`.
+
+| Módulo | Puede depender de |
+|---|---|
+| crypton-types | — |
+| crypton-crypto | types |
+| crypton-format | types, crypto |
+| crypton-platform | types |
+| crypton-storage | types, platform |
+| crypton-identity | types, crypto |
+| crypton-keystore | types, crypto, storage, identity |
+| crypton-auth | types, crypto, keystore |
+| crypton-core | types, format, keystore, auth, identity, storage, **platform** (ver ADR-0002) |
+| crypton-api | core |
+| crypton-cli / crypton-desktop | api |
+| crypton-guardian (futuro) | types, update, platform — **nunca** keystore ni core |
+
+## Flujo de cifrado (CU-01)
+
+1. `core` autentica (CU-07) con la política de intentos de `auth`.
+2. Resuelve destinatarios entre identidades propias y contactos; rechaza revocados.
+3. `storage` crea un temporal en el directorio de destino.
+4. `format` genera CEK y sal, envuelve la CEK por destinatario, autentica la cabecera y cifra por
+   bloques en streaming.
+5. `storage` sincroniza y renombra de forma atómica. Ante cualquier error, el temporal se borra.
+
+## Flujo de descifrado (CU-03)
+
+1. Autenticación (CU-07); se desbloquean solo las claves de identidades propias **activas**.
+2. `format` valida la cabecera, localiza la entrada, desenvuelve la CEK y verifica el HMAC.
+3. Cada bloque se autentica antes de escribirse en un temporal; tras el bloque final, `storage`
+   publica el resultado. Un fallo en cualquier punto descarta el temporal.
+
+## Datos en disco (directorio de datos)
+
+| Archivo | Contenido | Secretos |
+|---|---|---|
+| `keystore.json` | parámetros Argon2id y sal, bloque de comprobación, identidades propias con claves privadas **selladas** | solo sellados |
+| `contacts.json` | documentos públicos de terceros y su estado | no |
+| `auth-state.json` | contador de intentos y fin de bloqueo | no |
+| `events.log` | eventos JSONL: hora, operación, resultado, huella corta | no |
+
+Ubicación: `--home`, `CRYPTON_HOME`, o por perfil (`%APPDATA%\CRYPTON`, `~/.local/share/crypton`,
+o `crypton-data/` junto al ejecutable en el perfil portable).
+
+## Decisiones
+
+Ver `docs/adr/`.

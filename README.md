@@ -1,0 +1,94 @@
+# CRYPTON
+
+Plataforma criptográfica modular, portable y *offline-first*.
+**Versión 0.1.0 — prototipo de la etapa 1 (CRYPTON Software).**
+
+> **No es un producto certificado.** No está autorizado para tratar información clasificada, no
+> protege frente a un equipo anfitrión comprometido, análisis físico, canales laterales ni coerción,
+> y su formato y parámetros son *provisionales* (decisiones D-01…D-10 abiertas). No lo uses todavía
+> con datos reales. Ver [límites](docs/threat-model/README.md).
+
+Autor y titular: Javier Espejo Sánchez — BITCRAFT Research Division.
+Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAFT-CRYPTON-MT-001 v2.0).
+
+## Qué hace esta versión
+
+| Función | Caso de uso | Requisitos |
+|---|---|---|
+| Crear el almacén de claves protegido por credencial (Argon2id) | CU-07 | RF-03 |
+| Aprovisionar identidades (X25519 + Ed25519, documento autofirmado) | CU-09 | RF-01 |
+| Importar identidades de terceros y comprobar su autofirma | — | RF-02 |
+| Cifrar un archivo para uno o varios destinatarios (contenedor CRP) | CU-01 | RF-02 |
+| Descifrar solo tras autenticar y verificar todo el contenedor | CU-03, CU-04 | RF-03, RF-04 |
+| Verificar un contenedor sin escribir su contenido | CU-04 | RF-04 |
+| Ver metadatos públicos sin credencial | CU-06 | RF-05 |
+| Revocar una identidad y distribuir la revocación offline | CU-10 | RF-08 |
+| Bloqueo por intentos con espera creciente | CU-07 | RF-07, ST-02 |
+| Copia de seguridad y restauración del almacén | CU-15 | RF-16 |
+| Registro de eventos sin secretos | — | RF-09 |
+| Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
+
+Pendiente para siguientes iteraciones: aplicación de escritorio (RF-19, la CLI ya usa la API
+estable), firma opcional de contenedores (CU-02), rotación de credencial, roles diferenciados,
+interfaz C ABI, *fuzzing* continuo, parte post-cuántica (D-02). Etapas 2–8 según el plan maestro.
+
+## Compilar y probar
+
+Requisitos: Rust estable (≥ 1.80). En Windows, las herramientas de compilación de MSVC.
+
+```powershell
+cargo test --workspace
+cargo build --release
+```
+
+El binario queda en `target/release/crypton(.exe)`.
+
+## Uso rápido
+
+```powershell
+crypton init                                   # crea el almacén y pide una credencial
+crypton identity create --name "Ana"
+crypton identity export Ana -o ana.cid.json    # entrégalo a quien vaya a cifrarte archivos
+crypton contact import luis.cid.json           # identidad pública de otra persona
+crypton encrypt informe.pdf --to Luis --to Ana # → informe.pdf.crp
+crypton inspect informe.pdf.crp                # metadatos públicos, sin credencial
+crypton decrypt informe.pdf.crp                # → informe.pdf (solo si todo verifica)
+```
+
+Guía completa: [docs/user-guide](docs/user-guide/README.md).
+
+## Estructura
+
+```
+crates/
+  crypton-types      tipos, errores, secretos, perfiles (sin E/S)
+  crypton-crypto     adaptadores de primitivas (única puerta a las bibliotecas criptográficas)
+  crypton-format     contenedor CRP 0.1: cabecera, cifrado por bloques en streaming
+  crypton-platform   rutas por perfil, reloj, detección de plataforma
+  crypton-storage    escritura atómica, temporales, JSON, registro de eventos
+  crypton-identity   identidades, documentos firmados, huellas, revocación
+  crypton-keystore   custodia y sellado de claves, contactos, copia de seguridad
+  crypton-auth       política de intentos y máquina de estados de sesión
+  crypton-core       orquestación de los casos de uso
+  crypton-api        API estable para las interfaces
+  crypton-testkit    utilidades de prueba y prueba de arquitectura
+apps/
+  crypton-cli        interfaz de terminal (`crypton`)
+docs/                arquitectura, ADR, especificaciones, amenazas, guía de usuario
+```
+
+Las reglas de dependencia entre módulos se comprueban automáticamente
+(`crates/crypton-testkit/tests/architecture.rs`). Ver [arquitectura](docs/architecture/README.md).
+
+## Pruebas incluidas
+
+* **KAT**: ChaCha20-Poly1305 (RFC 8439), HKDF (RFC 5869), HMAC/SHA-256 (RFC 4231), X25519 (RFC 7748),
+  Ed25519 (RFC 8032), Argon2id (RFC 9106).
+* **Negativas / seguridad**: mutación de cada bit de la cabecera (ST-06), truncado (ST-07),
+  reordenación/duplicado/eliminación de bloques (ST-08), sustitución entre contenedores (ST-09),
+  carpeta robada sin credencial (ST-01), intentos repetidos (ST-02), secretos en disco y registros
+  (ST-03, ST-10), identidad revocada (ST-13), revocación falsificada.
+* **Integración**: ciclo completo entre usuarios, copia/restauración, sin salidas parciales.
+* **Interoperabilidad**: vector CRP 0.1 fijo en `crates/crypton-format/tests/vectors/`.
+* **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
+* **CLI**: prueba de caja negra con códigos de salida.

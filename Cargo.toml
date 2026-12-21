@@ -1,0 +1,64 @@
+# CRYPTON — workspace (ADR-0001, ADR-0002)
+# Etapa 1: CRYPTON Software. Ver docs/architecture/README.md para las reglas de dependencia.
+[workspace]
+resolver = "2"
+members = ["crates/*", "apps/crypton-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+authors = ["Javier Espejo Sánchez"]
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+print_stdout = "warn"
+
+[workspace.dependencies]
+# Módulos internos
+crypton-types = { path = "crates/crypton-types" }
+crypton-crypto = { path = "crates/crypton-crypto" }
+crypton-format = { path = "crates/crypton-format" }
+crypton-platform = { path = "crates/crypton-platform" }
+crypton-storage = { path = "crates/crypton-storage" }
+crypton-identity = { path = "crates/crypton-identity" }
+crypton-keystore = { path = "crates/crypton-keystore" }
+crypton-auth = { path = "crates/crypton-auth" }
+crypton-core = { path = "crates/crypton-core" }
+crypton-api = { path = "crates/crypton-api" }
+crypton-testkit = { path = "crates/crypton-testkit" }
+
+# Criptografía (candidatas RustCrypto / dalek; selección provisional, D-01 / ADR-0004)
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+argon2 = "0.5"
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = "1"
+
+# Utilidades
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+tempfile = "3"
+clap = { version = "4", features = ["derive", "env"] }
+rpassword = "7"
+
+# Argon2id y ChaCha20 son muy lentos sin optimizar: las dependencias se
+# compilan optimizadas también en desarrollo para que las pruebas sean ágiles.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

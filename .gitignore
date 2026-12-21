@@ -1,0 +1,5 @@
+/target
+**/*.rs.bk
+# Datos locales de pruebas manuales: nunca al repositorio
+crypton-data/
+*.backup.json

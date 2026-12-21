@@ -1,0 +1,149 @@
+//! Parámetros y perfiles de ejecución (RF-14, RNF-07).
+//!
+//! Las diferencias entre plataformas se declaran aquí, en un único lugar, y no
+//! mediante código condicional disperso.
+
+use core::fmt;
+use core::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Result};
+
+/// Parámetros de Argon2id (decisión pendiente D-09: valores provisionales).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Argon2Params {
+    pub m_cost_kib: u32,
+    pub t_cost: u32,
+    pub p_cost: u32,
+}
+
+impl Argon2Params {
+    pub const MIN_M_COST_KIB: u32 = 8 * 1024;
+    pub const MAX_M_COST_KIB: u32 = 4 * 1024 * 1024;
+    pub const MAX_T_COST: u32 = 64;
+    pub const MAX_P_COST: u32 = 16;
+
+    /// Rechaza parámetros débiles o abusivos (por ejemplo, un almacén
+    /// manipulado que pida 1 TiB de memoria).
+    pub fn validate(&self) -> Result<()> {
+        let ok = (Self::MIN_M_COST_KIB..=Self::MAX_M_COST_KIB).contains(&self.m_cost_kib)
+            && (1..=Self::MAX_T_COST).contains(&self.t_cost)
+            && (1..=Self::MAX_P_COST).contains(&self.p_cost);
+        if ok {
+            Ok(())
+        } else {
+            Err(Error::Policy(format!(
+                "parámetros de Argon2id fuera de política: m={} KiB, t={}, p={}",
+                self.m_cost_kib, self.t_cost, self.p_cost
+            )))
+        }
+    }
+}
+
+/// Perfil de ejecución.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Profile {
+    /// Ordenador con instalación local.
+    Desktop,
+    /// Ejecución desde USB sin instalación (etapa 2: datos junto al ejecutable).
+    Portable,
+    /// Microcontrolador / dispositivo propio (etapas 6-7; no disponible aún).
+    Embedded,
+    /// Equipos con pocos recursos: parámetros mínimos aceptables.
+    Minimal,
+}
+
+impl Profile {
+    pub const ALL: [Profile; 4] = [
+        Profile::Desktop,
+        Profile::Portable,
+        Profile::Embedded,
+        Profile::Minimal,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Desktop => "desktop",
+            Profile::Portable => "portable",
+            Profile::Embedded => "embedded",
+            Profile::Minimal => "minimal",
+        }
+    }
+
+    /// ¿Está disponible este perfil en la versión actual?
+    pub fn is_supported(self) -> bool {
+        !matches!(self, Profile::Embedded)
+    }
+
+    /// Parámetros de derivación desde credencial (provisionales, D-09).
+    pub fn argon2(self) -> Argon2Params {
+        match self {
+            Profile::Desktop | Profile::Portable => Argon2Params {
+                m_cost_kib: 64 * 1024,
+                t_cost: 3,
+                p_cost: 1,
+            },
+            // Mínimo recomendado por OWASP para Argon2id.
+            Profile::Embedded | Profile::Minimal => Argon2Params {
+                m_cost_kib: 19 * 1024,
+                t_cost: 2,
+                p_cost: 1,
+            },
+        }
+    }
+
+    /// Tamaño de bloque CRP por defecto (provisional, D-10).
+    pub fn default_block_size(self) -> u32 {
+        match self {
+            Profile::Desktop | Profile::Portable => 64 * 1024,
+            Profile::Minimal => 16 * 1024,
+            Profile::Embedded => 4 * 1024,
+        }
+    }
+}
+
+impl fmt::Display for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Profile {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Profile::ALL
+            .into_iter()
+            .find(|p| p.name().eq_ignore_ascii_case(s.trim()))
+            .ok_or_else(|| {
+                Error::Policy(format!(
+                    "perfil desconocido «{s}» (desktop, portable, embedded, minimal)"
+                ))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_params_are_within_policy() {
+        for p in Profile::ALL {
+            p.argon2().validate().unwrap();
+            assert_eq!(p.name().parse::<Profile>().unwrap(), p);
+        }
+    }
+
+    #[test]
+    fn abusive_params_rejected() {
+        let p = Argon2Params {
+            m_cost_kib: u32::MAX,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        assert!(p.validate().is_err());
+    }
+}

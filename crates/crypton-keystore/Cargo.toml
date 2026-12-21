@@ -1,0 +1,23 @@
+[package]
+name = "crypton-keystore"
+description = "Custodia de claves de CRYPTON: envoltura con Argon2id, desbloqueo, contactos, revocación y copia de seguridad."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+crypton-types.workspace = true
+crypton-crypto.workspace = true
+crypton-storage.workspace = true
+crypton-identity.workspace = true
+serde.workspace = true
+hex.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

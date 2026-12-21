@@ -1,0 +1,4 @@
+# Finales de línea LF en el repositorio para todas las plataformas.
+* text=auto eol=lf
+# Los vectores de prueba binarios no deben sufrir conversión de fin de línea.
+*.crp binary

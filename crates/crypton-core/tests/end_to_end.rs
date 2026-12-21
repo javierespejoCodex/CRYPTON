@@ -1,0 +1,389 @@
+//! Pruebas de integración de extremo a extremo (IT, ST) sobre `crypton-core`.
+//! Cubren los criterios de aceptación mínimos del prototipo (memoria técnica §15).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crypton_core::{Crypton, Error, Profile, RevocationReason};
+use crypton_testkit::{credential, dir_contains, sample_data, tempdir, TempDir, PLAINTEXT_MARKER};
+
+const ALICE_CRED: &str = "alice-credencial-1";
+const BOB_CRED: &str = "bob-credencial-22";
+
+struct User {
+    _dir: TempDir,
+    home: PathBuf,
+    work: PathBuf,
+    cred: &'static str,
+    c: Crypton,
+}
+
+impl User {
+    fn new(name: &str, cred: &'static str) -> Self {
+        let dir = tempdir().unwrap();
+        let home = dir.path().join("home");
+        let work = dir.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        let mut c = Crypton::init(&home, Profile::Minimal, &credential(cred)).unwrap();
+        c.create_identity(&credential(cred), name).unwrap();
+        Self {
+            _dir: dir,
+            home,
+            work,
+            cred,
+            c,
+        }
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.work.join(name)
+    }
+
+    fn encrypt(&self, input: &Path, output: &Path, to: &[&str]) -> Result<(), Error> {
+        let to: Vec<String> = to.iter().map(|s| s.to_string()).collect();
+        self.c
+            .encrypt_file(&credential(self.cred), input, output, &to, false)
+            .map(|_| ())
+    }
+
+    fn decrypt(&self, input: &Path, output: &Path) -> Result<Vec<u8>, Error> {
+        self.c
+            .decrypt_file(&credential(self.cred), input, output, false)?;
+        Ok(fs::read(output).unwrap())
+    }
+
+    fn export(&self, selector: &str) -> String {
+        self.c.export_identity(selector).unwrap()
+    }
+}
+
+fn no_temp_leftovers(dir: &Path) {
+    let left: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".crypton-"))
+        .collect();
+    assert!(left.is_empty(), "temporales sin borrar: {left:?}");
+}
+
+/// Alice y Bob intercambian identidades; Alice cifra para ambos.
+fn exchange() -> (User, User, PathBuf, Vec<u8>) {
+    let mut alice = User::new("Alice", ALICE_CRED);
+    let mut bob = User::new("Bob", BOB_CRED);
+    alice.c.import_contact(&bob.export("Bob")).unwrap();
+    bob.c.import_contact(&alice.export("Alice")).unwrap();
+
+    let data = sample_data(200_000, 42); // varios bloques de 16 KiB
+    let plain = alice.file("informe.pdf");
+    fs::write(&plain, &data).unwrap();
+    let ct = alice.file("informe.pdf.crp");
+    alice.encrypt(&plain, &ct, &["Bob", "Alice"]).unwrap();
+    let shared = bob.file("informe.pdf.crp");
+    fs::copy(&ct, &shared).unwrap(); // transporte offline (RF-06)
+    (alice, bob, shared, data)
+}
+
+#[test]
+fn acceptance_1_encrypt_decrypt_without_loss() {
+    let (alice, bob, ct, data) = exchange();
+    assert_eq!(bob.decrypt(&ct, &bob.file("informe.pdf")).unwrap(), data);
+    assert_eq!(
+        alice
+            .decrypt(&alice.file("informe.pdf.crp"), &alice.file("copia.pdf"))
+            .unwrap(),
+        data
+    );
+
+    let v = bob.c.verify_file(&credential(BOB_CRED), &ct).unwrap();
+    assert_eq!(v.plaintext_len, data.len() as u64);
+    assert_eq!(v.recipient.name, "Bob");
+}
+
+#[test]
+fn empty_file_roundtrip() {
+    let alice = User::new("Alice", ALICE_CRED);
+    let p = alice.file("vacio.txt");
+    fs::write(&p, b"").unwrap();
+    alice
+        .encrypt(&p, &alice.file("vacio.crp"), &["Alice"])
+        .unwrap();
+    assert_eq!(
+        alice
+            .decrypt(&alice.file("vacio.crp"), &alice.file("vacio.out"))
+            .unwrap(),
+        b""
+    );
+}
+
+#[test]
+fn acceptance_2_tampering_rejected_and_nothing_written() {
+    let (_alice, bob, ct, _) = exchange();
+    let mut bytes = fs::read(&ct).unwrap();
+    let mid = bytes.len() / 2;
+    bytes[mid] ^= 0x01;
+    let bad = bob.file("alterado.crp");
+    fs::write(&bad, &bytes).unwrap();
+
+    let out = bob.file("alterado.pdf");
+    let err = bob.decrypt(&bad, &out).unwrap_err();
+    assert!(matches!(err, Error::IntegrityFailure), "{err}");
+    assert!(!out.exists(), "no debe quedar contenido parcial");
+    no_temp_leftovers(&bob.work);
+    assert!(bob.c.verify_file(&credential(BOB_CRED), &bad).is_err());
+
+    // Truncado en un límite de bloque.
+    let bytes = fs::read(&ct).unwrap();
+    let hdr = 16 + 2 * 96 + 16 + 4 + 32;
+    fs::write(&bad, &bytes[..hdr + 16 * 1024 + 16]).unwrap();
+    assert!(bob.decrypt(&bad, &out).is_err());
+    assert!(!out.exists());
+    no_temp_leftovers(&bob.work);
+}
+
+#[test]
+fn acceptance_3_wrong_credential_and_lockout() {
+    let (_alice, bob, ct, _) = exchange();
+    let out = bob.file("x.pdf");
+    let wrong = credential("no-es-la-buena");
+    for _ in 0..3 {
+        let e = bob.c.decrypt_file(&wrong, &ct, &out, false).unwrap_err();
+        assert!(matches!(e, Error::AuthenticationFailed));
+        assert!(!e.to_string().contains("no-es-la-buena"));
+    }
+    // ST-02: bloqueo aunque ahora la credencial sea correcta.
+    let e = bob
+        .c
+        .decrypt_file(&credential(BOB_CRED), &ct, &out, false)
+        .unwrap_err();
+    assert!(matches!(e, Error::Locked { .. }), "{e}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn acceptance_4_no_secrets_on_disk_or_logs() {
+    let (alice, bob, ct, _) = exchange();
+    bob.decrypt(&ct, &bob.file("informe.pdf")).unwrap();
+    let _ = bob.c.decrypt_file(
+        &credential("credencial-erronea"),
+        &ct,
+        &bob.file("y"),
+        false,
+    );
+    // ST-03 / ST-10: ni credenciales ni contenido en claro en el directorio de datos.
+    for (home, cred) in [(&alice.home, ALICE_CRED), (&bob.home, BOB_CRED)] {
+        assert!(
+            dir_contains(home, cred.as_bytes()).is_empty(),
+            "credencial en disco"
+        );
+        assert!(dir_contains(home, b"credencial-erronea").is_empty());
+        assert!(
+            dir_contains(home, PLAINTEXT_MARKER).is_empty(),
+            "plaintext en disco"
+        );
+    }
+    // El contenedor tampoco contiene el claro.
+    assert!(dir_contains(&alice.work, PLAINTEXT_MARKER)
+        .iter()
+        .all(|p| !p.to_string_lossy().ends_with(".crp")));
+    // Hay registro de eventos y no contiene rutas ni nombres de archivo.
+    let log = fs::read_to_string(bob.c.event_log_path()).unwrap();
+    assert!(log.contains("\"op\":\"decrypt\""));
+    assert!(!log.contains("informe"));
+}
+
+#[test]
+fn acceptance_5_malformed_and_unsupported_detected() {
+    let (_alice, bob, ct, _) = exchange();
+    let out = bob.file("z.pdf");
+    let bad = bob.file("bad.crp");
+
+    let mut b = fs::read(&ct).unwrap();
+    b[4] = 7; // versión mayor desconocida
+    fs::write(&bad, &b).unwrap();
+    assert!(matches!(
+        bob.decrypt(&bad, &out),
+        Err(Error::UnsupportedVersion { major: 7, .. })
+    ));
+    assert!(matches!(
+        Crypton::inspect_file(&bad, None),
+        Err(Error::UnsupportedVersion { .. })
+    ));
+
+    fs::write(&bad, b"esto no es un contenedor").unwrap();
+    assert!(matches!(bob.decrypt(&bad, &out), Err(Error::Malformed(_))));
+    assert!(!out.exists());
+}
+
+#[test]
+fn not_a_recipient() {
+    let (_alice, _bob, ct, _) = exchange();
+    let carol = User::new("Carol", "carol-credencial");
+    let local = carol.file("c.crp");
+    fs::copy(&ct, &local).unwrap();
+    let out = carol.file("c.pdf");
+    assert!(matches!(
+        carol.decrypt(&local, &out),
+        Err(Error::NotRecipient)
+    ));
+    assert!(!out.exists());
+    no_temp_leftovers(&carol.work);
+}
+
+#[test]
+fn st01_copied_home_without_credential_is_useless() {
+    let (_alice, bob, ct, _) = exchange();
+    // El atacante copia el directorio de datos completo de Bob.
+    let stolen = tempdir().unwrap();
+    for e in fs::read_dir(&bob.home).unwrap().flatten() {
+        fs::copy(e.path(), stolen.path().join(e.file_name())).unwrap();
+    }
+    let thief = Crypton::open(stolen.path()).unwrap();
+    for guess in ["12345678", "password", "bob"] {
+        assert!(thief
+            .decrypt_file(&credential(guess), &ct, &stolen.path().join("o"), false)
+            .is_err());
+    }
+}
+
+#[test]
+fn inspect_shows_public_metadata_only() {
+    let (_alice, bob, ct, _) = exchange();
+    let r = Crypton::inspect_file(&ct, Some(&bob.c)).unwrap();
+    assert_eq!(r.info.version, (0, 1));
+    assert_eq!(r.recipients.len(), 2);
+    let names: Vec<_> = r
+        .recipients
+        .iter()
+        .filter_map(|(_, id)| id.as_ref().map(|i| i.name.clone()))
+        .collect();
+    assert_eq!(names, vec!["Bob", "Alice"]);
+    // Sin keystore también funciona, sin nombres.
+    let r = Crypton::inspect_file(&ct, None).unwrap();
+    assert!(r.recipients.iter().all(|(_, id)| id.is_none()));
+}
+
+#[test]
+fn st13_revoked_identity_cannot_operate() {
+    let (alice, mut bob, ct, _) = exchange();
+    let mut alice = alice;
+    let record = bob
+        .c
+        .revoke_identity(&credential(BOB_CRED), "Bob", RevocationReason::Compromised)
+        .unwrap();
+
+    // Bob ya no puede descifrar con su identidad revocada.
+    assert!(matches!(
+        bob.decrypt(&ct, &bob.file("r.pdf")),
+        Err(Error::NotRecipient)
+    ));
+    // Revocar dos veces: estado absorbente.
+    assert!(bob
+        .c
+        .revoke_identity(&credential(BOB_CRED), "Bob", RevocationReason::Retired)
+        .is_err());
+
+    // Alice recibe el registro (offline) y deja de poder cifrar para Bob.
+    let id = alice.c.import_revocation(&record).unwrap();
+    assert!(!id.trust.is_active());
+    let p = alice.file("nuevo.txt");
+    fs::write(&p, b"hola").unwrap();
+    assert!(matches!(
+        alice.encrypt(&p, &alice.file("nuevo.crp"), &["Bob"]),
+        Err(Error::IdentityRevoked(_))
+    ));
+    assert!(!alice.file("nuevo.crp").exists());
+
+    // Reimportar el documento de Bob no lo reactiva.
+    let doc = bob.export("Bob");
+    assert!(matches!(
+        alice.c.import_contact(&doc),
+        Err(Error::IdentityRevoked(_))
+    ));
+
+    // Bob se reaprovisiona con una identidad nueva y distinta.
+    let nueva = bob.c.create_identity(&credential(BOB_CRED), "Bob").unwrap();
+    assert!(nueva.trust.is_active());
+    alice
+        .c
+        .import_contact(&bob.export(&nueva.fingerprint.to_hex()))
+        .unwrap();
+    assert!(matches!(
+        alice.c.resolve("Bob"),
+        Err(Error::AmbiguousIdentity(_))
+    ));
+    alice
+        .encrypt(
+            &p,
+            &alice.file("nuevo.crp"),
+            &[&nueva.fingerprint.to_hex()[..16]],
+        )
+        .unwrap();
+}
+
+#[test]
+fn forged_revocation_rejected() {
+    let (mut alice, bob, _, _) = exchange();
+    // Mallory firma una revocación con su propia clave y la hace pasar por la de Bob.
+    let mut mallory = User::new("Mallory", "mallory-credencial");
+    let own = mallory
+        .c
+        .revoke_identity(
+            &credential("mallory-credencial"),
+            "Mallory",
+            RevocationReason::Compromised,
+        )
+        .unwrap();
+    let mut rec: serde_json::Value = serde_json::from_str(&own).unwrap();
+    let bob_fp = bob.c.resolve("Bob").unwrap().fingerprint.to_hex();
+    rec["fingerprint"] = bob_fp.into();
+    assert!(alice.c.import_revocation(&rec.to_string()).is_err());
+    assert!(alice.c.resolve("Bob").unwrap().trust.is_active());
+}
+
+#[test]
+fn tampered_identity_document_rejected() {
+    let alice = User::new("Alice", ALICE_CRED);
+    let mut bob = User::new("Bob", BOB_CRED);
+    let mut doc: serde_json::Value = serde_json::from_str(&alice.export("Alice")).unwrap();
+    doc["name"] = "Alicia (verificada)".into();
+    assert!(matches!(
+        bob.c.import_contact(&doc.to_string()),
+        Err(Error::InvalidDocument(_))
+    ));
+}
+
+#[test]
+fn backup_and_restore() {
+    let (_alice, bob, ct, data) = exchange();
+    let backup = bob.file("bob.backup.json");
+    bob.c.backup(&credential(BOB_CRED), &backup, false).unwrap();
+    assert!(dir_contains(&bob.work, BOB_CRED.as_bytes()).is_empty());
+
+    let new_home = tempdir().unwrap();
+    let home = new_home.path().join("h");
+    assert!(Crypton::restore(&home, &backup, &credential("otra-credencial")).is_err());
+    assert!(!Crypton::exists(&home));
+    let restored = Crypton::restore(&home, &backup, &credential(BOB_CRED)).unwrap();
+    let out = new_home.path().join("out.pdf");
+    restored
+        .decrypt_file(&credential(BOB_CRED), &ct, &out, false)
+        .unwrap();
+    assert_eq!(fs::read(&out).unwrap(), data);
+}
+
+#[test]
+fn output_not_overwritten_without_force() {
+    let (_alice, bob, ct, data) = exchange();
+    let out = bob.file("existente.pdf");
+    fs::write(&out, b"no tocar").unwrap();
+    assert!(matches!(
+        bob.decrypt(&ct, &out),
+        Err(Error::OutputExists(_))
+    ));
+    assert_eq!(fs::read(&out).unwrap(), b"no tocar");
+    bob.c
+        .decrypt_file(&credential(BOB_CRED), &ct, &out, true)
+        .unwrap();
+    assert_eq!(fs::read(&out).unwrap(), data);
+}
