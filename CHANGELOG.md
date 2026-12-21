@@ -1,6 +1,22 @@
 # Changelog
 
-## [Sin publicar]
+## [1.0.0] — 2026-12-21
+
+Primera versión entregable.
+
+### Cambiado
+- **Interfaz 1.0**: identidad visual propia (cabecera azul marino con la marca, barra lateral
+  con iconos, paneles con sombra y acento, banda de marca en las pantallas de acceso).
+- **Adaptable al tamaño de la ventana**: la barra lateral se pliega a iconos por debajo de
+  820 px, la cabecera omite textos accesorios y todo el contenido se desplaza en vez de
+  recortarse (también las pantallas de acceso).
+- Sin anotaciones internas en la interfaz ni en la CLI (códigos de requisitos y decisiones,
+  «prototipo», «etapa 2»). El aviso de que no es un producto certificado sigue en la pantalla
+  de acceso, en Configuración › Acerca de y en la ayuda de la CLI.
+- La sección Comunicaciones (sin funciones) deja de mostrarse; los atajos pasan a Ctrl+1…7.
+- Versión del espacio de trabajo: 1.0.0.
+
+## [Sin publicar antes de 1.0.0]
 
 ### Añadido
 - **Nueva interfaz de escritorio** según la especificación de UI/UX (`docs/ui/README.md`):

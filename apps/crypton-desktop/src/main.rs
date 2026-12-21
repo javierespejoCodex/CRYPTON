@@ -71,7 +71,7 @@ fn main() -> eframe::Result<()> {
     });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("CRYPTON — prototipo, no certificado")
+            .with_title("CRYPTON")
             .with_inner_size([900.0, 620.0])
             .with_min_inner_size([680.0, 440.0]),
         ..Default::default()

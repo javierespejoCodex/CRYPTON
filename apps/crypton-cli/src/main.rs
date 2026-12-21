@@ -21,9 +21,9 @@ use crypton_api::{
 #[command(
     name = "crypton",
     version,
-    about = "CRYPTON — cifrado autenticado de archivos, offline (prototipo, etapa 2)",
+    about = "CRYPTON — cifrado autenticado de archivos, sin conexión",
     long_about = "CRYPTON — cifrado autenticado de archivos para uno o varios destinatarios, sin conexión.\n\
-                  Prototipo de investigación (etapa 2, medio portable): no es un producto certificado. Ver docs/user-guide."
+                  No es un producto homologado ni certificado. Ver docs/user-guide."
 )]
 struct Cli {
     /// Directorio de datos (keystore, contactos, registro). Por defecto depende del perfil.
@@ -885,7 +885,7 @@ fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Info => {
             let p = PlatformInfo::detect();
             println!(
-                "CRYPTON {} (API {API_VERSION}) — prototipo etapa 2, no certificado",
+                "CRYPTON {} (API {API_VERSION}) — no certificado",
                 env!("CARGO_PKG_VERSION")
             );
             println!(

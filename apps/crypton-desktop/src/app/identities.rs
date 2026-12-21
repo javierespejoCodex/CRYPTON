@@ -192,7 +192,7 @@ impl CryptonApp {
                                 if id.local {
                                     if ui
                                         .small_button("Renovar…")
-                                        .on_hover_text("Rotación: la sustituye por una identidad nueva avalada por esta (CU-15)")
+                                        .on_hover_text("Rotación: la sustituye por una identidad nueva avalada por esta")
                                         .clicked()
                                     {
                                         rotate = Some(RotateDialog {

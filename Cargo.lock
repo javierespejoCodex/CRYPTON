@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-api"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-core",
  "crypton-platform",
@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-auth"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-keystore",
  "crypton-types",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-bench"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-api",
  "crypton-crypto",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "crypton-api",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-auth",
  "crypton-format",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-crypto"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-api",
  "eframe",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-format"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-crypto",
  "crypton-types",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-identity"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-crypto",
  "crypton-types",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-keystore"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-crypto",
  "crypton-identity",
@@ -1031,14 +1031,14 @@ dependencies = [
 
 [[package]]
 name = "crypton-platform"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-types",
 ]
 
 [[package]]
 name = "crypton-release"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "crypton-types",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-storage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-platform",
  "crypton-types",
@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-testkit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-types",
  "serde_json",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-types"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "serde",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-update"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crypton-crypto",
  "crypton-platform",

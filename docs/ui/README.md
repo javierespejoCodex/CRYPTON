@@ -12,14 +12,16 @@ Código: `apps/crypton-desktop/src/theme.rs` (identidad visual y componentes),
 
 ## 1. Principios de diseño
 
-1. **Herramienta de ingeniería sobria.** Sin estética «hacker», sin escudos ni candados
-   luminosos y sin animaciones decorativas (las animaciones de egui están desactivadas).
+1. **Herramienta de ingeniería sobria, con identidad propia.** Sin estética «hacker», sin
+   efectos luminosos y sin animaciones decorativas (las animaciones de egui están
+   desactivadas). La marca es un escudo plano con cerradura, dibujado en verde azulado.
 2. **No prometer más de lo comprobado.** No hay un indicador único de «sistema seguro». Cada
    componente (sistema, sesión, identidad, integridad, servicios) tiene su propio estado.
-3. **Sin funciones inventadas.** Lo que no existe (Comunicaciones, asistente con IA) se
-   rotula como futuro y no tiene botones operativos.
-4. **Prototipo de aprendizaje.** El pie lo recuerda siempre: no es un producto certificado ni
-   homologado.
+3. **Sin funciones inventadas.** Lo que no existe (Comunicaciones, asistente con IA) no se
+   muestra en la versión 1.0.
+4. **Sin anotaciones internas.** La interfaz no muestra códigos de requisitos ni de decisiones
+   (CU, ST, D-…). Que no es un producto certificado ni homologado se dice en la pantalla de
+   acceso («Úsalo solo en equipos de confianza») y en Configuración › Acerca de.
 5. **La interfaz no decide la seguridad.** Solo evita errores del usuario (RNF-14); el núcleo
    vuelve a autorizar y verificar cada operación.
 
@@ -42,10 +44,15 @@ Colores funcionales, siempre con **símbolo y texto** (no dependen solo del colo
 | Error, bloqueo o crítico | ✖ | rojo `#B71C1C` |
 | Información | ℹ | azul `#1F5FA8` |
 
-Tipografía: la sans-serif de egui (Ubuntu-Light / Noto) a 13 px; títulos a 17 px; huellas y
-rutas en monoespaciada. Bordes de 1 px y esquinas de 3–4 px. Diseño compacto: ventana inicial de
-900 × 620 (mínimo 680 × 440), barra lateral de 150 px y pocos paneles por pantalla, para que
-CRYPTON ocupe poco junto a otras ventanas. El tamaño del texto se puede ampliar en
+Tonos de marca: azul marino oscuro `#0E1D38` (barra lateral), `#223D6A` (elemento
+seleccionado) y gris azulado `#A9B6C8` (texto secundario sobre azul).
+
+Tipografía: la sans-serif de egui (Ubuntu-Light / Noto) a 13 px; títulos de pantalla a 19 px
+con un filete verde azulado; huellas y rutas en monoespaciada. Paneles blancos con esquinas de
+6 px, sombra suave y un acento verde azulado junto al título. Diseño compacto y adaptable:
+ventana inicial de 900 × 620 (mínimo 680 × 440); por debajo de 820 px de ancho la barra
+lateral se pliega a iconos, la cabecera omite los textos accesorios y el contenido se desplaza
+en lugar de recortarse. El tamaño del texto se puede ampliar en
 Configuración (100 %, 115 %, 130 %).
 
 La ruta del almacén solo se muestra en Configuración › Acerca de; la pantalla de acceso
@@ -54,11 +61,12 @@ identidad).
 
 ## 3. Navegación
 
-Barra lateral fija a la izquierda (azul marino) con las secciones numeradas; la activa en
-verde azulado. Cabecera con: nombre y versión, **estado de la sesión**, cuenta y rol,
-**integridad del software**, perfil, cuenta atrás del bloqueo automático y el botón
-**Bloquear sesión**. Pie con la operación en curso, el último mensaje (el historial al pasar
-el ratón) y el aviso de prototipo y de plataforma no declarada.
+Barra lateral a la izquierda (azul marino oscuro) con un icono y el nombre de cada sección; la
+activa resaltada con una barra verde azulada. Cabecera azul marino con: marca, **estado de la
+sesión**, cuenta y rol, **integridad del software**, cuenta atrás del bloqueo automático y el
+botón **Bloquear**. Pie con la operación en curso, el último mensaje (el historial al pasar el
+ratón), la versión y, si procede, el aviso de plataforma no soportada. Las pantallas de acceso
+muestran una banda de marca sobre el formulario.
 
 Las secciones que el rol no puede usar **no se muestran** (ADR-0013):
 
@@ -68,7 +76,6 @@ Las secciones que el rol no puede usar **no se muestran** (ADR-0013):
 | Cifrar / Descifrar | ✔ | ✔ | — |
 | Contenedores | ✔ | ✔ | ✔ (solo metadatos) |
 | Identidades | consulta | ✔ | — |
-| Comunicaciones | fase 3 | fase 3 | fase 3 |
 | Guardian | ✔ | ✔ | ✔ |
 | Configuración | ✔ | ✔ + cuentas, copias, revocación | ✔ |
 
@@ -82,7 +89,7 @@ Con almacén ──► Sesión bloqueada ──► Autenticando ──► Inicio
 Software del medio no íntegro ──► Pantalla de bloqueo + reparación
 Sesión activa:
   1 Inicio  2 Cifrar  3 Descifrar  4 Contenedores  5 Identidades
-  6 Comunicaciones  7 Guardian  8 Configuración
+  6 Guardian  7 Configuración
   Diálogos: Revocar, Renovar identidad, Reparar software, selector de archivos
 ```
 
@@ -112,8 +119,6 @@ nunca se muestra; la *confianza* es el estado (activa, revocada, sustituida, ava
 la *identidad activa* (la que firma por defecto). Administrador: aprovisionar, importar
 contactos, *Renovar…* (rotación, CU-15), *Certificado…*, *Revocar…* y eliminar contactos.
 Las huellas completas se muestran y los nombres repetidos se marcan.
-
-**Comunicaciones.** Solo informa de que es la fase 3 y de lo que incluirá. Sin botones.
 
 **Guardian.** *Estado de los componentes* (software, sesión, almacén, revocación,
 plataforma); *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones* generadas por
@@ -197,7 +202,7 @@ porque no dependen del estado de la aplicación.
 ## 11. Accesibilidad
 
 * Estados con símbolo y texto, no solo color; contraste de texto oscuro sobre fondo claro.
-* Teclado: Ctrl+1…Ctrl+8 (secciones), Ctrl+L (bloquear), Esc (cerrar diálogo), Tab y
+* Teclado: Ctrl+1…Ctrl+7 (secciones), Ctrl+L (bloquear), Esc (cerrar diálogo), Tab y
   Mayús+Tab (recorrer controles), Intro y Espacio (activar); Intro desbloquea.
 * Tamaño de texto ampliable; textos de ayuda al pasar el ratón; jerarquía estable (las
   secciones no cambian de sitio).
@@ -211,7 +216,7 @@ porque no dependen del estado de la aplicación.
 | Arrastrar archivos, atajos, tamaño de texto | Actual |
 | Cancelar una operación a mitad | Futuro: la API no lo expone |
 | Restaurar copia desde la interfaz | Futuro: hoy con la CLI (`crypton restore`) |
-| Comunicaciones | Futuro (fase 3) |
+| Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
 | Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
 | Interfaz Portable separada | Futuro: hoy la misma app detecta el medio |
 | Tema oscuro | No previsto |

@@ -16,6 +16,12 @@ pub const GREY: Color32 = Color32::from_rgb(0xD9, 0xDE, 0xE5);
 pub const INK: Color32 = Color32::from_rgb(0x30, 0x38, 0x44);
 pub const WHITE: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 pub const MUTED: Color32 = Color32::from_rgb(0x6B, 0x74, 0x80);
+/// Fondo de la barra lateral y de las cabeceras de marca.
+pub const NAVY_DARK: Color32 = Color32::from_rgb(0x0E, 0x1D, 0x38);
+/// Elemento seleccionado o resaltado sobre fondo azul marino.
+pub const NAVY_SOFT: Color32 = Color32::from_rgb(0x22, 0x3D, 0x6A);
+/// Texto secundario sobre fondo azul marino.
+pub const ON_NAVY_MUTED: Color32 = Color32::from_rgb(0xA9, 0xB6, 0xC8);
 
 // Colores funcionales (significado fijo).
 pub const OK: Color32 = Color32::from_rgb(0x2E, 0x7D, 0x32);
@@ -92,8 +98,13 @@ pub fn apply(ctx: &egui::Context) {
         v.panel_fill = PAPER;
         v.window_fill = WHITE;
         v.window_stroke = Stroke::new(1.0, GREY);
-        v.window_corner_radius = CornerRadius::same(4);
-        v.window_shadow = egui::epaint::Shadow::NONE;
+        v.window_corner_radius = CornerRadius::same(6);
+        v.window_shadow = egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 16,
+            spread: 0,
+            color: Color32::from_black_alpha(40),
+        };
         v.popup_shadow = egui::epaint::Shadow::NONE;
         v.menu_corner_radius = CornerRadius::same(3);
         v.extreme_bg_color = WHITE;
@@ -119,7 +130,7 @@ pub fn apply(ctx: &egui::Context) {
             wv.weak_bg_fill = fill;
             wv.bg_stroke = Stroke::new(1.0, stroke);
             wv.fg_stroke = Stroke::new(1.0, INK);
-            wv.corner_radius = CornerRadius::same(3);
+            wv.corner_radius = CornerRadius::same(4);
             wv.expansion = 0.0;
         }
     });
@@ -129,11 +140,40 @@ pub fn apply(ctx: &egui::Context) {
 
 /// Título de pantalla con una línea de contexto.
 pub fn screen_title(ui: &mut Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).heading().color(NAVY).strong());
+    ui.label(RichText::new(title).size(19.0).color(NAVY).strong());
+    // Filete de acento bajo el título.
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 3.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(1), TEAL);
     if !subtitle.is_empty() {
         ui.label(RichText::new(subtitle).small().color(MUTED));
     }
-    ui.add_space(4.0);
+    ui.add_space(6.0);
+}
+
+/// Marca de CRYPTON: escudo con cerradura, dibujado (sin imágenes externas).
+pub fn logo(ui: &mut Ui, size: f32, fill: Color32, hole: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = |x: f32, y: f32| rect.min + egui::vec2(x * size, y * size);
+    let painter = ui.painter();
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            p(0.5, 0.04),
+            p(0.9, 0.18),
+            p(0.88, 0.52),
+            p(0.5, 0.96),
+            p(0.12, 0.52),
+            p(0.1, 0.18),
+        ],
+        fill,
+        Stroke::NONE,
+    ));
+    painter.circle_filled(p(0.5, 0.42), 0.11 * size, hole);
+    painter.add(egui::Shape::convex_polygon(
+        vec![p(0.45, 0.45), p(0.55, 0.45), p(0.58, 0.7), p(0.42, 0.7)],
+        hole,
+        Stroke::NONE,
+    ));
+    resp
 }
 
 /// Panel delimitado con título.
@@ -141,19 +181,30 @@ pub fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(WHITE)
         .stroke(Stroke::new(1.0, GREY))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(8))
+        .corner_radius(CornerRadius::same(6))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 1],
+            blur: 4,
+            spread: 0,
+            color: Color32::from_black_alpha(18),
+        })
+        .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.spacing_mut().item_spacing.y = 4.0;
             if !title.is_empty() {
-                ui.label(
-                    RichText::new(title.to_uppercase())
-                        .small()
-                        .strong()
-                        .color(NAVY),
-                );
-                ui.add_space(1.0);
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(3.0, 13.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, CornerRadius::same(1), TEAL);
+                    ui.label(
+                        RichText::new(title.to_uppercase())
+                            .small()
+                            .strong()
+                            .color(NAVY),
+                    );
+                });
+                ui.add_space(2.0);
             }
             add(ui)
         })

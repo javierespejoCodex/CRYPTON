@@ -1,6 +1,6 @@
 # Guía de uso de CRYPTON 0.1 (etapa 2)
 
-> Prototipo de investigación. Lee antes los [límites](../threat-model/README.md).
+> Versión 1.0. No es un producto certificado: lee antes los [límites](../threat-model/README.md).
 
 ## 1. Primer uso
 
@@ -218,7 +218,7 @@ Usa el mismo directorio de datos que la CLI. Al abrirla:
 
 La interfaz sigue la especificación de `docs/ui/README.md`: una barra lateral con secciones,
 una cabecera con el estado de la sesión y de la integridad del software, y un pie con el último
-mensaje y el aviso de prototipo. Las secciones que tu rol no puede usar no aparecen (el operador
+mensaje y la versión. Si la ventana es estrecha, la barra lateral se pliega a iconos. Las secciones que tu rol no puede usar no aparecen (el operador
 solo ve Inicio, Contenedores, Guardian y Configuración).
 
 * **Inicio**: estado del sistema, de la sesión, de la identidad activa, de la integridad del
@@ -238,14 +238,13 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   propias, importar contactos y revocaciones, exportar el documento público, **Renovar…**
   (rotación), **Certificado…** (revocación anticipada) y **Revocar…** (pide escribir el
   nombre). La clave privada nunca se muestra.
-* **Comunicaciones**: fase 3 del plan; solo informa, no tiene funciones activas.
 * **Guardian**: estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
   fijas, no IA), alertas de la sesión y recuperación controlada (reparar el software del medio,
   aplicar listas de revocación).
 * **Configuración**: tamaño del texto, credencial, archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
-Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
+Teclado: **Ctrl+1…Ctrl+7** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
 un diálogo de confirmación y **Tab** recorre los controles.
 
 La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**. Al bloquearse

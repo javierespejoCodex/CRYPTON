@@ -1,4 +1,4 @@
-//! Inicio (especificación § 5) y Comunicaciones (§ 4.6, fase futura).
+//! Inicio (especificación § 5).
 //!
 //! Inicio separa sistema, sesión, identidad activa, integridad y servicios:
 //! no hay un indicador único de «sistema seguro».
@@ -178,7 +178,6 @@ impl CryptonApp {
                     Section::Decrypt,
                     Section::Containers,
                     Section::Identities,
-                    Section::Communications,
                     Section::Guardian,
                 ] {
                     let (lvl, text) = match self.availability(s) {
@@ -189,41 +188,11 @@ impl CryptonApp {
                         Availability::NotForRole => {
                             (Level::Info, format!("{} (no para tu rol)", s.label()))
                         }
-                        Availability::Future(p) => (Level::Info, format!("{} ({p})", s.label())),
                     };
                     theme::badge(ui, lvl, &text);
                     ui.add_space(2.0);
                 }
             });
-        });
-    }
-
-    pub(super) fn communications_screen(&mut self, ui: &mut egui::Ui) {
-        theme::screen_title(
-            ui,
-            "Comunicaciones",
-            "Intercambio de mensajes entre identidades autorizadas (CRYPTON Communications).",
-        );
-        theme::notice(
-            ui,
-            Level::Info,
-            "Esta sección pertenece a la fase 3 del plan y todavía no está disponible. No hay ninguna función de mensajería activa en esta versión.",
-        );
-        ui.add_space(4.0);
-        theme::card(ui, "Qué incluirá", |ui| {
-            for line in [
-                "Identificación y autenticación de destinatarios.",
-                "Sesiones y mensajería con confirmación de entrega.",
-                "Revocación y funcionamiento sin conexión.",
-                "Estudio de HPKE y MLS antes de fijar el protocolo (decisión D-05).",
-            ] {
-                ui.label(format!("•  {line}"));
-            }
-            ui.add_space(4.0);
-            theme::hint(
-                ui,
-                "Hoy, para enviar información a otra identidad: cifra el archivo en «Cifrar» y entrega el contenedor .crp por el medio que prefieras.",
-            );
         });
     }
 }

@@ -89,19 +89,17 @@ pub enum Section {
     Decrypt,
     Containers,
     Identities,
-    Communications,
     Guardian,
     Settings,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 7] = [
         Section::Home,
         Section::Encrypt,
         Section::Decrypt,
         Section::Containers,
         Section::Identities,
-        Section::Communications,
         Section::Guardian,
         Section::Settings,
     ];
@@ -113,9 +111,21 @@ impl Section {
             Section::Decrypt => "Descifrar",
             Section::Containers => "Contenedores",
             Section::Identities => "Identidades",
-            Section::Communications => "Comunicaciones",
             Section::Guardian => "Guardian",
             Section::Settings => "Configuración",
+        }
+    }
+
+    /// Icono de la barra lateral (también visible con la barra plegada).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Section::Home => "🏠",
+            Section::Encrypt => "🔒",
+            Section::Decrypt => "🔓",
+            Section::Containers => "📦",
+            Section::Identities => "👤",
+            Section::Guardian => "🛡",
+            Section::Settings => "⚙",
         }
     }
 
@@ -135,13 +145,10 @@ pub enum Availability {
     ReadOnly,
     /// El rol no puede usarla.
     NotForRole,
-    /// Pertenece a una fase futura del plan: no se simula.
-    Future(&'static str),
 }
 
 pub fn availability(section: Section, role: Role) -> Availability {
     match section {
-        Section::Communications => Availability::Future("Fase 3"),
         Section::Encrypt | Section::Decrypt if !role.has_key_access() => Availability::NotForRole,
         Section::Identities => match role {
             Role::Admin => Availability::Available,
@@ -367,10 +374,6 @@ mod tests {
         for s in Section::ALL {
             assert_eq!(Section::ALL[s.number() - 1], s);
         }
-        assert_eq!(
-            availability(Section::Communications, Role::Admin),
-            Future("Fase 3")
-        );
         assert_eq!(availability(Section::Encrypt, Role::Operator), NotForRole);
         assert_eq!(availability(Section::Encrypt, Role::User), Available);
         assert_eq!(availability(Section::Identities, Role::User), ReadOnly);

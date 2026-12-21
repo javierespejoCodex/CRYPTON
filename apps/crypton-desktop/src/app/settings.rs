@@ -59,7 +59,7 @@ impl CryptonApp {
             theme::kv_grid(ui, "shortcuts", |ui| {
                 theme::kv(
                     ui,
-                    "Ctrl+1 … Ctrl+8",
+                    "Ctrl+1 … Ctrl+7",
                     "ir a cada sección de la barra lateral",
                 );
                 theme::kv(ui, "Ctrl+L", "bloquear la sesión");
@@ -509,7 +509,7 @@ impl CryptonApp {
             });
             theme::hint(
                 ui,
-                "Proyecto personal de aprendizaje, hecho con ayuda de IA. No es un producto homologado ni certificado. Licencia de uso reservado (archivo LICENSE).",
+                "No es un producto homologado ni certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro. Licencia de uso reservado (archivo LICENSE).",
             );
         });
     }

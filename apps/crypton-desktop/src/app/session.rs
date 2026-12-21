@@ -10,17 +10,74 @@ use crate::theme::{self, Level};
 use crate::worker::Job;
 
 /// Ancho de la tarjeta central de las pantallas de acceso.
-const ACCESS_WIDTH: f32 = 400.0;
+const ACCESS_WIDTH: f32 = 420.0;
+
+/// Tarjeta de acceso: banda de marca en azul marino y formulario debajo.
+fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    use egui::{CornerRadius, Frame, Margin, Stroke};
+    let top = CornerRadius {
+        nw: 8,
+        ne: 8,
+        sw: 0,
+        se: 0,
+    };
+    let bottom = CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw: 8,
+        se: 8,
+    };
+    ui.spacing_mut().item_spacing.y = 0.0;
+    Frame::new()
+        .fill(theme::NAVY)
+        .corner_radius(top)
+        .inner_margin(Margin::symmetric(20, 16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                theme::logo(ui, 40.0, theme::TEAL, theme::NAVY);
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("CRYPTON")
+                            .size(22.0)
+                            .strong()
+                            .color(theme::WHITE),
+                    );
+                    ui.label(
+                        RichText::new("Cifrado de archivos sin conexión")
+                            .color(theme::ON_NAVY_MUTED),
+                    );
+                });
+            });
+        });
+    Frame::new()
+        .fill(theme::WHITE)
+        .stroke(Stroke::new(1.0, theme::GREY))
+        .corner_radius(bottom)
+        .inner_margin(Margin::symmetric(20, 16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
+        });
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new("Úsalo solo en equipos de confianza.")
+            .small()
+            .color(theme::MUTED),
+    );
+}
 
 impl CryptonApp {
     pub(super) fn init_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
-            theme::card(ui, "Primer uso", |ui| {
+            access_card(ui, |ui| {
                 ui.label(RichText::new("Crear el almacén de claves").heading().color(theme::NAVY));
                 theme::kv_grid(ui, "init-kv", |ui| {
-                    theme::kv(ui, "Directorio de datos", self.home.display().to_string());
+                    theme::kv(ui, "Carpeta de datos", self.home.display().to_string());
                 });
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
@@ -31,7 +88,7 @@ impl CryptonApp {
                 });
                 theme::hint(
                     ui,
-                    "El perfil fija el coste de Argon2id y el tamaño de bloque (provisional, D-09/D-10).",
+                    "El perfil ajusta la protección de la credencial y el tamaño de bloque al tipo de equipo.",
                 );
                 ui.add_space(3.0);
                 theme::password_field(
@@ -73,7 +130,7 @@ impl CryptonApp {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
-            theme::card(ui, "Sesión bloqueada", |ui| {
+            access_card(ui, |ui| {
                 ui.label(RichText::new("Iniciar sesión").heading().color(theme::NAVY));
                 ui.add_space(2.0);
                 if self.safe_error {

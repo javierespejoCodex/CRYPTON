@@ -653,32 +653,39 @@ impl CryptonApp {
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
+        // Con poco ancho se omiten los textos accesorios: nunca se recorta.
+        let narrow = ui.available_width() < 640.0;
         ui.horizontal(|ui| {
+            theme::logo(ui, 22.0, theme::TEAL, theme::NAVY_DARK);
             ui.label(
                 RichText::new("CRYPTON")
                     .size(15.0)
                     .strong()
-                    .color(theme::NAVY),
+                    .color(theme::WHITE),
             )
             .on_hover_text(format!("Versión {}", env!("CARGO_PKG_VERSION")));
-            ui.separator();
+            ui.add_space(8.0);
             let (lvl, text) = self.session_status();
             theme::badge(ui, lvl, &text);
-            if let (Some(me), true) = (&self.me, self.active()) {
-                ui.label(RichText::new(format!("{} · {}", me.name, me.role)).color(theme::INK))
-                    .on_hover_text("Cuenta y rol de la sesión");
+            if let (Some(me), true, false) = (&self.me, self.active(), narrow) {
+                ui.label(
+                    RichText::new(format!("{} · {}", me.name, me.role)).color(theme::ON_NAVY_MUTED),
+                )
+                .on_hover_text("Cuenta y rol de la sesión");
             }
-            ui.separator();
             let (lvl, text) = self.integrity_status();
-            ui.label(RichText::new("Software").small().color(theme::MUTED));
+            if !narrow {
+                ui.add_space(6.0);
+                ui.label(RichText::new("Software").small().color(theme::ON_NAVY_MUTED));
+            }
             theme::badge(ui, lvl, text);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
                     let left = logic::seconds_to_autolock(last_activity, now_unix());
                     if ui
-                        .add(theme::primary("Bloquear"))
+                        .add(theme::primary("🔒 Bloquear"))
                         .on_hover_text(
-                            "Bloquear sesión (Ctrl+L). Oculta la información y exige autenticarse de nuevo (CU-08)",
+                            "Bloquear la sesión (Ctrl+L): oculta la información y exige volver a autenticarse.",
                         )
                         .clicked()
                     {
@@ -687,7 +694,7 @@ impl CryptonApp {
                         ui.label(
                             RichText::new(format!("{}:{:02}", left / 60, left % 60))
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::ON_NAVY_MUTED),
                         )
                         .on_hover_text("Tiempo hasta el bloqueo automático por inactividad");
                     }
@@ -698,24 +705,23 @@ impl CryptonApp {
 
     fn footer(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            // SC-04: aviso permanente; no se presenta como producto certificado.
-            let mut warning = "⚠ Prototipo no certificado".to_owned();
-            if !self.platform.declared {
-                warning.push_str(" · plataforma no declarada");
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(warning).small().color(theme::WARN))
+                ui.label(
+                    RichText::new(format!("CRYPTON {}", env!("CARGO_PKG_VERSION")))
+                        .small()
+                        .color(theme::MUTED),
+                );
+                if !self.platform.declared {
+                    ui.label(
+                        RichText::new("⚠ Plataforma no soportada")
+                            .small()
+                            .color(theme::WARN),
+                    )
                     .on_hover_text(format!(
-                        "Prototipo de aprendizaje, no certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro.{}",
-                        if self.platform.declared {
-                            String::new()
-                        } else {
-                            format!(
-                                "\nPlataforma {} / {} no declarada: sin garantías.",
-                                self.platform.os, self.platform.arch
-                            )
-                        }
+                        "{} / {} no figura entre las plataformas soportadas: sin garantías.",
+                        self.platform.os, self.platform.arch
                     ));
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some(label) = self.worker.busy() {
                         ui.spinner();
@@ -738,7 +744,7 @@ impl CryptonApp {
                             );
                         }
                         None => {
-                            ui.label(RichText::new("Sin mensajes").color(theme::MUTED));
+                            ui.label(RichText::new("Listo").color(theme::MUTED));
                         }
                     }
                 });
@@ -746,53 +752,66 @@ impl CryptonApp {
         });
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
+    /// Barra lateral. Plegada (`compact`) solo muestra los iconos.
+    fn sidebar(&mut self, ui: &mut egui::Ui, compact: bool) {
+        ui.add_space(8.0);
         for s in Section::ALL {
             let avail = self.availability(s);
             if avail == Availability::NotForRole {
                 continue;
             }
             let selected = self.section == s;
-            let (fg, note) = match avail {
-                Availability::Future(phase) => (theme::GREY.gamma_multiply(0.7), Some(phase)),
-                _ if selected => (theme::WHITE, None),
-                _ => (theme::GREY, None),
-            };
-            let mut text = RichText::new(format!("{}  {}", s.number(), s.label()))
-                .size(13.5)
-                .color(fg);
+            let size = egui::vec2(ui.available_width(), 30.0);
+            let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+            let painter = ui.painter();
             if selected {
-                text = text.strong();
-            }
-            let button = egui::Button::new(text)
-                .fill(if selected {
-                    theme::TEAL
-                } else {
-                    egui::Color32::TRANSPARENT
-                })
-                .stroke(egui::Stroke::NONE)
-                .min_size(egui::vec2(ui.available_width(), 25.0));
-            let resp = ui.add(button).on_hover_text(match avail {
-                Availability::Future(phase) => {
-                    format!(
-                        "{phase} del plan: todavía no disponible. Ctrl+{}",
-                        s.number()
-                    )
-                }
-                Availability::ReadOnly => format!("Solo consulta para tu rol. Ctrl+{}", s.number()),
-                _ => format!("Ctrl+{}", s.number()),
-            });
-            if let Some(phase) = note {
-                ui.label(
-                    RichText::new(format!("      {phase}"))
-                        .small()
-                        .color(theme::GREY.gamma_multiply(0.6)),
+                painter.rect_filled(rect, egui::CornerRadius::same(4), theme::NAVY_SOFT);
+                let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
+                painter.rect_filled(bar, egui::CornerRadius::same(1), theme::TEAL);
+            } else if resp.hovered() {
+                painter.rect_filled(
+                    rect,
+                    egui::CornerRadius::same(4),
+                    theme::NAVY_SOFT.gamma_multiply(0.5),
                 );
             }
+            let fg = if selected {
+                theme::WHITE
+            } else {
+                theme::ON_NAVY_MUTED
+            };
+            let icon_pos = if compact {
+                rect.center()
+            } else {
+                egui::pos2(rect.left() + 20.0, rect.center().y)
+            };
+            painter.text(
+                icon_pos,
+                egui::Align2::CENTER_CENTER,
+                s.icon(),
+                egui::FontId::proportional(15.0),
+                fg,
+            );
+            if !compact {
+                painter.text(
+                    egui::pos2(rect.left() + 38.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    s.label(),
+                    egui::FontId::proportional(13.5),
+                    fg,
+                );
+            }
+            let tip = match avail {
+                Availability::ReadOnly => {
+                    format!("{} · solo consulta · Ctrl+{}", s.label(), s.number())
+                }
+                _ => format!("{} · Ctrl+{}", s.label(), s.number()),
+            };
+            let resp = resp.on_hover_text(tip);
             if resp.clicked() {
                 self.section = s;
             }
+            ui.add_space(2.0);
         }
     }
 
@@ -814,7 +833,6 @@ impl CryptonApp {
             Key::Num5,
             Key::Num6,
             Key::Num7,
-            Key::Num8,
         ];
         for (k, s) in keys.into_iter().zip(Section::ALL) {
             if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, k)))
@@ -1065,19 +1083,21 @@ impl eframe::App for CryptonApp {
         self.dropped_file(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
 
+        // Ancho lógico de la ventana: por debajo de este umbral la barra
+        // lateral se pliega a iconos para no recortar el contenido.
+        let compact = ui.available_width() < 820.0;
         egui::Panel::top("header")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::WHITE)
-                    .inner_margin(egui::Margin::symmetric(10, 4))
-                    .stroke(egui::Stroke::new(1.0, theme::GREY)),
+                    .fill(theme::NAVY)
+                    .inner_margin(egui::Margin::symmetric(12, 7)),
             )
             .show(ui, |ui| self.header(ui));
         egui::Panel::bottom("footer")
             .frame(
                 egui::Frame::new()
                     .fill(theme::WHITE)
-                    .inner_margin(egui::Margin::symmetric(10, 2))
+                    .inner_margin(egui::Margin::symmetric(12, 3))
                     .stroke(egui::Stroke::new(1.0, theme::GREY)),
             )
             .show(ui, |ui| self.footer(ui));
@@ -1086,57 +1106,58 @@ impl eframe::App for CryptonApp {
         if self.active() && !blocked {
             egui::Panel::left("nav")
                 .resizable(false)
-                .exact_size(150.0)
+                .exact_size(if compact { 48.0 } else { 172.0 })
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::NAVY)
-                        .inner_margin(egui::Margin::symmetric(6, 2)),
+                        .fill(theme::NAVY_DARK)
+                        .inner_margin(egui::Margin::symmetric(6, 4)),
                 )
-                .show(ui, |ui| self.sidebar(ui));
+                .show(ui, |ui| self.sidebar(ui, compact));
         }
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(theme::PAPER)
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
+                    .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ui, |ui| {
-                if let Startup::Blocked(r) = &self.startup {
-                    let r = r.clone();
-                    self.blocked_screen(ui, &r);
-                } else if !self.has_keystore {
-                    self.init_screen(ui);
-                } else if !self.active() {
-                    self.unlock_screen(ui);
-                } else {
-                    if matches!(self.availability(self.section), Availability::NotForRole) {
-                        self.section = Section::Home;
-                    }
-                    let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-                    if hovering {
-                        theme::notice(
-                            ui,
-                            Level::Info,
-                            "Suelta el archivo para usarlo en esta sección.",
-                        );
-                    }
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_max_width(820.0);
+                // Todo el contenido se desplaza: con la ventana pequeña aparecen
+                // barras de desplazamiento en lugar de recortarse.
+                let width = ui.available_width().min(860.0);
+                if self.active() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+                    theme::notice(
+                        ui,
+                        Level::Info,
+                        "Suelta el archivo para usarlo en esta sección.",
+                    );
+                }
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_max_width(width);
+                        if let Startup::Blocked(r) = &self.startup {
+                            let r = r.clone();
+                            self.blocked_screen(ui, &r);
+                        } else if !self.has_keystore {
+                            self.init_screen(ui);
+                        } else if !self.active() {
+                            self.unlock_screen(ui);
+                        } else {
+                            if matches!(self.availability(self.section), Availability::NotForRole) {
+                                self.section = Section::Home;
+                            }
                             match self.section {
                                 Section::Home => self.home_screen(ui),
                                 Section::Encrypt => self.encrypt_screen(ui),
                                 Section::Decrypt => self.decrypt_screen(ui),
                                 Section::Containers => self.containers_screen(ui),
                                 Section::Identities => self.identities_screen(ui),
-                                Section::Communications => self.communications_screen(ui),
                                 Section::Guardian => self.guardian_screen(ui),
                                 Section::Settings => self.settings_screen(ui),
                             }
-                        });
-                }
+                        }
+                    });
             });
 
         if self.active() {

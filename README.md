@@ -1,7 +1,7 @@
 # CRYPTON
 
 Plataforma criptográfica modular, portable y *offline-first*.
-**Versión 0.1.0 — prototipo de las etapas 1 (CRYPTON Software) y 2 (CRYPTON USB Portable).**
+**Versión 1.0.0 — primera versión entregable de las etapas 1 (CRYPTON Software) y 2 (CRYPTON USB Portable).**
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no
 > protege frente a un equipo anfitrión comprometido, análisis físico, canales laterales ni coerción,
