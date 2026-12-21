@@ -79,6 +79,9 @@
   y mediciones.
 
 ### Corregido
+- CI: `cargo-deny` aceptaba mal las dependencias internas por ruta y fallaba por
+  RUSTSEC-2026-0620 (curve25519-dalek, solo backend AVX-512 con nightly: no se usa; el fuzzing
+  fija el backend serie); el script de empaquetado de Linux no era ejecutable.
 - El resumen SHA-256 de la firma solo se calcula al firmar o al verificar una firma. Descifrar sin
   firma pasa de ~135 a ~500 MiB/s.
 

@@ -20,8 +20,12 @@ una identidad de prueba.
 ```powershell
 rustup toolchain install nightly
 cargo install cargo-fuzz
+$env:RUSTFLAGS = '--cfg curve25519_dalek_backend="serial"'   # ver RUSTSEC-2026-0620
 cargo +nightly fuzz run crp_decrypt -- -max_total_time=300
 ```
+
+Con nightly, `curve25519-dalek` 4 puede elegir en tiempo de ejecución el backend AVX-512, que
+tiene un fallo conocido (RUSTSEC-2026-0620); por eso se fija el backend serie.
 
 En Windows (MSVC), la carpeta de la DLL de AddressSanitizer debe estar en el `PATH`, por ejemplo
 `...\VC\Tools\MSVC\<versión>\bin\Hostx64\x64`. Si no, el proceso termina con

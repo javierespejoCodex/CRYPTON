@@ -14,7 +14,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -32,7 +32,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Dependencias de sistema de la interfaz (Linux)
         if: runner.os == 'Linux'
@@ -43,7 +43,7 @@ jobs:
     # Windows ARM64: compilación cruzada (ejecución cuando haya hardware).
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc
@@ -59,7 +59,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Dependencias de sistema de la interfaz (Linux)
         if: runner.os == 'Linux'
@@ -73,13 +73,13 @@ jobs:
         shell: pwsh
       - name: Empaquetar (Linux)
         if: runner.os == 'Linux'
-        run: ./scripts/package-portable.sh "${{ runner.temp }}/ci-release.key" "${{ runner.temp }}/CRYPTON"
+        run: bash ./scripts/package-portable.sh "${{ runner.temp }}/ci-release.key" "${{ runner.temp }}/CRYPTON"
         shell: bash
 
   dependencies:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   fuzz:
@@ -90,10 +90,14 @@ jobs:
       matrix:
         target: [crp_header, crp_decrypt, identity_document, revocation_record, revocation_list, release_manifest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo install cargo-fuzz --locked
       - run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=120 -rss_limit_mb=2048
+        env:
+          # Con nightly, curve25519-dalek 4 podría elegir el backend AVX-512
+          # (RUSTSEC-2026-0620): se fija el backend serie.
+          RUSTFLAGS: --cfg curve25519_dalek_backend="serial"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -109,7 +113,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo run --release --locked -p crypton-bench -- --quick > mediciones.md
       - uses: actions/upload-artifact@v4
