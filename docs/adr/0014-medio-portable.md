@@ -1,6 +1,7 @@
 # ADR-0014: Medio portable con manifiesto firmado, anti-rollback y segundo factor por archivo
-Estado: propuesta
+Estado: aceptada
 Fecha: 2026-12-21
+Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
 ## Contexto
 La etapa 2 (CRYPTON USB Portable, memoria cap. 11) pide:

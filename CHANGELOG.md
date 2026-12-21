@@ -3,7 +3,7 @@
 ## [Sin publicar]
 
 ### Añadido
-- **Etapa 2, CRYPTON USB Portable** (ADR-0014, `docs/specs/portable-v1.md`, `docs/etapas/etapa-2.md`):
+- **Etapa 2, CRYPTON USB Portable** (ADR-0014, aceptado; `docs/specs/portable-v1.md`, `docs/etapas/etapa-2.md`):
   - Medio portable detectado por `CRYPTON.portable`: perfil portable y datos en el propio medio,
     sin escribir en el anfitrión (RNF-15).
   - Módulo `crypton-update`: manifiesto firmado con Ed25519, verificación de integridad,
