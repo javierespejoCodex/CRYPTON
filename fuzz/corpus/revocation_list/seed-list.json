@@ -1,0 +1,14 @@
+{
+  "format": "crypton-revocation-list/v0",
+  "issuer": "75193ff721e2cc7a4baf25cd89fc767f729f4ead90520754eb604045789f4da8",
+  "issued_at_unix": 1797875083,
+  "sequence": 1,
+  "entries": [
+    {
+      "fingerprint": "02dc4ebd3b5873febe29a8c84ddd3774a04993a8ed3794157d9082aa8811781d",
+      "reason": "compromised",
+      "revoked_at_unix": 1797875083
+    }
+  ],
+  "signature": "2721bbbcb054efe86da1be1156bcfc50167da42ebb03d216a519d5453ea706b4a89dccf9107047c31e60e6a1c1210742ee4dc1cf3f16015f67ee5872cb5a9f02"
+}

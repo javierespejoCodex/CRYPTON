@@ -9,6 +9,7 @@ sobre todo lo que CRYPTON lee de fuentes no confiables. Estrategia: [ADR-0010](.
 | `crp_decrypt` | bytes arbitrarios, con las claves de los vectores | nunca hay pánico; con esas claves solo se aceptan los dos vectores originales (aceptar otro sería una falsificación) |
 | `identity_document` | JSON arbitrario | nunca hay pánico; un documento aceptado conserva su huella al reserializarlo |
 | `revocation_record` | JSON arbitrario | nunca hay pánico; ninguna revocación sin la clave privada se acepta |
+| `revocation_list` | JSON arbitrario | nunca hay pánico; ninguna lista sin la clave del emisor se acepta, ni siquiera sustituyendo el emisor |
 
 El corpus semilla (`corpus/`) contiene los vectores de interoperabilidad y documentos válidos de
 una identidad de prueba.

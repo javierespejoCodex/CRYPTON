@@ -64,7 +64,7 @@ fn full_cycle_between_two_users() {
     let out = ok(crypton(
         &a,
         &["contact", "import", &p("bob.cid.json")],
-        None,
+        Some("alice-credencial"),
     ));
     assert!(out.contains("Bob"));
 
@@ -224,12 +224,12 @@ fn signed_containers() {
     ok(crypton(
         &a,
         &["contact", "import", &p("Beto.cid.json")],
-        None,
+        Some("cred-ana-123"),
     ));
     ok(crypton(
         &b,
         &["contact", "import", &p("Ana.cid.json")],
-        None,
+        Some("cred-beto-123"),
     ));
     std::fs::write(p("m.txt"), "mensaje").unwrap();
 
@@ -295,4 +295,123 @@ fn signed_containers() {
         info.contains("CRP 0.2") && info.contains("firmado"),
         "{info}"
     );
+}
+
+#[test]
+fn roles_and_revocation_lists() {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b) = (d.path().join("a"), d.path().join("b"));
+    let p = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+    for (h, n, c) in [(&a, "Ana", "cred-ana-123"), (&b, "Beto", "cred-beto-123")] {
+        ok(crypton(h, &["init"], Some(c)));
+        ok(crypton(h, &["identity", "create", "--name", n], Some(c)));
+        ok(crypton(
+            h,
+            &["identity", "export", n, "-o", &p(&format!("{n}.cid.json"))],
+            None,
+        ));
+    }
+
+    // Cuentas: administrador crea un usuario y un operador.
+    ok(crypton(
+        &a,
+        &["account", "add", "lector", "--role", "user"],
+        Some("cred-ana-123\nlector-cred-1"),
+    ));
+    ok(crypton(
+        &a,
+        &[
+            "--account",
+            "admin",
+            "account",
+            "add",
+            "ops",
+            "--role",
+            "operator",
+        ],
+        Some("cred-ana-123\nops-cred-123"),
+    ));
+    let list = ok(crypton(&a, &["account", "list"], None));
+    assert!(list.contains("lector") && list.contains("usuario") && list.contains("operador"));
+
+    // Sin indicar cuenta, con varias: error de política.
+    let o = crypton(
+        &a,
+        &["identity", "create", "--name", "X"],
+        Some("cred-ana-123"),
+    );
+    assert_eq!(o.status.code(), Some(1));
+    // El usuario no puede aprovisionar identidades (código 6).
+    let o = crypton(
+        &a,
+        &["--account", "lector", "identity", "create", "--name", "X"],
+        Some("lector-cred-1"),
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    // El operador diagnostica.
+    let diag = ok(crypton(
+        &a,
+        &["--account", "ops", "diagnose"],
+        Some("ops-cred-123"),
+    ));
+    assert!(diag.contains("Cuentas:") && diag.contains("ops (operador)"));
+    assert!(!diag.contains("ops-cred-123"));
+
+    // ST-14: Beto confía en Ana como autoridad y rechaza si está obsoleta.
+    ok(crypton(
+        &b,
+        &["contact", "import", &p("Ana.cid.json")],
+        Some("cred-beto-123"),
+    ));
+    ok(crypton(
+        &b,
+        &["revocation", "authority-add", "Ana"],
+        Some("cred-beto-123"),
+    ));
+    let st = ok(crypton(&b, &["revocation", "status"], None));
+    assert!(st.contains("ninguna lista"), "{st}");
+    ok(crypton(
+        &b,
+        &["revocation", "policy", "--on-stale", "reject"],
+        Some("cred-beto-123"),
+    ));
+    std::fs::write(p("m.txt"), "mensaje").unwrap();
+    let enc = |out: &str| {
+        crypton(
+            &b,
+            &["encrypt", &p("m.txt"), "--to", "Ana", "-o", &p(out)],
+            Some("cred-beto-123"),
+        )
+    };
+    assert_eq!(enc("m1.crp").status.code(), Some(7));
+    assert!(!d.path().join("m1.crp").exists());
+
+    ok(crypton(
+        &a,
+        &[
+            "--account",
+            "admin",
+            "revocation",
+            "issue",
+            "--as",
+            "Ana",
+            "-o",
+            &p("lista.json"),
+        ],
+        Some("cred-ana-123"),
+    ));
+    let imp = ok(crypton(
+        &b,
+        &["revocation", "import", &p("lista.json")],
+        None,
+    ));
+    assert!(imp.contains("secuencia 1"), "{imp}");
+    let st = ok(crypton(&b, &["revocation", "status"], None));
+    assert!(st.contains("al día"), "{st}");
+    ok(enc("m2.crp"));
 }

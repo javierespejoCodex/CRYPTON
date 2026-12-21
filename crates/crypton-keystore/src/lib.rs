@@ -1,25 +1,41 @@
 //! Almacén de claves (RF-01, RF-08, RF-16; jerarquía de claves, parte A).
 //!
 //! ```text
-//! credencial ──Argon2id(sal, parámetros del perfil)──▶ KEK (solo en memoria)
-//! KEK ──ChaCha20-Poly1305(nonce aleatorio, aad = huella)──▶ claves privadas selladas
+//! credencial de la cuenta ──Argon2id(sal, parámetros)──▶ clave de cuenta (solo en memoria)
+//! clave de cuenta ──ChaCha20-Poly1305(aad = cuenta ‖ rol)──▶ KEK del almacén envuelta
+//! KEK del almacén ──ChaCha20-Poly1305(nonce aleatorio, aad = huella)──▶ claves privadas selladas
 //! ```
 //!
+//! Es la KEK de la jerarquía de la memoria técnica (cap. 7), pero ya no se
+//! deriva directamente de una credencial: es aleatoria y cada cuenta local la
+//! envuelve con su propia credencial (ADR-0013). Las cuentas de usuario y de
+//! administrador la envuelven; la de operador no, así que con ella no se
+//! puede desellar ninguna clave privada. No se comparte entre instalaciones
+//! ni descifra nada que no pudiera descifrar ya la credencial de una cuenta.
+//!
 //! En disco solo hay material sellado y datos públicos: copiar la carpeta no
-//! basta para descifrar (HU-04, ST-01, ST-03). La KEK nunca se escribe.
+//! basta para descifrar (HU-04, ST-01, ST-03). Ni la KEK del almacén ni las de
+//! cuenta se escriben nunca en claro.
+//!
+//! Formato v0 (una sola credencial): se lee sin conversión previa. Su
+//! credencial pasa a ser la cuenta «admin» y su clave derivada actúa como
+//! KEK del almacén; al cambiar esa credencial queda envuelta como las demás.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crypton_crypto::{aead, kdf, rng};
 use crypton_identity::{
-    IdentityDocument, IdentityKeys, PublicIdentity, RevocationReason, RevocationRecord, TrustState,
+    IdentityDocument, IdentityKeys, PublicIdentity, RevocationList, RevocationListEntry,
+    RevocationReason, RevocationRecord, TrustState,
 };
 use crypton_storage::{ensure_private_dir, read_json, write_json_atomic, EventLog};
-use crypton_types::{Argon2Params, Credential, Error, Fingerprint, Profile, Result, Secret};
+use crypton_types::{Argon2Params, Credential, Error, Fingerprint, Profile, Result, Role, Secret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-pub const KEYSTORE_FORMAT: &str = "crypton-keystore/v0";
+pub const KEYSTORE_FORMAT: &str = "crypton-keystore/v1";
+pub const KEYSTORE_FORMAT_V0: &str = "crypton-keystore/v0";
 pub const CONTACTS_FORMAT: &str = "crypton-contacts/v0";
 pub const BACKUP_FORMAT: &str = "crypton-backup/v0";
 
@@ -28,9 +44,18 @@ pub const CONTACTS_FILE: &str = "contacts.json";
 pub const AUTH_STATE_FILE: &str = "auth-state.json";
 pub const EVENTS_FILE: &str = "events.log";
 
+/// Cuenta que crea `Keystore::create` y nombre que recibe la credencial de
+/// un almacén v0.
+pub const DEFAULT_ADMIN_ACCOUNT: &str = "admin";
+pub const MAX_ACCOUNT_NAME_LEN: usize = 32;
+/// Tolerancia para listas fechadas en el futuro (relojes desajustados).
+pub const MAX_CLOCK_SKEW_SECS: u64 = 24 * 60 * 60;
+
 const CHECK_AAD: &[u8] = b"CRYPTON/v0/keystore/check";
 const CHECK_PLAINTEXT: &[u8] = b"CRYPTON keystore v0";
 const IDENTITY_AAD: &[u8] = b"CRYPTON/v0/keystore/identity";
+const ACCOUNT_MASTER_AAD: &[u8] = b"CRYPTON/v1/keystore/account-master";
+const ACCOUNT_CHECK_AAD: &[u8] = b"CRYPTON/v1/keystore/account-check";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SealedBlob {
@@ -45,6 +70,58 @@ struct KdfRecord {
     salt: String,
 }
 
+/// Cómo obtiene una cuenta la KEK del almacén.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum SlotMaster {
+    /// KEK del almacén envuelta con la clave de la cuenta.
+    Wrapped { wrapped: SealedBlob },
+    /// Almacén v0: la clave derivada de la credencial es la KEK del almacén.
+    Direct { check: SealedBlob },
+    /// Sin acceso a la KEK del almacén (operador): solo comprueba la credencial.
+    Keyless { check: SealedBlob },
+}
+
+/// Cuenta local: nombre, rol y credencial (derivación y material envuelto).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub name: String,
+    pub role: Role,
+    pub created_unix: u64,
+    kdf: KdfRecord,
+    master: SlotMaster,
+}
+
+impl Account {
+    pub fn kdf_params(&self) -> Argon2Params {
+        self.kdf.params
+    }
+
+    fn aad(&self, domain: &[u8]) -> Vec<u8> {
+        account_aad(domain, &self.name, self.role)
+    }
+}
+
+fn account_aad(domain: &[u8], name: &str, role: Role) -> Vec<u8> {
+    let mut b = Vec::with_capacity(domain.len() + 2 + name.len());
+    b.extend_from_slice(domain);
+    b.push(role.code());
+    b.push(name.len() as u8);
+    b.extend_from_slice(name.to_lowercase().as_bytes());
+    b
+}
+
+/// Quién revocó una identidad, cuando no fue la propia identidad con su
+/// registro firmado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "lowercase")]
+pub enum RevokedBy {
+    /// Una lista firmada por una autoridad de revocación.
+    Authority { fingerprint: String },
+    /// Un administrador de esta instalación (contacto revocado localmente).
+    Admin { account: String },
+}
+
 /// Identidad propia guardada: documento público, estado y claves selladas.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredIdentity {
@@ -52,6 +129,8 @@ pub struct StoredIdentity {
     pub trust: TrustState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation: Option<RevocationRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_by: Option<RevokedBy>,
     sealed_keys: SealedBlob,
 }
 
@@ -62,16 +141,161 @@ pub struct Contact {
     pub trust: TrustState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation: Option<RevocationRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_by: Option<RevokedBy>,
     pub imported_at_unix: u64,
+}
+
+/// Qué hacer cuando la lista de revocación supera la antigüedad máxima.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StaleAction {
+    /// Avisar y continuar.
+    #[default]
+    Warn,
+    /// Rechazar las operaciones que dependen del estado de los contactos.
+    Reject,
+}
+
+impl core::fmt::Display for StaleAction {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            StaleAction::Warn => "avisar",
+            StaleAction::Reject => "rechazar",
+        })
+    }
+}
+
+impl core::str::FromStr for StaleAction {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "warn" | "avisar" => Ok(StaleAction::Warn),
+            "reject" | "rechazar" => Ok(StaleAction::Reject),
+            _ => Err(Error::Policy(format!(
+                "acción desconocida «{s}» (warn, reject)"
+            ))),
+        }
+    }
+}
+
+/// Autoridad de revocación en la que confía esta instalación.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Authority {
+    pub fingerprint: String,
+    pub added_unix: u64,
+    /// Fecha de emisión de la última lista aplicada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_issued_unix: Option<u64>,
+    /// Número de secuencia de la última lista aplicada (anti-*rollback*).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sequence: Option<u64>,
+}
+
+impl Authority {
+    pub fn fingerprint(&self) -> Result<Fingerprint> {
+        Fingerprint::from_hex(&self.fingerprint)
+    }
+}
+
+/// Política de revocación de la instalación (ST-14).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevocationPolicy {
+    #[serde(default)]
+    pub authorities: Vec<Authority>,
+    /// Antigüedad máxima en segundos; `None` usa la del perfil.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_secs: Option<u64>,
+    #[serde(default)]
+    pub on_stale: StaleAction,
+}
+
+/// Antigüedad de la información de revocación (ST-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationFreshness {
+    /// No hay autoridades de revocación: solo cuentan los registros que
+    /// emite cada titular, sin fecha de referencia.
+    NotConfigured,
+    /// La lista más reciente está dentro de la antigüedad máxima.
+    Fresh { issued_at_unix: u64, age_secs: u64 },
+    /// No hay lista (`issued_at_unix = None`) o supera la antigüedad máxima.
+    Stale { issued_at_unix: Option<u64> },
+}
+
+impl RevocationFreshness {
+    pub fn is_stale(&self) -> bool {
+        matches!(self, RevocationFreshness::Stale { .. })
+    }
+}
+
+/// Resultado de aplicar una lista de revocación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListImport {
+    pub issuer: Fingerprint,
+    pub issued_at_unix: u64,
+    pub sequence: u64,
+    /// Identidades conocidas que pasan a revocadas con esta lista.
+    pub newly_revoked: Vec<Fingerprint>,
+    /// Entradas de identidades que esta instalación no conoce.
+    pub unknown_entries: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct KeystoreFile {
     format: String,
     profile: Profile,
+    accounts: Vec<Account>,
+    identities: Vec<StoredIdentity>,
+    #[serde(default)]
+    revocation: RevocationPolicy,
+}
+
+/// Almacén v0 (una credencial, sin cuentas).
+#[derive(Debug, Clone, Deserialize)]
+struct KeystoreFileV0 {
+    format: String,
+    profile: Profile,
     kdf: KdfRecord,
     check: SealedBlob,
     identities: Vec<StoredIdentity>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum AnyKeystore {
+    V1(KeystoreFile),
+    V0(KeystoreFileV0),
+}
+
+impl AnyKeystore {
+    fn into_current(self) -> Result<KeystoreFile> {
+        let file = match self {
+            AnyKeystore::V1(f) => f,
+            AnyKeystore::V0(v0) => {
+                if v0.format != KEYSTORE_FORMAT_V0 {
+                    return Err(Error::Corrupt(format!(
+                        "formato de keystore «{}» no soportado",
+                        v0.format
+                    )));
+                }
+                KeystoreFile {
+                    format: KEYSTORE_FORMAT.into(),
+                    profile: v0.profile,
+                    accounts: vec![Account {
+                        name: DEFAULT_ADMIN_ACCOUNT.into(),
+                        role: Role::Admin,
+                        created_unix: 0,
+                        kdf: v0.kdf,
+                        master: SlotMaster::Direct { check: v0.check },
+                    }],
+                    identities: v0.identities,
+                    revocation: RevocationPolicy::default(),
+                }
+            }
+        };
+        file.validate()?;
+        Ok(file)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,11 +313,19 @@ impl Default for ContactsFile {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct BackupFile {
+#[derive(Debug, Clone, Serialize)]
+struct BackupFile<'a> {
+    format: &'static str,
+    created_unix: u64,
+    keystore: &'a KeystoreFile,
+    contacts: &'a ContactsFile,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct BackupFileIn {
     format: String,
     created_unix: u64,
-    keystore: KeystoreFile,
+    keystore: AnyKeystore,
     contacts: ContactsFile,
 }
 
@@ -104,8 +336,22 @@ pub struct AuthState {
     pub locked_until_unix: u64,
 }
 
-/// Prueba de que el usuario se autenticó: contiene la KEK en memoria.
-/// No se puede construir fuera de este módulo ni clonar.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AuthStates {
+    accounts: BTreeMap<String, AuthState>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum AnyAuthStates {
+    Current(AuthStates),
+    /// v0: un único contador, el de la credencial que ahora es «admin».
+    Legacy(AuthState),
+}
+
+/// Prueba de acceso a la KEK del almacén: solo la obtiene una cuenta de
+/// usuario o de administrador. No se puede construir fuera de este módulo
+/// ni clonar.
 pub struct Unlocked {
     kek: Secret<[u8; 32]>,
 }
@@ -113,6 +359,39 @@ pub struct Unlocked {
 impl core::fmt::Debug for Unlocked {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("Unlocked([REDACTED])")
+    }
+}
+
+/// Resultado de autenticar una cuenta (CU-07): quién y con qué rol. Solo
+/// lleva la KEK del almacén si el rol tiene acceso a claves.
+#[derive(Debug)]
+pub struct Access {
+    pub account: String,
+    pub role: Role,
+    keys: Option<Unlocked>,
+}
+
+impl Access {
+    /// Material para desellar claves. Falla para el operador.
+    pub fn keys(&self) -> Result<&Unlocked> {
+        self.keys.as_ref().ok_or_else(|| Error::Forbidden {
+            account: self.account.clone(),
+            role: self.role.to_string(),
+            operation: "acceder a claves privadas".into(),
+        })
+    }
+
+    pub fn into_keys(self) -> Result<Unlocked> {
+        let Access {
+            account,
+            role,
+            keys,
+        } = self;
+        keys.ok_or_else(|| Error::Forbidden {
+            account,
+            role: role.to_string(),
+            operation: "acceder a claves privadas".into(),
+        })
     }
 }
 
@@ -147,6 +426,78 @@ fn identity_aad(fp: &Fingerprint) -> Vec<u8> {
     [IDENTITY_AAD, fp.as_bytes()].concat()
 }
 
+/// Nombre de cuenta: 1–32 caracteres ASCII alfanuméricos, `.`, `_` o `-`.
+pub fn validate_account_name(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= MAX_ACCOUNT_NAME_LEN
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Policy(format!(
+            "el nombre de cuenta debe tener entre 1 y {MAX_ACCOUNT_NAME_LEN} caracteres: letras y cifras ASCII, «.», «_» o «-»"
+        )))
+    }
+}
+
+fn new_kdf(params: Argon2Params) -> Result<(KdfRecord, [u8; 16])> {
+    params.validate()?;
+    let salt = rng::random_array::<16>()?;
+    Ok((
+        KdfRecord {
+            algorithm: "argon2id".into(),
+            params,
+            salt: hex::encode(salt),
+        },
+        salt,
+    ))
+}
+
+/// Construye una cuenta nueva. `master` es obligatoria para los roles con
+/// acceso a claves y se ignora para el operador.
+fn build_account(
+    name: &str,
+    role: Role,
+    credential: &Credential,
+    params: Argon2Params,
+    master: Option<&Unlocked>,
+    now: u64,
+) -> Result<Account> {
+    validate_account_name(name)?;
+    check_credential_policy(credential)?;
+    let (kdf, salt) = new_kdf(params)?;
+    let key = kdf::argon2id(credential.as_bytes(), &salt, &params)?;
+    let master = if role.has_key_access() {
+        let m = master.ok_or_else(|| {
+            Error::Policy("hace falta la KEK del almacén para crear esta cuenta".into())
+        })?;
+        SlotMaster::Wrapped {
+            wrapped: seal(
+                key.expose(),
+                &account_aad(ACCOUNT_MASTER_AAD, name, role),
+                m.kek.expose(),
+            )?,
+        }
+    } else {
+        SlotMaster::Keyless {
+            check: seal(
+                key.expose(),
+                &account_aad(ACCOUNT_CHECK_AAD, name, role),
+                CHECK_PLAINTEXT,
+            )?,
+        }
+    };
+    Ok(Account {
+        name: name.to_owned(),
+        role,
+        created_unix: now,
+        kdf,
+        master,
+    })
+}
+
 impl KeystoreFile {
     fn validate(&self) -> Result<()> {
         if self.format != KEYSTORE_FORMAT {
@@ -155,33 +506,100 @@ impl KeystoreFile {
                 self.format
             )));
         }
-        if self.kdf.algorithm != "argon2id" {
+        if !self.accounts.iter().any(|a| a.role == Role::Admin) {
             return Err(Error::Corrupt(
-                "algoritmo de derivación no soportado".into(),
+                "el almacén no tiene ninguna cuenta de administrador".into(),
             ));
         }
-        self.kdf.params.validate()?;
+        for (i, a) in self.accounts.iter().enumerate() {
+            validate_account_name(&a.name).map_err(|e| Error::Corrupt(e.to_string()))?;
+            if self.accounts[..i]
+                .iter()
+                .any(|b| b.name.eq_ignore_ascii_case(&a.name))
+            {
+                return Err(Error::Corrupt(format!("cuenta «{}» repetida", a.name)));
+            }
+            if a.kdf.algorithm != "argon2id" {
+                return Err(Error::Corrupt(
+                    "algoritmo de derivación no soportado".into(),
+                ));
+            }
+            a.kdf.params.validate()?;
+            let coherent = match a.master {
+                SlotMaster::Keyless { .. } => !a.role.has_key_access(),
+                SlotMaster::Wrapped { .. } | SlotMaster::Direct { .. } => a.role.has_key_access(),
+            };
+            if !coherent {
+                return Err(Error::Corrupt(format!(
+                    "la cuenta «{}» no es coherente con su rol",
+                    a.name
+                )));
+            }
+        }
         for id in &self.identities {
             let public = id.document.verify()?;
             if let Some(r) = &id.revocation {
                 r.verify(&public)?;
             }
         }
+        for a in &self.revocation.authorities {
+            a.fingerprint()?;
+        }
         Ok(())
     }
 
-    fn derive_kek(&self, credential: &Credential) -> Result<Secret<[u8; 32]>> {
-        let salt =
-            hex::decode(&self.kdf.salt).map_err(|_| Error::Corrupt("sal no válida".into()))?;
-        kdf::argon2id(credential.as_bytes(), &salt, &self.kdf.params)
+    fn account_index(&self, name: &str) -> Result<usize> {
+        self.accounts
+            .iter()
+            .position(|a| a.name.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| Error::Policy(format!("no existe la cuenta «{name}»")))
     }
 
-    fn check_kek(&self, kek: &Secret<[u8; 32]>) -> Result<()> {
-        match unseal(kek.expose(), CHECK_AAD, &self.check) {
-            Ok(pt) if pt.expose().as_slice() == CHECK_PLAINTEXT => Ok(()),
-            Ok(_) | Err(Error::IntegrityFailure) => Err(Error::AuthenticationFailed),
-            Err(e) => Err(e),
-        }
+    /// Autentica una cuenta y, si su rol lo permite, recupera la KEK del almacén.
+    fn open_account(&self, name: &str, credential: &Credential) -> Result<Access> {
+        let a = &self.accounts[self.account_index(name)?];
+        let salt = hex::decode(&a.kdf.salt).map_err(|_| Error::Corrupt("sal no válida".into()))?;
+        let key = kdf::argon2id(credential.as_bytes(), &salt, &a.kdf.params)?;
+        let auth_err = |e: Error| match e {
+            Error::IntegrityFailure => Error::AuthenticationFailed,
+            other => other,
+        };
+        let keys = match &a.master {
+            SlotMaster::Wrapped { wrapped } => {
+                let mut m =
+                    unseal(key.expose(), &a.aad(ACCOUNT_MASTER_AAD), wrapped).map_err(auth_err)?;
+                let kek: [u8; 32] = m
+                    .expose()
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| Error::Corrupt("KEK del almacén envuelta no válida".into()))?;
+                m.expose_mut().zeroize();
+                Some(Unlocked {
+                    kek: Secret::new(kek),
+                })
+            }
+            SlotMaster::Direct { check } => {
+                check_blob(key.expose(), CHECK_AAD, check)?;
+                Some(Unlocked { kek: key })
+            }
+            SlotMaster::Keyless { check } => {
+                check_blob(key.expose(), &a.aad(ACCOUNT_CHECK_AAD), check)?;
+                None
+            }
+        };
+        Ok(Access {
+            account: a.name.clone(),
+            role: a.role,
+            keys,
+        })
+    }
+}
+
+fn check_blob(key: &[u8; 32], aad: &[u8], blob: &SealedBlob) -> Result<()> {
+    match unseal(key, aad, blob) {
+        Ok(pt) if pt.expose().as_slice() == CHECK_PLAINTEXT => Ok(()),
+        Ok(_) | Err(Error::IntegrityFailure) => Err(Error::AuthenticationFailed),
+        Err(e) => Err(e),
     }
 }
 
@@ -190,30 +608,45 @@ impl Keystore {
         home.join(KEYSTORE_FILE).is_file()
     }
 
-    /// Crea un almacén vacío protegido por `credential`.
+    /// Crea un almacén vacío con una cuenta de administrador
+    /// (`DEFAULT_ADMIN_ACCOUNT`) protegida por `credential`.
     pub fn create(home: &Path, profile: Profile, credential: &Credential) -> Result<Self> {
+        Self::create_with_admin(home, profile, DEFAULT_ADMIN_ACCOUNT, credential, 0)
+    }
+
+    pub fn create_with_admin(
+        home: &Path,
+        profile: Profile,
+        admin: &str,
+        credential: &Credential,
+        now: u64,
+    ) -> Result<Self> {
         if Self::exists(home) {
             return Err(Error::KeystoreExists(home.display().to_string()));
         }
         check_credential_policy(credential)?;
-        ensure_private_dir(home)?;
-        let params = profile.argon2();
-        let salt = rng::random_array::<16>()?;
-        let kek = kdf::argon2id(credential.as_bytes(), &salt, &params)?;
-        let file = KeystoreFile {
-            format: KEYSTORE_FORMAT.into(),
-            profile,
-            kdf: KdfRecord {
-                algorithm: "argon2id".into(),
-                params,
-                salt: hex::encode(salt),
-            },
-            check: seal(kek.expose(), CHECK_AAD, CHECK_PLAINTEXT)?,
-            identities: vec![],
+        validate_account_name(admin)?;
+        let master = Unlocked {
+            kek: Secret::new(rng::random_array::<32>()?),
         };
+        let account = build_account(
+            admin,
+            Role::Admin,
+            credential,
+            profile.argon2(),
+            Some(&master),
+            now,
+        )?;
+        ensure_private_dir(home)?;
         let ks = Self {
             home: home.to_path_buf(),
-            file,
+            file: KeystoreFile {
+                format: KEYSTORE_FORMAT.into(),
+                profile,
+                accounts: vec![account],
+                identities: vec![],
+                revocation: RevocationPolicy::default(),
+            },
             contacts: ContactsFile::default(),
         };
         ks.save()?;
@@ -224,8 +657,8 @@ impl Keystore {
         if !Self::exists(home) {
             return Err(Error::KeystoreNotFound(home.display().to_string()));
         }
-        let file: KeystoreFile = read_json(&home.join(KEYSTORE_FILE))?;
-        file.validate()?;
+        let any: AnyKeystore = read_json(&home.join(KEYSTORE_FILE))?;
+        let file = any.into_current()?;
         let contacts_path = home.join(CONTACTS_FILE);
         let contacts: ContactsFile = if contacts_path.is_file() {
             read_json(&contacts_path)?
@@ -247,6 +680,13 @@ impl Keystore {
         write_json_atomic(&self.home.join(CONTACTS_FILE), &self.contacts)
     }
 
+    /// Guarda `file` y, solo si se escribió, lo adopta.
+    fn commit_file(&mut self, file: KeystoreFile) -> Result<()> {
+        write_json_atomic(&self.home.join(KEYSTORE_FILE), &file)?;
+        self.file = file;
+        Ok(())
+    }
+
     pub fn home(&self) -> &Path {
         &self.home
     }
@@ -255,33 +695,154 @@ impl Keystore {
         self.file.profile
     }
 
-    pub fn kdf_params(&self) -> Argon2Params {
-        self.file.kdf.params
-    }
-
     pub fn event_log(&self) -> EventLog {
         EventLog::new(self.home.join(EVENTS_FILE))
     }
 
-    /// Comprueba la credencial. No aplica la política de intentos: usar
-    /// `crypton_auth::authenticate`.
-    pub fn unlock(&self, credential: &Credential) -> Result<Unlocked> {
-        let kek = self.file.derive_kek(credential)?;
-        self.file.check_kek(&kek)?;
-        Ok(Unlocked { kek })
+    // ---- cuentas (CU-07, ADR-0013) -------------------------------------
+
+    pub fn accounts(&self) -> &[Account] {
+        &self.file.accounts
     }
 
-    pub fn auth_state(&self) -> Result<AuthState> {
-        let p = self.home.join(AUTH_STATE_FILE);
-        if p.is_file() {
-            read_json(&p)
-        } else {
-            Ok(AuthState::default())
+    pub fn account(&self, name: &str) -> Result<&Account> {
+        Ok(&self.file.accounts[self.file.account_index(name)?])
+    }
+
+    /// Cuenta que se usa cuando no se indica ninguna: solo existe si hay
+    /// una única cuenta.
+    pub fn default_account(&self) -> Result<&str> {
+        match self.file.accounts.as_slice() {
+            [one] => Ok(&one.name),
+            many => Err(Error::Policy(format!(
+                "hay varias cuentas ({}): indica con cuál entras",
+                many.iter()
+                    .map(|a| a.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
         }
     }
 
-    pub fn save_auth_state(&self, st: AuthState) -> Result<()> {
-        write_json_atomic(&self.home.join(AUTH_STATE_FILE), &st)
+    /// Comprueba la credencial de una cuenta. No aplica la política de
+    /// intentos ni la de roles: usar `crypton_auth::authorize`.
+    pub fn unlock_account(&self, account: &str, credential: &Credential) -> Result<Access> {
+        self.file.open_account(account, credential)
+    }
+
+    /// Atajo para la cuenta por defecto con acceso a claves.
+    pub fn unlock(&self, credential: &Credential) -> Result<Unlocked> {
+        self.unlock_account(self.default_account()?, credential)?
+            .into_keys()
+    }
+
+    /// Añade una cuenta. Para los roles con acceso a claves hace falta la
+    /// KEK del almacén de quien la crea.
+    pub fn add_account(
+        &mut self,
+        master: Option<&Unlocked>,
+        name: &str,
+        role: Role,
+        credential: &Credential,
+        now: u64,
+    ) -> Result<()> {
+        if self.file.account_index(name).is_ok() {
+            return Err(Error::Policy(format!("ya existe la cuenta «{name}»")));
+        }
+        let account = build_account(name, role, credential, self.profile().argon2(), master, now)?;
+        let mut file = self.file.clone();
+        file.accounts.push(account);
+        self.commit_file(file)
+    }
+
+    /// Elimina una cuenta. Nunca deja el almacén sin administrador.
+    pub fn remove_account(&mut self, name: &str) -> Result<Account> {
+        let idx = self.file.account_index(name)?;
+        let mut file = self.file.clone();
+        let removed = file.accounts.remove(idx);
+        if !file.accounts.iter().any(|a| a.role == Role::Admin) {
+            return Err(Error::Policy(
+                "no se puede eliminar el último administrador".into(),
+            ));
+        }
+        self.commit_file(file)?;
+        let mut states = self.auth_states()?;
+        if states
+            .accounts
+            .remove(&removed.name.to_lowercase())
+            .is_some()
+        {
+            self.save_auth_states(&states)?;
+        }
+        Ok(removed)
+    }
+
+    /// Cambia la credencial de la cuenta autenticada en `access` (RF-16):
+    /// sal nueva y los parámetros indicados (permite recalibrar Argon2id,
+    /// D-09). Vuelve a envolver la KEK del almacén; las claves privadas no se
+    /// tocan. La escritura es atómica. Las copias de seguridad hechas antes
+    /// siguen abriéndose con la credencial antigua.
+    pub fn change_credential(
+        &mut self,
+        access: &Access,
+        new: &Credential,
+        params: Argon2Params,
+    ) -> Result<()> {
+        let idx = self.file.account_index(&access.account)?;
+        let a = &self.file.accounts[idx];
+        let account = build_account(
+            &a.name,
+            a.role,
+            new,
+            params,
+            access.keys.as_ref(),
+            a.created_unix,
+        )?;
+        let mut file = self.file.clone();
+        file.accounts[idx] = account;
+        self.commit_file(file)?;
+        // El contador de intentos pertenece a la credencial anterior.
+        let _ = self.save_auth_state(&access.account, AuthState::default());
+        Ok(())
+    }
+
+    fn auth_states(&self) -> Result<AuthStates> {
+        let p = self.home.join(AUTH_STATE_FILE);
+        if !p.is_file() {
+            return Ok(AuthStates::default());
+        }
+        Ok(match read_json::<AnyAuthStates>(&p)? {
+            AnyAuthStates::Current(s) => s,
+            AnyAuthStates::Legacy(st) => AuthStates {
+                accounts: BTreeMap::from([(DEFAULT_ADMIN_ACCOUNT.to_owned(), st)]),
+            },
+        })
+    }
+
+    fn save_auth_states(&self, states: &AuthStates) -> Result<()> {
+        write_json_atomic(&self.home.join(AUTH_STATE_FILE), states)
+    }
+
+    pub fn auth_state(&self, account: &str) -> Result<AuthState> {
+        Ok(self
+            .auth_states()?
+            .accounts
+            .get(&account.to_lowercase())
+            .copied()
+            .unwrap_or_default())
+    }
+
+    pub fn save_auth_state(&self, account: &str, st: AuthState) -> Result<()> {
+        let mut states = self.auth_states()?;
+        let key = account.to_lowercase();
+        if st == AuthState::default() {
+            if states.accounts.remove(&key).is_none() {
+                return Ok(());
+            }
+        } else {
+            states.accounts.insert(key, st);
+        }
+        self.save_auth_states(&states)
     }
 
     // ---- identidades propias -------------------------------------------
@@ -306,16 +867,15 @@ impl Keystore {
             keys.to_secret_bytes().expose(),
         )?;
         let public = document.verify()?;
-        self.file.identities.push(StoredIdentity {
+        let mut file = self.file.clone();
+        file.identities.push(StoredIdentity {
             document,
             trust: TrustState::Active,
             revocation: None,
+            revoked_by: None,
             sealed_keys,
         });
-        if let Err(e) = self.save() {
-            self.file.identities.pop();
-            return Err(e);
-        }
+        self.commit_file(file)?;
         Ok(public)
     }
 
@@ -327,49 +887,38 @@ impl Keystore {
             .ok_or_else(|| Error::IdentityNotFound(fp.display_short()))
     }
 
+    fn find_contact(&self, fp: &Fingerprint) -> Option<usize> {
+        self.contacts
+            .contacts
+            .iter()
+            .position(|c| c.document.fingerprint().ok().as_ref() == Some(fp))
+    }
+
+    /// Documento público de una identidad conocida (propia o contacto).
+    fn public_of(&self, fp: &Fingerprint) -> Result<PublicIdentity> {
+        if let Ok(i) = self.find_identity(fp) {
+            return self.file.identities[i].document.verify();
+        }
+        match self.find_contact(fp) {
+            Some(i) => self.contacts.contacts[i].document.verify(),
+            None => Err(Error::IdentityNotFound(fp.display_short())),
+        }
+    }
+
+    fn trust_of(&self, fp: &Fingerprint) -> Option<TrustState> {
+        if let Ok(i) = self.find_identity(fp) {
+            return Some(self.file.identities[i].trust);
+        }
+        self.find_contact(fp)
+            .map(|i| self.contacts.contacts[i].trust)
+    }
+
     /// Desella las claves privadas de una identidad propia.
     pub fn identity_keys(&self, unlocked: &Unlocked, fp: &Fingerprint) -> Result<IdentityKeys> {
         unseal_identity(
             &unlocked.kek,
             &self.file.identities[self.find_identity(fp)?],
         )
-    }
-
-    /// Cambia la credencial (RF-16): deriva una KEK nueva con sal nueva y los
-    /// parámetros indicados (permite recalibrar Argon2id, D-09) y vuelve a
-    /// sellar todas las claves privadas. Las claves de identidad no cambian.
-    ///
-    /// La escritura es atómica: si falla, el almacén queda con la credencial
-    /// anterior. Las copias de seguridad hechas antes siguen abriéndose con la
-    /// credencial antigua.
-    pub fn change_credential(
-        &mut self,
-        old: Unlocked,
-        new: &Credential,
-        params: Argon2Params,
-    ) -> Result<Unlocked> {
-        check_credential_policy(new)?;
-        params.validate()?;
-        let salt = rng::random_array::<16>()?;
-        let kek = kdf::argon2id(new.as_bytes(), &salt, &params)?;
-        let mut file = self.file.clone();
-        file.kdf = KdfRecord {
-            algorithm: "argon2id".into(),
-            params,
-            salt: hex::encode(salt),
-        };
-        file.check = seal(kek.expose(), CHECK_AAD, CHECK_PLAINTEXT)?;
-        for id in &mut file.identities {
-            let fp = id.document.fingerprint()?;
-            let aad = identity_aad(&fp);
-            let plain = unseal(old.kek.expose(), &aad, &id.sealed_keys).map_err(corrupt_sealed)?;
-            id.sealed_keys = seal(kek.expose(), &aad, plain.expose())?;
-        }
-        write_json_atomic(&self.home.join(KEYSTORE_FILE), &file)?;
-        self.file = file;
-        // El contador de intentos pertenece a la credencial anterior.
-        let _ = self.save_auth_state(AuthState::default());
-        Ok(Unlocked { kek })
     }
 
     /// Rota una identidad propia (CU-15): crea una nueva y revoca la anterior
@@ -408,10 +957,10 @@ impl Keystore {
             document: document.clone(),
             trust: TrustState::Active,
             revocation: None,
+            revoked_by: None,
             sealed_keys,
         });
-        write_json_atomic(&self.home.join(KEYSTORE_FILE), &file)?;
-        self.file = file;
+        self.commit_file(file)?;
         Ok((document.verify()?, record))
     }
 
@@ -454,14 +1003,12 @@ impl Keystore {
         }
         let keys = self.identity_keys(unlocked, fp)?;
         let record = RevocationRecord::issue(&keys, reason, now);
-        let before = self.file.identities[idx].clone();
-        let id = &mut self.file.identities[idx];
+        let mut file = self.file.clone();
+        let id = &mut file.identities[idx];
         id.trust.revoke(reason, now, fp)?;
         id.revocation = Some(record.clone());
-        if let Err(e) = self.save() {
-            self.file.identities[idx] = before; // 3a: queda en su estado anterior
-            return Err(e);
-        }
+        // 3a: si no se puede guardar, queda en su estado anterior.
+        self.commit_file(file)?;
         Ok(record)
     }
 
@@ -469,6 +1016,12 @@ impl Keystore {
 
     pub fn contacts(&self) -> &[Contact] {
         &self.contacts.contacts
+    }
+
+    fn commit_contacts(&mut self, contacts: ContactsFile) -> Result<()> {
+        write_json_atomic(&self.home.join(CONTACTS_FILE), &contacts)?;
+        self.contacts = contacts;
+        Ok(())
     }
 
     /// Importa la identidad pública de un tercero tras verificar su autofirma.
@@ -480,13 +1033,8 @@ impl Keystore {
                 "esa identidad ya es una identidad local".into(),
             ));
         }
-        if let Some(c) = self
-            .contacts
-            .contacts
-            .iter()
-            .find(|c| c.document.fingerprint().ok() == Some(fp))
-        {
-            return Err(if c.trust.is_active() {
+        if let Some(i) = self.find_contact(&fp) {
+            return Err(if self.contacts.contacts[i].trust.is_active() {
                 Error::Policy(format!(
                     "el contacto {} ya está importado",
                     fp.display_short()
@@ -495,92 +1043,401 @@ impl Keystore {
                 Error::IdentityRevoked(fp.display_short())
             });
         }
-        self.contacts.contacts.push(Contact {
+        let mut contacts = self.contacts.clone();
+        contacts.contacts.push(Contact {
             document,
             trust: TrustState::Active,
             revocation: None,
+            revoked_by: None,
             imported_at_unix: now,
         });
-        if let Err(e) = self.save() {
-            self.contacts.contacts.pop();
-            return Err(e);
-        }
+        self.commit_contacts(contacts)?;
         Ok(public)
     }
 
+    /// Elimina un contacto. Uno que sea autoridad de revocación no se puede
+    /// eliminar sin quitarlo antes de las autoridades.
     pub fn remove_contact(&mut self, fp: &Fingerprint) -> Result<()> {
-        let before = self.contacts.contacts.len();
-        self.contacts
-            .contacts
-            .retain(|c| c.document.fingerprint().ok().as_ref() != Some(fp));
-        if self.contacts.contacts.len() == before {
-            return Err(Error::IdentityNotFound(fp.display_short()));
+        let i = self
+            .find_contact(fp)
+            .ok_or_else(|| Error::IdentityNotFound(fp.display_short()))?;
+        if self.authority_index(fp).is_some() {
+            return Err(Error::Policy(
+                "es una autoridad de revocación: quítala antes de las autoridades".into(),
+            ));
         }
-        self.save()
+        let mut contacts = self.contacts.clone();
+        contacts.contacts.remove(i);
+        self.commit_contacts(contacts)
+    }
+
+    /// Revocación de un contacto decidida por un administrador de esta
+    /// instalación, sin registro del titular (ADR-0013). Para que otras
+    /// instalaciones la apliquen, se emite en una lista de revocación.
+    pub fn revoke_contact(
+        &mut self,
+        fp: &Fingerprint,
+        reason: RevocationReason,
+        admin_account: &str,
+        now: u64,
+    ) -> Result<()> {
+        if reason == RevocationReason::Superseded {
+            return Err(Error::Policy(
+                "un administrador solo revoca contactos como compromised o retired".into(),
+            ));
+        }
+        let i = self
+            .find_contact(fp)
+            .ok_or_else(|| Error::IdentityNotFound(fp.display_short()))?;
+        let mut contacts = self.contacts.clone();
+        let c = &mut contacts.contacts[i];
+        c.trust.revoke(reason, now, fp)?;
+        c.revoked_by = Some(RevokedBy::Admin {
+            account: admin_account.to_owned(),
+        });
+        self.commit_contacts(contacts)
     }
 
     /// Aplica un registro de revocación recibido. Verifica la firma con la
     /// clave de la identidad revocada. Idempotente si ya estaba revocada.
     pub fn apply_revocation(&mut self, record: RevocationRecord) -> Result<Fingerprint> {
         let fp = record.fingerprint()?;
-        if let Some(i) = self
-            .contacts
-            .contacts
-            .iter()
-            .position(|c| c.document.fingerprint().ok() == Some(fp))
-        {
+        if let Some(i) = self.find_contact(&fp) {
             let public = self.contacts.contacts[i].document.verify()?;
             record.verify(&public)?;
-            let c = &mut self.contacts.contacts[i];
-            if c.trust.is_active() {
+            if self.contacts.contacts[i].trust.is_active() {
+                let mut contacts = self.contacts.clone();
+                let c = &mut contacts.contacts[i];
                 c.trust.revoke(record.reason, record.revoked_at_unix, &fp)?;
                 c.revocation = Some(record);
-                self.save()?;
+                self.commit_contacts(contacts)?;
             }
             return Ok(fp);
         }
         if let Ok(i) = self.find_identity(&fp) {
             let public = self.file.identities[i].document.verify()?;
             record.verify(&public)?;
-            let id = &mut self.file.identities[i];
-            if id.trust.is_active() {
+            if self.file.identities[i].trust.is_active() {
+                let mut file = self.file.clone();
+                let id = &mut file.identities[i];
                 id.trust
                     .revoke(record.reason, record.revoked_at_unix, &fp)?;
                 id.revocation = Some(record);
-                self.save()?;
+                self.commit_file(file)?;
             }
             return Ok(fp);
         }
         Err(Error::IdentityNotFound(fp.display_short()))
     }
 
+    // ---- listas de revocación (ST-14, ADR-0013) ------------------------
+
+    pub fn revocation_policy(&self) -> &RevocationPolicy {
+        &self.file.revocation
+    }
+
+    /// Antigüedad máxima efectiva (la configurada o la del perfil).
+    pub fn max_revocation_age_secs(&self) -> u64 {
+        self.file
+            .revocation
+            .max_age_secs
+            .unwrap_or_else(|| self.profile().max_revocation_list_age_secs())
+    }
+
+    pub fn set_revocation_policy(
+        &mut self,
+        max_age_secs: Option<Option<u64>>,
+        on_stale: Option<StaleAction>,
+    ) -> Result<()> {
+        let mut file = self.file.clone();
+        if let Some(m) = max_age_secs {
+            if m == Some(0) {
+                return Err(Error::Policy(
+                    "la antigüedad máxima debe ser mayor que cero".into(),
+                ));
+            }
+            file.revocation.max_age_secs = m;
+        }
+        if let Some(a) = on_stale {
+            file.revocation.on_stale = a;
+        }
+        self.commit_file(file)
+    }
+
+    fn authority_index(&self, fp: &Fingerprint) -> Option<usize> {
+        self.file
+            .revocation
+            .authorities
+            .iter()
+            .position(|a| a.fingerprint().ok().as_ref() == Some(fp))
+    }
+
+    /// Confía en una identidad conocida y activa como autoridad de revocación.
+    pub fn add_authority(&mut self, fp: &Fingerprint, now: u64) -> Result<()> {
+        match self.trust_of(fp) {
+            None => return Err(Error::IdentityNotFound(fp.display_short())),
+            Some(t) if !t.is_active() => return Err(Error::IdentityRevoked(fp.display_short())),
+            Some(_) => {}
+        }
+        if self.authority_index(fp).is_some() {
+            return Err(Error::Policy(format!(
+                "{} ya es autoridad de revocación",
+                fp.display_short()
+            )));
+        }
+        let mut file = self.file.clone();
+        file.revocation.authorities.push(Authority {
+            fingerprint: fp.to_hex(),
+            added_unix: now,
+            last_issued_unix: None,
+            last_sequence: None,
+        });
+        self.commit_file(file)
+    }
+
+    pub fn remove_authority(&mut self, fp: &Fingerprint) -> Result<()> {
+        let i = self
+            .authority_index(fp)
+            .ok_or_else(|| Error::Policy(format!("{} no es autoridad", fp.display_short())))?;
+        let mut file = self.file.clone();
+        file.revocation.authorities.remove(i);
+        self.commit_file(file)
+    }
+
+    /// Emite la lista de revocación de esta instalación firmada por una
+    /// identidad propia activa: todas las identidades conocidas revocadas
+    /// como `compromised` o `retired`. La identidad emisora pasa a ser
+    /// autoridad de esta instalación (sus listas cuentan para la antigüedad).
+    pub fn issue_revocation_list(
+        &mut self,
+        unlocked: &Unlocked,
+        issuer: &Fingerprint,
+        now: u64,
+    ) -> Result<RevocationList> {
+        let idx = self.find_identity(issuer)?;
+        if !self.file.identities[idx].trust.is_active() {
+            return Err(Error::IdentityRevoked(issuer.display_short()));
+        }
+        let keys = self.identity_keys(unlocked, issuer)?;
+        let revoked = self
+            .file
+            .identities
+            .iter()
+            .map(|i| (&i.document, i.trust))
+            .chain(
+                self.contacts
+                    .contacts
+                    .iter()
+                    .map(|c| (&c.document, c.trust)),
+            );
+        let mut entries = Vec::new();
+        for (doc, trust) in revoked {
+            if let TrustState::Revoked {
+                reason: reason @ (RevocationReason::Compromised | RevocationReason::Retired),
+                revoked_at_unix,
+            } = trust
+            {
+                let fp = doc.fingerprint()?;
+                if &fp != issuer {
+                    entries.push(RevocationListEntry::new(&fp, reason, revoked_at_unix));
+                }
+            }
+        }
+        let mut file = self.file.clone();
+        let a = match self.authority_index(issuer) {
+            Some(a) => a,
+            None => {
+                file.revocation.authorities.push(Authority {
+                    fingerprint: issuer.to_hex(),
+                    added_unix: now,
+                    last_issued_unix: None,
+                    last_sequence: None,
+                });
+                file.revocation.authorities.len() - 1
+            }
+        };
+        let auth = &mut file.revocation.authorities[a];
+        let sequence = auth.last_sequence.map_or(1, |s| s + 1);
+        let issued_at = now.max(auth.last_issued_unix.unwrap_or(0));
+        let list = RevocationList::issue(&keys, issued_at, sequence, entries)?;
+        auth.last_sequence = Some(sequence);
+        auth.last_issued_unix = Some(issued_at);
+        self.commit_file(file)?;
+        Ok(list)
+    }
+
+    /// Aplica una lista de revocación de una autoridad de confianza.
+    ///
+    /// Rechaza listas de emisores que no son autoridad (o que están
+    /// revocados), con firma no válida, fechadas en el futuro o anteriores a
+    /// la última aplicada (anti-*rollback*). Reaplicar la misma lista no
+    /// cambia nada.
+    pub fn import_revocation_list(
+        &mut self,
+        list: &RevocationList,
+        now: u64,
+    ) -> Result<ListImport> {
+        let issuer = list.issuer()?;
+        let a = self.authority_index(&issuer).ok_or_else(|| {
+            Error::Policy(format!(
+                "{} no es una autoridad de revocación de esta instalación",
+                issuer.display_short()
+            ))
+        })?;
+        if !self.trust_of(&issuer).is_some_and(|t| t.is_active()) {
+            return Err(Error::IdentityRevoked(issuer.display_short()));
+        }
+        let entries = list.verify(&self.public_of(&issuer)?)?;
+        if list.issued_at_unix > now.saturating_add(MAX_CLOCK_SKEW_SECS) {
+            return Err(Error::InvalidDocument(
+                "la lista de revocación está fechada en el futuro".into(),
+            ));
+        }
+        let auth = &self.file.revocation.authorities[a];
+        if let Some(last) = auth.last_sequence {
+            if list.sequence < last
+                || (list.sequence == last && Some(list.issued_at_unix) != auth.last_issued_unix)
+            {
+                return Err(Error::InvalidDocument(format!(
+                    "lista de revocación anterior a la ya aplicada (secuencia {} ≤ {last})",
+                    list.sequence
+                )));
+            }
+        }
+        if auth
+            .last_issued_unix
+            .is_some_and(|t| list.issued_at_unix < t)
+        {
+            return Err(Error::InvalidDocument(
+                "lista de revocación más antigua que la ya aplicada".into(),
+            ));
+        }
+
+        let mut file = self.file.clone();
+        let mut contacts = self.contacts.clone();
+        let by = RevokedBy::Authority {
+            fingerprint: issuer.to_hex(),
+        };
+        let mut newly_revoked = Vec::new();
+        let mut unknown_entries = 0;
+        for (fp, reason, at) in entries {
+            let slot = if let Some(i) = file
+                .identities
+                .iter()
+                .position(|x| x.document.fingerprint().ok() == Some(fp))
+            {
+                let x = &mut file.identities[i];
+                Some((&mut x.trust, &mut x.revoked_by))
+            } else {
+                contacts
+                    .contacts
+                    .iter()
+                    .position(|x| x.document.fingerprint().ok() == Some(fp))
+                    .map(|i| {
+                        let c = &mut contacts.contacts[i];
+                        (&mut c.trust, &mut c.revoked_by)
+                    })
+            };
+            match slot {
+                Some((trust, revoked_by)) if trust.is_active() => {
+                    trust.revoke(reason, at, &fp)?;
+                    *revoked_by = Some(by.clone());
+                    newly_revoked.push(fp);
+                }
+                Some(_) => {}
+                None => unknown_entries += 1,
+            }
+        }
+        let auth = &mut file.revocation.authorities[a];
+        auth.last_sequence = Some(list.sequence);
+        auth.last_issued_unix = Some(list.issued_at_unix);
+        // Contactos primero: si falla la segunda escritura, la lista se puede
+        // volver a aplicar (la secuencia aún no avanzó).
+        write_json_atomic(&self.home.join(CONTACTS_FILE), &contacts)?;
+        self.contacts = contacts;
+        self.commit_file(file)?;
+        Ok(ListImport {
+            issuer,
+            issued_at_unix: list.issued_at_unix,
+            sequence: list.sequence,
+            newly_revoked,
+            unknown_entries,
+        })
+    }
+
+    /// Antigüedad de la información de revocación (ST-14): la de la lista
+    /// más reciente de cualquier autoridad activa.
+    pub fn revocation_freshness(&self, now: u64) -> RevocationFreshness {
+        let active: Vec<&Authority> = self
+            .file
+            .revocation
+            .authorities
+            .iter()
+            .filter(|a| {
+                a.fingerprint()
+                    .ok()
+                    .and_then(|fp| self.trust_of(&fp))
+                    .is_some_and(|t| t.is_active())
+            })
+            .collect();
+        if active.is_empty() {
+            return RevocationFreshness::NotConfigured;
+        }
+        let newest = active.iter().filter_map(|a| a.last_issued_unix).max();
+        match newest {
+            Some(t) => {
+                let age = now.saturating_sub(t);
+                if age > self.max_revocation_age_secs() {
+                    RevocationFreshness::Stale {
+                        issued_at_unix: Some(t),
+                    }
+                } else {
+                    RevocationFreshness::Fresh {
+                        issued_at_unix: t,
+                        age_secs: age,
+                    }
+                }
+            }
+            None => RevocationFreshness::Stale {
+                issued_at_unix: None,
+            },
+        }
+    }
+
     // ---- copia de seguridad (RF-16, CU-15) -----------------------------
 
     /// Serializa una copia de seguridad. Las claves privadas siguen selladas
-    /// con la KEK derivada de la credencial: la copia sin la credencial no
-    /// permite descifrar. Exige haber autenticado (`Unlocked`).
+    /// y la KEK del almacén, envuelta por las credenciales de las cuentas: la
+    /// copia sin una credencial no permite descifrar. Exige haber
+    /// autenticado (`Unlocked`).
     pub fn export_backup(&self, _proof: &Unlocked, now: u64) -> Result<String> {
         crypton_storage::to_json_pretty(&BackupFile {
-            format: BACKUP_FORMAT.into(),
+            format: BACKUP_FORMAT,
             created_unix: now,
-            keystore: self.file.clone(),
-            contacts: self.contacts.clone(),
+            keystore: &self.file,
+            contacts: &self.contacts,
         })
     }
 
     /// Comprueba una copia de seguridad sin restaurarla (HU-11): formato,
-    /// documentos y revocaciones firmados, que `credential` la abre y que
-    /// todas las claves privadas se pueden desellar.
-    pub fn verify_backup(backup_json: &str, credential: &Credential) -> Result<BackupSummary> {
+    /// documentos y revocaciones firmados, que la cuenta `account` (o la
+    /// única, si hay una) la abre y que todas las claves privadas se pueden
+    /// desellar.
+    pub fn verify_backup(
+        backup_json: &str,
+        account: Option<&str>,
+        credential: &Credential,
+    ) -> Result<BackupSummary> {
         let b = parse_backup(backup_json)?;
-        let kek = b.keystore.derive_kek(credential)?;
-        b.keystore.check_kek(&kek)?;
+        let access = open_backup_account(&b.keystore, account, credential)?;
+        let keys = access.keys()?;
         for id in &b.keystore.identities {
-            unseal_identity(&kek, id)?;
+            unseal_identity(&keys.kek, id)?;
         }
         Ok(BackupSummary {
             created_unix: b.created_unix,
             profile: b.keystore.profile,
+            accounts: b.keystore.accounts.len(),
             identities: b.keystore.identities.len(),
             active_identities: b
                 .keystore
@@ -592,15 +1449,26 @@ impl Keystore {
         })
     }
 
-    /// Restaura una copia en un directorio sin almacén, comprobando antes que
-    /// `credential` la abre.
-    pub fn restore_backup(home: &Path, backup_json: &str, credential: &Credential) -> Result<Self> {
+    /// Restaura una copia en un directorio sin almacén. Exige la credencial
+    /// de una cuenta de administrador de la copia.
+    pub fn restore_backup(
+        home: &Path,
+        backup_json: &str,
+        account: Option<&str>,
+        credential: &Credential,
+    ) -> Result<Self> {
         if Self::exists(home) {
             return Err(Error::KeystoreExists(home.display().to_string()));
         }
         let b = parse_backup(backup_json)?;
-        let kek = b.keystore.derive_kek(credential)?;
-        b.keystore.check_kek(&kek)?;
+        let access = open_backup_account(&b.keystore, account, credential)?;
+        if access.role != Role::Admin {
+            return Err(Error::Forbidden {
+                account: access.account,
+                role: access.role.to_string(),
+                operation: "restaurar una copia de seguridad".into(),
+            });
+        }
         ensure_private_dir(home)?;
         let ks = Self {
             home: home.to_path_buf(),
@@ -617,6 +1485,7 @@ impl Keystore {
 pub struct BackupSummary {
     pub created_unix: u64,
     pub profile: Profile,
+    pub accounts: usize,
     pub identities: usize,
     pub active_identities: usize,
     pub contacts: usize,
@@ -653,21 +1522,48 @@ fn unseal_identity(kek: &Secret<[u8; 32]>, id: &StoredIdentity) -> Result<Identi
     Ok(keys)
 }
 
-fn parse_backup(backup_json: &str) -> Result<BackupFile> {
-    let b: BackupFile = crypton_storage::read_json_str(backup_json, "copia de seguridad")?;
+struct ParsedBackup {
+    created_unix: u64,
+    keystore: KeystoreFile,
+    contacts: ContactsFile,
+}
+
+fn parse_backup(backup_json: &str) -> Result<ParsedBackup> {
+    let b: BackupFileIn = crypton_storage::read_json_str(backup_json, "copia de seguridad")?;
     if b.format != BACKUP_FORMAT {
         return Err(Error::InvalidDocument(format!(
             "formato de copia «{}» no soportado",
             b.format
         )));
     }
-    b.keystore.validate()?;
+    let keystore = b.keystore.into_current()?;
     if b.contacts.format != CONTACTS_FORMAT {
         return Err(Error::InvalidDocument(
             "formato de contactos no soportado".into(),
         ));
     }
-    Ok(b)
+    Ok(ParsedBackup {
+        created_unix: b.created_unix,
+        keystore,
+        contacts: b.contacts,
+    })
+}
+
+fn open_backup_account(
+    file: &KeystoreFile,
+    account: Option<&str>,
+    credential: &Credential,
+) -> Result<Access> {
+    let name = match (account, file.accounts.as_slice()) {
+        (Some(a), _) => a.to_owned(),
+        (None, [one]) => one.name.clone(),
+        (None, _) => {
+            return Err(Error::Policy(
+                "la copia tiene varias cuentas: indica con cuál abrirla".into(),
+            ))
+        }
+    };
+    file.open_account(&name, credential)
 }
 
 #[cfg(test)]
@@ -691,28 +1587,152 @@ mod tests {
             Keystore::create(d.path(), Profile::Minimal, &cred("otra-credencial")),
             Err(Error::KeystoreExists(_))
         ));
+        let a = ks.unlock_account("ADMIN", &cred("correcta-123")).unwrap();
+        assert_eq!((a.account.as_str(), a.role), ("admin", Role::Admin));
     }
 
     #[test]
-    fn change_credential_reseals_everything() {
+    fn accounts_share_master_except_operator() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        let fp = ks.create_identity(&u, "Ana", 1).unwrap().fingerprint();
+        ks.add_account(Some(&u), "ana", Role::User, &cred("usuario-cred"), 2)
+            .unwrap();
+        ks.add_account(None, "ops", Role::Operator, &cred("operador-cred"), 2)
+            .unwrap();
+        assert!(ks
+            .add_account(None, "otro", Role::User, &cred("usuario-cred"), 2)
+            .is_err());
+        assert!(ks
+            .add_account(Some(&u), "Ana", Role::User, &cred("usuario-cred"), 2)
+            .is_err());
+        assert!(ks.unlock(&c).is_err(), "ya no hay cuenta por defecto");
+
+        let ks = Keystore::open(d.path()).unwrap();
+        let user = ks.unlock_account("ana", &cred("usuario-cred")).unwrap();
+        assert_eq!(user.role, Role::User);
+        assert_eq!(
+            ks.identity_keys(user.keys().unwrap(), &fp)
+                .unwrap()
+                .fingerprint(),
+            fp
+        );
+        let op = ks.unlock_account("ops", &cred("operador-cred")).unwrap();
+        assert_eq!(op.role, Role::Operator);
+        assert!(matches!(op.keys(), Err(Error::Forbidden { .. })));
+        assert!(matches!(
+            ks.unlock_account("ana", &cred("operador-cred")),
+            Err(Error::AuthenticationFailed)
+        ));
+    }
+
+    #[test]
+    fn role_is_authenticated_with_the_account() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        ks.add_account(Some(&u), "ana", Role::User, &cred("usuario-cred"), 2)
+            .unwrap();
+        // Editar el rol en disco (usuario → administrador) rompe la cuenta.
+        let p = d.path().join(KEYSTORE_FILE);
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        v["accounts"][1]["role"] = "admin".into();
+        std::fs::write(&p, v.to_string()).unwrap();
+        let ks = Keystore::open(d.path()).unwrap();
+        assert!(matches!(
+            ks.unlock_account("ana", &cred("usuario-cred")),
+            Err(Error::AuthenticationFailed)
+        ));
+    }
+
+    #[test]
+    fn last_admin_cannot_be_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        assert!(ks.remove_account("admin").is_err());
+        ks.add_account(Some(&u), "jefa", Role::Admin, &cred("jefa-credencial"), 1)
+            .unwrap();
+        ks.remove_account("admin").unwrap();
+        assert!(ks.remove_account("jefa").is_err());
+        assert_eq!(ks.default_account().unwrap(), "jefa");
+    }
+
+    #[test]
+    fn v0_keystore_opens_as_admin_and_upgrades_on_credential_change() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("credencial-v0");
+        // Construye un almacén v0 real: KEK = Argon2id(credencial) sella todo.
+        let params = Profile::Minimal.argon2();
+        let salt = [7u8; 16];
+        let kek = kdf::argon2id(c.as_bytes(), &salt, &params).unwrap();
+        let keys = IdentityKeys::generate();
+        let fp = keys.fingerprint();
+        let doc = IdentityDocument::issue(&keys, "Ana", 1).unwrap();
+        let v0 = serde_json::json!({
+            "format": KEYSTORE_FORMAT_V0,
+            "profile": "minimal",
+            "kdf": {"algorithm": "argon2id", "params": params, "salt": hex::encode(salt)},
+            "check": seal(kek.expose(), CHECK_AAD, CHECK_PLAINTEXT).unwrap(),
+            "identities": [{
+                "document": doc,
+                "trust": {"state": "active"},
+                "sealed_keys": seal(kek.expose(), &identity_aad(&fp), keys.to_secret_bytes().expose()).unwrap(),
+            }],
+        });
+        std::fs::write(d.path().join(KEYSTORE_FILE), v0.to_string()).unwrap();
+        std::fs::write(
+            d.path().join(AUTH_STATE_FILE),
+            r#"{"failed_attempts":2,"locked_until_unix":0}"#,
+        )
+        .unwrap();
+
+        let mut ks = Keystore::open(d.path()).unwrap();
+        assert_eq!(ks.auth_state("admin").unwrap().failed_attempts, 2);
+        let access = ks.unlock_account("admin", &c).unwrap();
+        assert_eq!(access.role, Role::Admin);
+        assert_eq!(
+            ks.identity_keys(access.keys().unwrap(), &fp)
+                .unwrap()
+                .fingerprint(),
+            fp
+        );
+        let new = cred("credencial-nueva");
+        ks.change_credential(&access, &new, Profile::Minimal.argon2())
+            .unwrap();
+        let reopened = Keystore::open(d.path()).unwrap();
+        let disk = std::fs::read_to_string(d.path().join(KEYSTORE_FILE)).unwrap();
+        assert!(disk.contains(KEYSTORE_FORMAT) && disk.contains("\"wrapped\""));
+        let u = reopened.unlock(&new).unwrap();
+        assert_eq!(reopened.identity_keys(&u, &fp).unwrap().fingerprint(), fp);
+        assert!(reopened.unlock(&c).is_err());
+    }
+
+    #[test]
+    fn change_credential_rewraps_master() {
         let d = tempfile::tempdir().unwrap();
         let old = cred("credencial-vieja");
         let new = cred("credencial-nueva");
         let mut ks = Keystore::create(d.path(), Profile::Minimal, &old).unwrap();
-        let u = ks.unlock(&old).unwrap();
-        let fp = ks.create_identity(&u, "Ana", 1).unwrap().fingerprint();
-        let backup = ks.export_backup(&u, 2).unwrap();
+        let access = ks.unlock_account("admin", &old).unwrap();
+        let fp = ks
+            .create_identity(access.keys().unwrap(), "Ana", 1)
+            .unwrap()
+            .fingerprint();
+        let backup = ks.export_backup(access.keys().unwrap(), 2).unwrap();
         let before = std::fs::read_to_string(d.path().join(KEYSTORE_FILE)).unwrap();
 
         assert!(matches!(
-            ks.change_credential(u, &cred("corta"), Profile::Minimal.argon2()),
+            ks.change_credential(&access, &cred("corta"), Profile::Minimal.argon2()),
             Err(Error::Policy(_))
         ));
-        let u = ks.unlock(&old).unwrap();
-        let u2 = ks
-            .change_credential(u, &new, Profile::Minimal.argon2())
+        ks.change_credential(&access, &new, Profile::Minimal.argon2())
             .unwrap();
-        assert_eq!(ks.identity_keys(&u2, &fp).unwrap().fingerprint(), fp);
 
         let reopened = Keystore::open(d.path()).unwrap();
         assert!(matches!(
@@ -727,8 +1747,8 @@ mod tests {
         );
 
         // La copia anterior sigue abriéndose con la credencial antigua.
-        assert!(Keystore::verify_backup(&backup, &old).is_ok());
-        assert!(Keystore::verify_backup(&backup, &new).is_err());
+        assert!(Keystore::verify_backup(&backup, None, &old).is_ok());
+        assert!(Keystore::verify_backup(&backup, None, &new).is_err());
     }
 
     #[test]
@@ -780,10 +1800,10 @@ mod tests {
         let u = ks.unlock(&c).unwrap();
         ks.create_identity(&u, "Ana", 1).unwrap();
         let b = ks.export_backup(&u, 7).unwrap();
-        let s = Keystore::verify_backup(&b, &c).unwrap();
+        let s = Keystore::verify_backup(&b, None, &c).unwrap();
         assert_eq!((s.identities, s.contacts, s.created_unix), (1, 0, 7));
         assert!(matches!(
-            Keystore::verify_backup(&b, &cred("otra-credencial")),
+            Keystore::verify_backup(&b, None, &cred("otra-credencial")),
             Err(Error::AuthenticationFailed)
         ));
         // Claves selladas alteradas: se detecta sin restaurar.
@@ -795,10 +1815,147 @@ mod tests {
         let flipped = format!("{}{}", if &ct[..1] == "0" { "1" } else { "0" }, &ct[1..]);
         v["keystore"]["identities"][0]["sealed_keys"]["ciphertext"] = flipped.into();
         assert!(matches!(
-            Keystore::verify_backup(&v.to_string(), &c),
+            Keystore::verify_backup(&v.to_string(), None, &c),
             Err(Error::Corrupt(_))
         ));
-        assert!(Keystore::verify_backup("{}", &c).is_err());
+        assert!(Keystore::verify_backup("{}", None, &c).is_err());
+    }
+
+    #[test]
+    fn restore_requires_admin_account() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        ks.add_account(Some(&u), "ana", Role::User, &cred("usuario-cred"), 1)
+            .unwrap();
+        let b = ks.export_backup(&u, 1).unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let home = target.path().join("h");
+        assert!(matches!(
+            Keystore::restore_backup(&home, &b, None, &c),
+            Err(Error::Policy(_))
+        ));
+        assert!(matches!(
+            Keystore::restore_backup(&home, &b, Some("ana"), &cred("usuario-cred")),
+            Err(Error::Forbidden { .. })
+        ));
+        assert!(!Keystore::exists(&home));
+        Keystore::restore_backup(&home, &b, Some("admin"), &c).unwrap();
+    }
+
+    fn two_installations() -> (
+        tempfile::TempDir,
+        Keystore,
+        Unlocked,
+        Fingerprint,
+        tempfile::TempDir,
+        Keystore,
+    ) {
+        // A: autoridad con identidad propia. B: confía en A y conoce a Carol.
+        let da = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut a = Keystore::create(da.path(), Profile::Minimal, &c).unwrap();
+        let ua = a.unlock(&c).unwrap();
+        let auth = a
+            .create_identity(&ua, "Autoridad", 1)
+            .unwrap()
+            .fingerprint();
+        let db = tempfile::tempdir().unwrap();
+        let b = Keystore::create(db.path(), Profile::Minimal, &c).unwrap();
+        (da, a, ua, auth, db, b)
+    }
+
+    fn doc_of(ks: &Keystore, fp: &Fingerprint) -> IdentityDocument {
+        ks.identities()
+            .iter()
+            .find(|i| i.document.fingerprint().unwrap() == *fp)
+            .map(|i| i.document.clone())
+            .unwrap()
+    }
+
+    #[test]
+    fn revocation_list_flow_and_anti_rollback() {
+        let (_da, mut a, ua, auth, _db, mut b) = two_installations();
+        let carol = IdentityDocument::issue(&IdentityKeys::generate(), "Carol", 1).unwrap();
+        let carol_fp = carol.fingerprint().unwrap();
+        a.add_contact(carol.clone(), 2).unwrap();
+        b.add_contact(carol, 2).unwrap();
+        b.add_contact(doc_of(&a, &auth), 2).unwrap();
+
+        // Sin autoridades: no se usan listas.
+        assert_eq!(
+            b.revocation_freshness(10),
+            RevocationFreshness::NotConfigured
+        );
+        // Lista de un emisor que no es autoridad: rechazada.
+        let l1 = a.issue_revocation_list(&ua, &auth, 100).unwrap();
+        assert_eq!(l1.sequence, 1);
+        assert!(b.import_revocation_list(&l1, 100).is_err());
+
+        b.add_authority(&auth, 50).unwrap();
+        assert_eq!(
+            b.revocation_freshness(60),
+            RevocationFreshness::Stale {
+                issued_at_unix: None
+            }
+        );
+        let r = b.import_revocation_list(&l1, 100).unwrap();
+        assert!(r.newly_revoked.is_empty());
+        assert!(!b.revocation_freshness(200).is_stale());
+        // Reaplicar la misma lista: sin cambios.
+        b.import_revocation_list(&l1, 101).unwrap();
+
+        // El administrador de A revoca a Carol y emite la lista 2.
+        a.revoke_contact(&carol_fp, RevocationReason::Compromised, "admin", 150)
+            .unwrap();
+        let l2 = a.issue_revocation_list(&ua, &auth, 200).unwrap();
+        assert_eq!((l2.sequence, l2.entries.len()), (2, 1));
+        let r = b.import_revocation_list(&l2, 200).unwrap();
+        assert_eq!(r.newly_revoked, vec![carol_fp]);
+        let c = b
+            .contacts()
+            .iter()
+            .find(|c| c.document.fingerprint().unwrap() == carol_fp)
+            .unwrap();
+        assert!(!c.trust.is_active());
+        assert_eq!(
+            c.revoked_by,
+            Some(RevokedBy::Authority {
+                fingerprint: auth.to_hex()
+            })
+        );
+
+        // Volver a una lista anterior: rechazado (anti-rollback).
+        assert!(b.import_revocation_list(&l1, 300).is_err());
+
+        // Antigüedad: supera el máximo del perfil (30 días en minimal).
+        let max = b.max_revocation_age_secs();
+        assert!(!b.revocation_freshness(200 + max).is_stale());
+        assert!(b.revocation_freshness(201 + max).is_stale());
+        b.set_revocation_policy(Some(Some(50)), Some(StaleAction::Reject))
+            .unwrap();
+        let reopened = Keystore::open(b.home()).unwrap();
+        assert!(reopened.revocation_freshness(251).is_stale());
+        assert_eq!(reopened.revocation_policy().on_stale, StaleAction::Reject);
+
+        // Fechada en el futuro: rechazada.
+        let l3 = a
+            .issue_revocation_list(&ua, &auth, 200 + 10 * MAX_CLOCK_SKEW_SECS)
+            .unwrap();
+        assert!(b.import_revocation_list(&l3, 300).is_err());
+    }
+
+    #[test]
+    fn authority_must_be_known_active_and_kept() {
+        let (_da, a, _ua, auth, _db, mut b) = two_installations();
+        assert!(b.add_authority(&auth, 1).is_err(), "desconocida");
+        b.add_contact(doc_of(&a, &auth), 1).unwrap();
+        b.add_authority(&auth, 1).unwrap();
+        assert!(b.add_authority(&auth, 1).is_err(), "repetida");
+        assert!(b.remove_contact(&auth).is_err(), "es autoridad");
+        b.remove_authority(&auth).unwrap();
+        b.remove_contact(&auth).unwrap();
     }
 
     #[test]
@@ -808,6 +1965,14 @@ mod tests {
             Keystore::create(d.path(), Profile::Minimal, &cred("corta")),
             Err(Error::Policy(_))
         ));
+    }
+
+    #[test]
+    fn account_names_validated() {
+        assert!(validate_account_name("ana.lopez-2").is_ok());
+        assert!(validate_account_name("").is_err());
+        assert!(validate_account_name("ana lópez").is_err());
+        assert!(validate_account_name(&"a".repeat(33)).is_err());
     }
 
     #[test]
@@ -828,6 +1993,10 @@ mod tests {
         assert!(
             !disk.contains(&hex::encode(x.expose())),
             "clave privada en claro en disco"
+        );
+        assert!(
+            !disk.contains(&hex::encode(u2.kek.expose())),
+            "KEK del almacén en claro en disco"
         );
     }
 }

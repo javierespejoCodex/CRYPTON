@@ -129,6 +129,7 @@ mod tests {
             local,
             successor: None,
             predecessor: None,
+            revoked_by: None,
         }
     }
 

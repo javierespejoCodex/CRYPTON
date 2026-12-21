@@ -1,7 +1,101 @@
-//! Autenticación y sesión (CU-07, CU-08, RF-03, RF-07).
+//! Autenticación, autorización por rol y sesión (CU-07, CU-08, RF-03, RF-07;
+//! ADR-0013).
 
-use crypton_keystore::{AuthState, Keystore, Unlocked};
-use crypton_types::{Credential, Error, Result};
+use crypton_keystore::{Access, AuthState, Keystore};
+use crypton_types::{Credential, Error, Result, Role};
+
+/// Operaciones que exigen autenticarse, para decidir qué rol las permite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Encrypt,
+    Decrypt,
+    Verify,
+    CreateIdentity,
+    RevokeIdentity,
+    RotateIdentity,
+    RevocationCertificate,
+    ImportContact,
+    RemoveContact,
+    RevokeContact,
+    ManageRevocationPolicy,
+    IssueRevocationList,
+    Backup,
+    ManageAccounts,
+    ChangeOwnCredential,
+    Diagnose,
+}
+
+impl Operation {
+    /// Descripción para mensajes («la cuenta X no puede …»).
+    pub fn describe(self) -> &'static str {
+        match self {
+            Operation::Encrypt => "cifrar",
+            Operation::Decrypt => "descifrar",
+            Operation::Verify => "verificar contenedores",
+            Operation::CreateIdentity => "aprovisionar identidades",
+            Operation::RevokeIdentity => "revocar identidades",
+            Operation::RotateIdentity => "rotar identidades",
+            Operation::RevocationCertificate => "emitir certificados de revocación",
+            Operation::ImportContact => "importar contactos",
+            Operation::RemoveContact => "eliminar contactos",
+            Operation::RevokeContact => "revocar contactos",
+            Operation::ManageRevocationPolicy => "cambiar la política de revocación",
+            Operation::IssueRevocationList => "emitir listas de revocación",
+            Operation::Backup => "hacer copias de seguridad",
+            Operation::ManageAccounts => "gestionar cuentas",
+            Operation::ChangeOwnCredential => "cambiar su credencial",
+            Operation::Diagnose => "ejecutar el diagnóstico",
+        }
+    }
+
+    /// Nombre estable para el registro de eventos.
+    pub fn code(self) -> &'static str {
+        match self {
+            Operation::Encrypt => "encrypt",
+            Operation::Decrypt => "decrypt",
+            Operation::Verify => "verify",
+            Operation::CreateIdentity => "identity.create",
+            Operation::RevokeIdentity => "identity.revoke",
+            Operation::RotateIdentity => "identity.rotate",
+            Operation::RevocationCertificate => "identity.revocation-cert",
+            Operation::ImportContact => "contact.import",
+            Operation::RemoveContact => "contact.remove",
+            Operation::RevokeContact => "contact.revoke",
+            Operation::ManageRevocationPolicy => "revocation.policy",
+            Operation::IssueRevocationList => "revocation.issue-list",
+            Operation::Backup => "backup",
+            Operation::ManageAccounts => "account.manage",
+            Operation::ChangeOwnCredential => "credential.change",
+            Operation::Diagnose => "diagnose",
+        }
+    }
+}
+
+/// Matriz de permisos (memoria técnica, «Actores»; ADR-0013).
+///
+/// * El administrador es una especialización del usuario: puede todo lo que
+///   puede el usuario.
+/// * El operador solo diagnostica; su cuenta no puede desellar claves.
+/// * Cualquier cuenta puede cambiar su propia credencial.
+pub fn permits(role: Role, op: Operation) -> bool {
+    use Operation::*;
+    match op {
+        ChangeOwnCredential => true,
+        Encrypt | Decrypt | Verify => matches!(role, Role::User | Role::Admin),
+        Diagnose => matches!(role, Role::Operator | Role::Admin),
+        CreateIdentity
+        | RevokeIdentity
+        | RotateIdentity
+        | RevocationCertificate
+        | ImportContact
+        | RemoveContact
+        | RevokeContact
+        | ManageRevocationPolicy
+        | IssueRevocationList
+        | Backup
+        | ManageAccounts => role == Role::Admin,
+    }
+}
 
 /// Política de intentos: tras `free_attempts` fallos consecutivos, espera
 /// creciente `base · 2^(fallos − libres)` segundos, con tope (ST-02).
@@ -38,35 +132,61 @@ impl LockoutPolicy {
     }
 }
 
-/// Autentica contra el keystore aplicando la política de intentos.
-/// El mensaje de error no distingue el motivo del fallo (CU-07 2a).
+/// Autentica una cuenta aplicando la política de intentos (CU-07 pasos 1–2).
+/// El mensaje de error no distingue el motivo del fallo (CU-07 2a). Cada
+/// cuenta tiene su propio contador.
 pub fn authenticate(
     ks: &Keystore,
+    account: &str,
     credential: &Credential,
     now: u64,
     policy: &LockoutPolicy,
-) -> Result<Unlocked> {
-    let mut st = ks.auth_state()?;
+) -> Result<Access> {
+    let name = ks.account(account)?.name.clone();
+    let mut st = ks.auth_state(&name)?;
     if st.locked_until_unix > now {
         return Err(Error::Locked {
             retry_after_secs: st.locked_until_unix - now,
         });
     }
-    match ks.unlock(credential) {
-        Ok(u) => {
+    match ks.unlock_account(&name, credential) {
+        Ok(access) => {
             if st != AuthState::default() {
-                ks.save_auth_state(AuthState::default())?;
+                ks.save_auth_state(&name, AuthState::default())?;
             }
-            Ok(u)
+            Ok(access)
         }
         Err(Error::AuthenticationFailed) => {
             st.failed_attempts = st.failed_attempts.saturating_add(1);
             let delay = policy.delay_after(st.failed_attempts);
             st.locked_until_unix = if delay > 0 { now + delay } else { 0 };
-            ks.save_auth_state(st)?;
+            ks.save_auth_state(&name, st)?;
             Err(Error::AuthenticationFailed)
         }
         Err(e) => Err(e),
+    }
+}
+
+/// CU-07 completo: autentica y comprueba que el rol permite `op` (paso 3).
+/// Si no lo permite, el material desbloqueado se destruye antes de devolver
+/// `Forbidden` (3a): nunca sale una sesión parcialmente autorizada.
+pub fn authorize(
+    ks: &Keystore,
+    account: &str,
+    credential: &Credential,
+    op: Operation,
+    now: u64,
+    policy: &LockoutPolicy,
+) -> Result<Access> {
+    let access = authenticate(ks, account, credential, now, policy)?;
+    if permits(access.role, op) {
+        Ok(access)
+    } else {
+        Err(Error::Forbidden {
+            account: access.account.clone(),
+            role: access.role.to_string(),
+            operation: op.describe().into(),
+        })
     }
 }
 
@@ -189,20 +309,95 @@ mod tests {
         let t = 1_000;
         for _ in 0..3 {
             assert!(matches!(
-                authenticate(&ks, &bad, t, &p),
+                authenticate(&ks, "admin", &bad, t, &p),
                 Err(Error::AuthenticationFailed)
             ));
         }
         // Bloqueado incluso con la credencial correcta, sin probarla.
         assert!(matches!(
-            authenticate(&ks, &good, t + 1, &p),
+            authenticate(&ks, "admin", &good, t + 1, &p),
             Err(Error::Locked {
                 retry_after_secs: 1
             })
         ));
         // Pasado el bloqueo, la credencial correcta entra y reinicia el contador.
-        authenticate(&ks, &good, t + 2, &p).unwrap();
-        assert_eq!(ks.auth_state().unwrap(), AuthState::default());
+        authenticate(&ks, "admin", &good, t + 2, &p).unwrap();
+        assert_eq!(ks.auth_state("admin").unwrap(), AuthState::default());
+    }
+
+    #[test]
+    fn roles_are_enforced_and_lockout_is_per_account() {
+        let d = tempfile::tempdir().unwrap();
+        let admin = Credential::new("admin-credencial".into());
+        let user = Credential::new("usuario-cred".into());
+        let op = Credential::new("operador-cred".into());
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &admin).unwrap();
+        let u = ks.unlock(&admin).unwrap();
+        ks.add_account(Some(&u), "ana", Role::User, &user, 1)
+            .unwrap();
+        ks.add_account(None, "ops", Role::Operator, &op, 1).unwrap();
+        let p = LockoutPolicy::default();
+
+        authorize(&ks, "ana", &user, Operation::Decrypt, 10, &p).unwrap();
+        assert!(matches!(
+            authorize(&ks, "ana", &user, Operation::CreateIdentity, 10, &p),
+            Err(Error::Forbidden { .. })
+        ));
+        assert!(matches!(
+            authorize(&ks, "ops", &op, Operation::Decrypt, 10, &p),
+            Err(Error::Forbidden { .. })
+        ));
+        authorize(&ks, "ops", &op, Operation::Diagnose, 10, &p).unwrap();
+        authorize(&ks, "admin", &admin, Operation::Decrypt, 10, &p).unwrap();
+        authorize(&ks, "admin", &admin, Operation::Diagnose, 10, &p).unwrap();
+
+        // Los fallos de una cuenta no bloquean a las demás.
+        for _ in 0..3 {
+            let _ = authenticate(&ks, "ana", &op, 20, &p);
+        }
+        assert!(matches!(
+            authenticate(&ks, "ana", &user, 20, &p),
+            Err(Error::Locked { .. })
+        ));
+        authenticate(&ks, "admin", &admin, 20, &p).unwrap();
+        assert!(matches!(
+            authenticate(&ks, "nadie", &admin, 20, &p),
+            Err(Error::Policy(_))
+        ));
+    }
+
+    #[test]
+    fn permission_matrix() {
+        use Operation::*;
+        let all = [
+            Encrypt,
+            Decrypt,
+            Verify,
+            CreateIdentity,
+            RevokeIdentity,
+            RotateIdentity,
+            RevocationCertificate,
+            ImportContact,
+            RemoveContact,
+            RevokeContact,
+            ManageRevocationPolicy,
+            IssueRevocationList,
+            Backup,
+            ManageAccounts,
+            ChangeOwnCredential,
+            Diagnose,
+        ];
+        for op in all {
+            // El administrador hereda todo lo del usuario.
+            if permits(Role::User, op) {
+                assert!(permits(Role::Admin, op), "{op:?}");
+            }
+            // El operador nunca usa claves de datos ni gestiona confianza.
+            if permits(Role::Operator, op) {
+                assert!(matches!(op, Diagnose | ChangeOwnCredential), "{op:?}");
+            }
+        }
+        assert!(!permits(Role::User, Backup));
     }
 
     #[test]

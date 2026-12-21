@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crypton_core::{Crypton, Error, Profile, RevocationReason, SignatureStatus};
+use crypton_core::{Crypton, Error, Profile, RevocationReason, Role, SignatureStatus, StaleAction};
 use crypton_testkit::{credential, dir_contains, sample_data, tempdir, TempDir, PLAINTEXT_MARKER};
 
 const ALICE_CRED: &str = "alice-credencial-1";
@@ -71,8 +71,13 @@ fn no_temp_leftovers(dir: &Path) {
 fn exchange() -> (User, User, PathBuf, Vec<u8>) {
     let mut alice = User::new("Alice", ALICE_CRED);
     let mut bob = User::new("Bob", BOB_CRED);
-    alice.c.import_contact(&bob.export("Bob")).unwrap();
-    bob.c.import_contact(&alice.export("Alice")).unwrap();
+    alice
+        .c
+        .import_contact(&credential(alice.cred), &bob.export("Bob"))
+        .unwrap();
+    bob.c
+        .import_contact(&credential(bob.cred), &alice.export("Alice"))
+        .unwrap();
 
     let data = sample_data(200_000, 42); // varios bloques de 16 KiB
     let plain = alice.file("informe.pdf");
@@ -297,7 +302,7 @@ fn st13_revoked_identity_cannot_operate() {
     // Reimportar el documento de Bob no lo reactiva.
     let doc = bob.export("Bob");
     assert!(matches!(
-        alice.c.import_contact(&doc),
+        alice.c.import_contact(&credential(alice.cred), &doc),
         Err(Error::IdentityRevoked(_))
     ));
 
@@ -306,7 +311,10 @@ fn st13_revoked_identity_cannot_operate() {
     assert!(nueva.trust.is_active());
     alice
         .c
-        .import_contact(&bob.export(&nueva.fingerprint.to_hex()))
+        .import_contact(
+            &credential(alice.cred),
+            &bob.export(&nueva.fingerprint.to_hex()),
+        )
         .unwrap();
     assert!(matches!(
         alice.c.resolve("Bob"),
@@ -348,7 +356,8 @@ fn tampered_identity_document_rejected() {
     let mut doc: serde_json::Value = serde_json::from_str(&alice.export("Alice")).unwrap();
     doc["name"] = "Alicia (verificada)".into();
     assert!(matches!(
-        bob.c.import_contact(&doc.to_string()),
+        bob.c
+            .import_contact(&credential(bob.cred), &doc.to_string()),
         Err(Error::InvalidDocument(_))
     ));
 }
@@ -362,9 +371,9 @@ fn backup_and_restore() {
 
     let new_home = tempdir().unwrap();
     let home = new_home.path().join("h");
-    assert!(Crypton::restore(&home, &backup, &credential("otra-credencial")).is_err());
+    assert!(Crypton::restore(&home, &backup, None, &credential("otra-credencial")).is_err());
     assert!(!Crypton::exists(&home));
-    let restored = Crypton::restore(&home, &backup, &credential(BOB_CRED)).unwrap();
+    let restored = Crypton::restore(&home, &backup, None, &credential(BOB_CRED)).unwrap();
     let out = new_home.path().join("out.pdf");
     restored
         .decrypt_file(&credential(BOB_CRED), &ct, &out, false)
@@ -453,7 +462,10 @@ fn rotation_keeps_old_data_and_endorses_new_identity() {
         .c
         .import_revocation(&fs::read_to_string(&rev).unwrap())
         .unwrap();
-    let new = alice.c.import_contact(&r.document_json).unwrap();
+    let new = alice
+        .c
+        .import_contact(&credential(alice.cred), &r.document_json)
+        .unwrap();
     assert_eq!(new.predecessor, Some(old_fp));
     let old_at_alice = alice.c.resolve(&old_fp.to_hex()).unwrap();
     assert_eq!(old_at_alice.successor, Some(new.fingerprint));
@@ -514,15 +526,15 @@ fn backup_can_be_verified_without_restoring() {
     let (_alice, bob, _, _) = exchange();
     let b = bob.file("copia.json");
     bob.c.backup(&credential(BOB_CRED), &b, false).unwrap();
-    let s = Crypton::verify_backup(&b, &credential(BOB_CRED)).unwrap();
+    let s = Crypton::verify_backup(&b, None, &credential(BOB_CRED)).unwrap();
     assert_eq!((s.identities, s.active_identities, s.contacts), (1, 1, 1));
-    assert!(Crypton::verify_backup(&b, &credential("no-es-esta")).is_err());
+    assert!(Crypton::verify_backup(&b, None, &credential("no-es-esta")).is_err());
 
     let mut bytes = fs::read(&b).unwrap();
     let n = bytes.len() / 3;
     bytes[n] ^= 0x01;
     fs::write(&b, bytes).unwrap();
-    assert!(Crypton::verify_backup(&b, &credential(BOB_CRED)).is_err());
+    assert!(Crypton::verify_backup(&b, None, &credential(BOB_CRED)).is_err());
 }
 
 // ---- firma del remitente (CU-02) -------------------------------------------
@@ -576,7 +588,10 @@ fn cu02_unsigned_and_unknown_signers_are_reported() {
     // Carol firma sin que Bob la tenga como contacto.
     let mut carol = User::new("Carol", "carol-credencial-3");
     let bob_doc = bob.export("Bob");
-    carol.c.import_contact(&bob_doc).unwrap();
+    carol
+        .c
+        .import_contact(&credential(carol.cred), &bob_doc)
+        .unwrap();
     let p = carol.file("c.txt");
     fs::write(&p, b"hola").unwrap();
     let ct = carol.file("c.crp");
@@ -688,4 +703,343 @@ fn cu02_tampered_signed_container_writes_nothing() {
     ));
     assert!(!out.exists());
     no_temp_leftovers(&bob.work);
+}
+
+// ---- roles (CU-07 3a, ADR-0013) --------------------------------------------
+
+const USER_CRED: &str = "usuario-credencial-1";
+const OPS_CRED: &str = "operador-credencial-1";
+
+/// Bob (administrador) crea una cuenta de usuario y otra de operador.
+fn bob_with_accounts() -> (User, User, PathBuf, Vec<u8>) {
+    let (alice, mut bob, ct, data) = exchange();
+    let admin = credential(BOB_CRED);
+    bob.c
+        .add_account(&admin, "bob-user", Role::User, &credential(USER_CRED))
+        .unwrap();
+    bob.c
+        .add_account(&admin, "ops", Role::Operator, &credential(OPS_CRED))
+        .unwrap();
+    assert_eq!(bob.c.current_account().unwrap(), "admin");
+    // En una instancia nueva, con varias cuentas hay que indicar con cuál se entra.
+    let fresh = Crypton::open(&bob.home).unwrap();
+    assert!(matches!(
+        fresh.decrypt_file(&admin, &ct, &bob.file("x"), false),
+        Err(Error::Policy(_))
+    ));
+    (alice, bob, ct, data)
+}
+
+#[test]
+fn roles_separate_duties() {
+    let (alice, mut bob, ct, data) = bob_with_accounts();
+    let user = credential(USER_CRED);
+    let ops = credential(OPS_CRED);
+
+    // Usuario: cifra, descifra y verifica; no gestiona identidades ni copias.
+    bob.c.select_account(Some("bob-user")).unwrap();
+    assert_eq!(bob.c.authenticate(&user).unwrap().role, Role::User);
+    let out = bob.file("como-usuario.pdf");
+    bob.c.decrypt_file(&user, &ct, &out, false).unwrap();
+    assert_eq!(fs::read(&out).unwrap(), data);
+    for denied in [
+        bob.c.create_identity(&user, "Otra").map(|_| ()),
+        bob.c
+            .import_contact(&user, &alice.export("Alice"))
+            .map(|_| ()),
+        bob.c
+            .backup(&user, &bob.file("copia.json"), false)
+            .map(|_| ()),
+        bob.c.diagnose(&user).map(|_| ()),
+        bob.c
+            .add_account(&user, "yo-admin", Role::Admin, &user)
+            .map(|_| ()),
+    ] {
+        assert!(matches!(denied, Err(Error::Forbidden { .. })), "{denied:?}");
+    }
+    assert!(!bob.file("copia.json").exists());
+
+    // Operador: diagnostica, pero no puede usar ninguna clave.
+    bob.c.select_account(Some("ops")).unwrap();
+    assert!(matches!(
+        bob.c.decrypt_file(&ops, &ct, &bob.file("op.pdf"), false),
+        Err(Error::Forbidden { .. })
+    ));
+    assert!(!bob.file("op.pdf").exists());
+    assert!(matches!(
+        bob.c.verify_file(&ops, &ct),
+        Err(Error::Forbidden { .. })
+    ));
+    let d = bob.c.diagnose(&ops).unwrap();
+    assert_eq!(d.accounts.len(), 3);
+    assert_eq!((d.identities_active, d.contacts_active), (1, 1));
+    assert!(d.findings.is_empty(), "{:?}", d.findings);
+    assert!(d.recent_events.iter().any(|e| e.contains("forbidden")));
+    // El diagnóstico no contiene credenciales ni contenido.
+    let text = format!("{d:?}");
+    for secret in [BOB_CRED, USER_CRED, OPS_CRED] {
+        assert!(!text.contains(secret));
+    }
+
+    // La denegación queda registrada (CU-07 3a), sin credenciales.
+    let log = fs::read_to_string(bob.c.event_log_path()).unwrap();
+    assert!(log.contains("account=bob-user op=identity.create forbidden"));
+    assert!(dir_contains(&bob.home, USER_CRED.as_bytes()).is_empty());
+    assert!(dir_contains(&bob.home, OPS_CRED.as_bytes()).is_empty());
+}
+
+#[test]
+fn admin_unblocks_and_manages_accounts() {
+    let (_alice, mut bob, ct, _) = bob_with_accounts();
+    let admin = credential(BOB_CRED);
+    bob.c.select_account(Some("bob-user")).unwrap();
+    for _ in 0..3 {
+        let _ = bob.c.verify_file(&credential("equivocada-1"), &ct);
+    }
+    assert!(matches!(
+        bob.c.verify_file(&credential(USER_CRED), &ct),
+        Err(Error::Locked { .. })
+    ));
+    // El bloqueo de una cuenta no afecta a las demás.
+    bob.c.select_account(Some("admin")).unwrap();
+    bob.c.verify_file(&admin, &ct).unwrap();
+    let ops = bob.c.diagnose(&admin).unwrap();
+    assert!(ops.findings.iter().any(|f| f.contains("bob-user")));
+
+    let a = bob.c.unblock_account(&admin, "bob-user").unwrap();
+    assert_eq!((a.failed_attempts, a.locked_until_unix), (0, None));
+    bob.c.select_account(Some("bob-user")).unwrap();
+    bob.c.verify_file(&credential(USER_CRED), &ct).unwrap();
+
+    // Cada cuenta cambia su propia credencial; las demás no se ven afectadas.
+    bob.c
+        .change_credential(&credential(USER_CRED), &credential("usuario-nueva-2"))
+        .unwrap();
+    bob.c
+        .verify_file(&credential("usuario-nueva-2"), &ct)
+        .unwrap();
+    bob.c.select_account(Some("admin")).unwrap();
+    bob.c.verify_file(&admin, &ct).unwrap();
+
+    // No se puede eliminar el último administrador.
+    assert!(bob.c.remove_account(&admin, "admin").is_err());
+    bob.c.remove_account(&admin, "ops").unwrap();
+    assert_eq!(bob.c.accounts().len(), 2);
+
+    // Una copia con varias cuentas se restaura con la de administrador.
+    let backup = bob.file("copia.json");
+    bob.c.backup(&admin, &backup, false).unwrap();
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("h");
+    assert!(matches!(
+        Crypton::restore(
+            &home,
+            &backup,
+            Some("bob-user"),
+            &credential("usuario-nueva-2")
+        ),
+        Err(Error::Forbidden { .. })
+    ));
+    let s =
+        Crypton::verify_backup(&backup, Some("bob-user"), &credential("usuario-nueva-2")).unwrap();
+    assert_eq!(s.accounts, 2);
+    let restored = Crypton::restore(&home, &backup, Some("admin"), &admin).unwrap();
+    assert_eq!(restored.current_account().unwrap(), "admin");
+}
+
+// ---- listas de revocación y antigüedad (ST-14, ADR-0013) ------------------
+
+/// Alice es la autoridad de revocación de Bob. Los dos conocen a Carol.
+fn with_authority() -> (User, User, User, PathBuf) {
+    let (mut alice, mut bob, ct, _) = exchange();
+    let carol = User::new("Carol", "carol-credencial-3");
+    alice
+        .c
+        .import_contact(&credential(alice.cred), &carol.export("Carol"))
+        .unwrap();
+    bob.c
+        .import_contact(&credential(bob.cred), &carol.export("Carol"))
+        .unwrap();
+    bob.c
+        .add_revocation_authority(&credential(BOB_CRED), "Alice")
+        .unwrap();
+    (alice, bob, carol, ct)
+}
+
+#[test]
+fn st14_stale_revocation_information_warns_or_rejects() {
+    let (mut alice, mut bob, _carol, _) = with_authority();
+    let p = bob.file("nota.txt");
+    fs::write(&p, b"nota").unwrap();
+    let admin = credential(BOB_CRED);
+
+    // Autoridad configurada pero ninguna lista aplicada: obsoleta.
+    let st = bob.c.revocation_status();
+    assert!(st.freshness.is_stale());
+    assert_eq!(
+        st.max_age_secs,
+        Profile::Minimal.max_revocation_list_age_secs()
+    );
+    let r = bob
+        .c
+        .encrypt_file(
+            &admin,
+            &p,
+            &bob.file("1.crp"),
+            &["Carol".into()],
+            None,
+            false,
+        )
+        .unwrap();
+    assert_eq!(r.warnings.len(), 1, "aviso por defecto");
+
+    // Política «rechazar»: cifrar a un contacto se rechaza; a uno mismo, no.
+    bob.c
+        .set_revocation_policy(&admin, None, Some(StaleAction::Reject))
+        .unwrap();
+    assert!(matches!(
+        bob.c.encrypt_file(
+            &admin,
+            &p,
+            &bob.file("2.crp"),
+            &["Carol".into()],
+            None,
+            false
+        ),
+        Err(Error::StaleRevocationList(_))
+    ));
+    assert!(!bob.file("2.crp").exists());
+    let r = bob
+        .c
+        .encrypt_file(&admin, &p, &bob.file("3.crp"), &["Bob".into()], None, false)
+        .unwrap();
+    assert!(r.warnings.is_empty());
+
+    // Exigir la firma de un contacto con información obsoleta: no escribe nada.
+    let signed = alice.file("firmado.crp");
+    fs::write(alice.file("f.txt"), b"firmado").unwrap();
+    alice
+        .c
+        .encrypt_file(
+            &credential(ALICE_CRED),
+            &alice.file("f.txt"),
+            &signed,
+            &["Bob".into()],
+            Some("Alice"),
+            false,
+        )
+        .unwrap();
+    let out = bob.file("firmado.txt");
+    assert!(matches!(
+        bob.c.decrypt_file_signed_only(&admin, &signed, &out, false),
+        Err(Error::StaleRevocationList(_))
+    ));
+    assert!(!out.exists());
+    // Sin exigir firma, descifra con sus propias claves y avisa.
+    let r = bob.c.decrypt_file(&admin, &signed, &out, false).unwrap();
+    assert_eq!(r.warnings.len(), 1);
+    fs::remove_file(&out).unwrap();
+
+    // Al aplicar una lista reciente de la autoridad, deja de estar obsoleta.
+    let list = alice
+        .c
+        .issue_revocation_list(&credential(ALICE_CRED), "Alice")
+        .unwrap();
+    let report = bob.c.import_revocation_list(&list).unwrap();
+    assert_eq!(report.issuer.name, "Alice");
+    assert!(!bob.c.revocation_status().freshness.is_stale());
+    bob.c
+        .encrypt_file(
+            &admin,
+            &p,
+            &bob.file("4.crp"),
+            &["Carol".into()],
+            None,
+            false,
+        )
+        .unwrap();
+    let r = bob
+        .c
+        .decrypt_file_signed_only(&admin, &signed, &out, false)
+        .unwrap();
+    assert!(r.warnings.is_empty() && r.signature.is_trusted());
+}
+
+#[test]
+fn authority_list_revokes_without_holder_key() {
+    let (mut alice, mut bob, _carol, _) = with_authority();
+    // El administrador de Alice revoca a Carol sin su clave y emite la lista.
+    let carol_at_alice = alice
+        .c
+        .revoke_contact(
+            &credential(ALICE_CRED),
+            "Carol",
+            RevocationReason::Compromised,
+        )
+        .unwrap();
+    assert!(carol_at_alice.revoked_by.is_some());
+    let l1 = alice
+        .c
+        .issue_revocation_list(&credential(ALICE_CRED), "Alice")
+        .unwrap();
+    let report = bob.c.import_revocation_list(&l1).unwrap();
+    assert_eq!(report.newly_revoked.len(), 1);
+    assert_eq!(report.newly_revoked[0].name, "Carol");
+
+    let p = bob.file("n.txt");
+    fs::write(&p, b"n").unwrap();
+    assert!(matches!(
+        bob.c.encrypt_file(
+            &credential(BOB_CRED),
+            &p,
+            &bob.file("n.crp"),
+            &["Carol".into()],
+            None,
+            false
+        ),
+        Err(Error::IdentityRevoked(_))
+    ));
+
+    // Una lista alterada o de alguien que no es autoridad se rechaza.
+    let mut forged: serde_json::Value = serde_json::from_str(&l1).unwrap();
+    forged["entries"] = serde_json::json!([]);
+    forged["sequence"] = 99.into();
+    assert!(bob.c.import_revocation_list(&forged.to_string()).is_err());
+    let mut mallory = User::new("Mallory", "mallory-credencial");
+    let fake = mallory
+        .c
+        .issue_revocation_list(&credential("mallory-credencial"), "Mallory")
+        .unwrap();
+    assert!(matches!(
+        bob.c.import_revocation_list(&fake),
+        Err(Error::Policy(_))
+    ));
+    // Repetir una lista ya aplicada no cambia nada.
+    assert!(bob
+        .c
+        .import_revocation_list(&l1)
+        .unwrap()
+        .newly_revoked
+        .is_empty());
+
+    // Solo el administrador decide las autoridades.
+    bob.c
+        .add_account(
+            &credential(BOB_CRED),
+            "bob-user",
+            Role::User,
+            &credential(USER_CRED),
+        )
+        .unwrap();
+    bob.c.select_account(Some("bob-user")).unwrap();
+    assert!(matches!(
+        bob.c
+            .remove_revocation_authority(&credential(USER_CRED), "Alice"),
+        Err(Error::Forbidden { .. })
+    ));
+    assert!(matches!(
+        bob.c
+            .revoke_contact(&credential(USER_CRED), "Alice", RevocationReason::Retired),
+        Err(Error::Forbidden { .. })
+    ));
 }

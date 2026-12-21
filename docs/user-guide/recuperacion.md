@@ -3,8 +3,13 @@
 Procedimientos de CRYPTON 0.1 para mantener tus claves y recuperarte de pérdidas o compromisos.
 Decisión de diseño: [ADR-0011](../adr/0011-ciclo-de-vida-y-recuperacion.md).
 
-> **Principio:** CRYPTON no tiene clave maestra. Si pierdes **a la vez** la credencial y todas las
-> copias, los datos cifrados para ti no se pueden recuperar. Es deliberado.
+> **Principio:** CRYPTON no tiene clave de recuperación. Si pierdes **a la vez** la credencial de
+> todas las cuentas de administrador y de usuario del almacén y todas las copias, los datos
+> cifrados para ti no se pueden recuperar. Es deliberado.
+>
+> Con varias cuentas (ADR-0013), perder la credencial de una no es grave: un administrador puede
+> eliminarla y crear otra (`crypton account remove` / `account add`). Por eso conviene tener una
+> segunda cuenta de administrador con su credencial guardada aparte.
 
 ## 1. Al crear una identidad (hazlo una vez)
 

@@ -6,17 +6,20 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 
 | Amenaza | Protección en 0.1 | Prueba |
 |---|---|---|
-| Robo o copia del directorio de datos / USB | Claves privadas selladas con una KEK derivada por Argon2id de la credencial; la KEK nunca se escribe | ST-01, ST-03 |
-| Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos | ST-02 |
+| Robo o copia del directorio de datos / USB | Claves privadas selladas con la KEK del almacén, que solo se guarda envuelta por la clave Argon2id de cada cuenta; ninguna de las dos se escribe en claro | ST-01, ST-03 |
+| Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos, por cuenta | ST-02 |
+| Operación fuera del rol (CU-07 3a) | Cada operación se autoriza según el rol de la cuenta; la denegación se registra. La cuenta de operador no envuelve la KEK: no puede desellar ninguna clave aunque se salte la aplicación. El rol se autentica junto a la KEK envuelta: editarlo en disco invalida la cuenta (ADR-0013) | IT |
+| Contacto revocado del que no llegó la revocación (R08, ST-14) | Listas de revocación fechadas y firmadas por una autoridad, con secuencia anti-*rollback*; antigüedad máxima por perfil; aviso o rechazo (según política) al cifrar a contactos o exigir su firma con información obsoleta | ST-14, IT |
 | Manipulación del contenedor | Cabecera con HMAC; bloques AEAD con índice y marca de último bloque en el nonce | ST-06…ST-09 |
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra | ST-13 |
 | Pérdida de claves o de la credencial (R08) | Copia sellada comprobable, certificado de revocación anticipado y rotación con sucesora firmada (ADR-0011) | IT |
-| Credencial expuesta | Cambio de credencial con nueva KEK y nuevo sellado de todas las claves | IT |
+| Credencial expuesta | Cambio de credencial: nueva sal y nueva clave de cuenta que vuelve a envolver la KEK del almacén; la credencial antigua deja de abrirlo | IT |
 | Suplantación del remitente | Firma Ed25519 opcional de cabecera y bloques, cifrada y ligada al contenedor (CRP 0.2) | IT, ST |
-| Revocación falsificada | Debe estar firmada por la propia identidad | IT |
+| Revocación falsificada | Registro firmado por la propia identidad, o lista firmada por una autoridad de confianza | IT, fuzzing |
+| Revocación sin la clave del titular | Un administrador revoca el contacto localmente y lo distribuye en una lista firmada (ADR-0013) | IT |
 
 ## Qué NO protege (límites explícitos)
 
@@ -38,8 +41,22 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   servicio), aunque no suplantarla.
 * **Copias tras cambiar la credencial.** Las copias anteriores siguen abriéndose con la credencial
   antigua; hay que destruirlas o rehacerlas.
-* **Distribución de revocaciones.** Es manual (archivo offline). No hay antigüedad máxima de
-  lista ni advertencia de lista obsoleta todavía (ST-14 pendiente).
+* **Separación entre usuario y administrador en el mismo equipo.** Las dos cuentas pueden
+  desellar las claves, así que la diferencia entre ellas la impone el software, no la
+  criptografía: un usuario con acceso de escritura al directorio de datos y un programa
+  modificado podría firmar o revocar en nombre de una identidad. Solo la cuenta de operador
+  está separada criptográficamente. Para una separación real, el administrador debe custodiar
+  identidades en otra instalación o en un token (etapas 2 y 6).
+* **Distribución de revocaciones.** Es manual (archivo offline). Entre una revocación y la
+  llegada de la lista siguiente, un contacto revocado puede seguir aceptándose: el riesgo se
+  acota con la antigüedad máxima (7 o 30 días según el perfil, provisional) y con el aviso o
+  rechazo. Sin autoridades configuradas no hay referencia de antigüedad. Un atacante que impida
+  que lleguen listas nuevas solo consigue que la información quede obsoleta, lo que se avisa.
+* **Autoridad de revocación comprometida.** Puede revocar a cualquiera de las identidades que
+  conozca la instalación (denegación de servicio), aunque no suplantarlas. Si se revoca su
+  identidad, sus listas dejan de aceptarse.
+* **Reloj del equipo.** La antigüedad se calcula con el reloj local: un reloj atrasado hace
+  parecer reciente una lista vieja. Se rechazan listas fechadas más de un día en el futuro.
 * **Metadatos.** El tamaño aproximado del archivo, el número de destinatarios y una referencia
   estable de cada destinatario son visibles sin clave.
 * **Interfaz gráfica.** Mientras la sesión de escritorio está activa, la credencial se guarda en

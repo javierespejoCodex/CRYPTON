@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crypton_api::{
-    now_unix, Credential, Error, Fingerprint, IdentitySummary, InspectReport, PlatformInfo,
-    Profile, RevocationReason, Session, SessionState, SignatureStatus, TrustState,
+    now_unix, AccountSummary, Credential, DiagnosticReport, Error, Fingerprint, IdentitySummary,
+    InspectReport, PlatformInfo, Profile, RevocationFreshness, RevocationReason, RevocationStatus,
+    Role, Session, SessionState, SignatureStatus, StaleAction, TrustState, DAY_SECS,
     MIN_CREDENTIAL_LEN,
 };
 use eframe::egui::{self, Color32, RichText};
@@ -28,6 +29,7 @@ enum Tab {
     Decrypt,
     Identities,
     Backup,
+    Admin,
 }
 
 /// Para qué se abrió el diálogo de archivos.
@@ -45,6 +47,8 @@ enum Target {
     RotateDir(Fingerprint),
     Backup,
     VerifyBackup,
+    IssueList(Fingerprint),
+    ImportList,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,8 +117,50 @@ impl KeysForm {
 struct RevokeDialog {
     fingerprint: Fingerprint,
     name: String,
+    /// Identidad propia (registro firmado) o contacto (decisión del administrador).
+    local: bool,
     reason: RevocationReason,
     confirm_text: String,
+}
+
+/// Formulario de la pestaña Administración.
+struct AdminForm {
+    new_name: String,
+    new_role: Role,
+    new_credential: String,
+    new_confirm: String,
+    max_age_days: String,
+    on_stale: Option<StaleAction>,
+    authority: Option<Fingerprint>,
+    issuer: Option<Fingerprint>,
+}
+
+impl Default for AdminForm {
+    fn default() -> Self {
+        Self {
+            new_name: String::new(),
+            new_role: Role::User,
+            new_credential: String::new(),
+            new_confirm: String::new(),
+            max_age_days: String::new(),
+            on_stale: None,
+            authority: None,
+            issuer: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for AdminForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AdminForm([REDACTED])")
+    }
+}
+
+impl AdminForm {
+    fn clear(&mut self) {
+        clear(&mut self.new_credential);
+        clear(&mut self.new_confirm);
+    }
 }
 
 pub struct CryptonApp {
@@ -126,6 +172,12 @@ pub struct CryptonApp {
     init_profile: Profile,
     session: Session<Credential>,
     identities: Vec<IdentitySummary>,
+    accounts: Vec<AccountSummary>,
+    revocation: Option<RevocationStatus>,
+    /// Cuenta elegida en la pantalla de desbloqueo.
+    login_account: Option<String>,
+    /// Cuenta de la sesión activa y su rol.
+    me: Option<AccountSummary>,
     tab: Tab,
 
     cred_input: String,
@@ -137,6 +189,8 @@ pub struct CryptonApp {
     rotate: Option<RotateDialog>,
     pending_rotate_name: String,
     keys: KeysForm,
+    admin: AdminForm,
+    diagnostic: Option<DiagnosticReport>,
 
     dialog: FileDialog,
     target: Option<Target>,
@@ -154,7 +208,7 @@ impl std::fmt::Debug for CryptonApp {
 impl CryptonApp {
     pub fn new(home: PathBuf, init_profile: Profile) -> Self {
         let (worker, open_error) = Worker::new(&home);
-        let (has_keystore, identities, profile) = worker.snapshot();
+        let (has_keystore, identities, profile, view) = worker.snapshot();
         let mut app = Self {
             home,
             platform: PlatformInfo::detect(),
@@ -164,6 +218,10 @@ impl CryptonApp {
             init_profile,
             session: Session::new(INACTIVITY_TIMEOUT_SECS),
             identities,
+            accounts: view.accounts,
+            revocation: view.revocation,
+            login_account: None,
+            me: None,
             tab: Tab::Encrypt,
             cred_input: String::new(),
             cred_confirm: String::new(),
@@ -174,6 +232,8 @@ impl CryptonApp {
             rotate: None,
             pending_rotate_name: String::new(),
             keys: KeysForm::default(),
+            admin: AdminForm::default(),
+            diagnostic: None,
             dialog: FileDialog::new()
                 .labels(spanish_labels())
                 .id(egui::Id::unique("crypton-file-dialog")),
@@ -196,6 +256,23 @@ impl CryptonApp {
 
     fn active(&self) -> bool {
         matches!(self.session.state(), SessionState::Active { .. })
+    }
+
+    fn role(&self) -> Option<Role> {
+        self.me.as_ref().map(|m| m.role)
+    }
+
+    fn is_admin(&self) -> bool {
+        self.role() == Some(Role::Admin)
+    }
+
+    /// Puede cifrar, descifrar y ver identidades (usuario o administrador).
+    fn has_keys(&self) -> bool {
+        self.role().is_some_and(Role::has_key_access)
+    }
+
+    fn revocation_warning(&self) -> Option<String> {
+        self.revocation.as_ref()?.warning(now_unix())
     }
 
     /// Credencial de la sesión activa, registrando actividad. `None` si la
@@ -231,7 +308,21 @@ impl CryptonApp {
         self.revoke = None;
         self.rotate = None;
         self.keys.clear();
+        self.admin.clear();
+        self.diagnostic = None;
         self.push(Level::Info, why);
+    }
+
+    /// Tras autenticarse, la pestaña inicial depende del rol.
+    fn start_session(&mut self, credential: Credential, me: AccountSummary, now: u64) {
+        self.session.on_authenticated(credential, now);
+        let keys = me.role.has_key_access();
+        self.me = Some(me);
+        if !keys {
+            self.tab = Tab::Admin;
+        } else if self.tab == Tab::Admin && !self.is_admin() {
+            self.tab = Tab::Encrypt;
+        }
     }
 
     fn handle(&mut self, done: Done) {
@@ -239,9 +330,11 @@ impl CryptonApp {
         self.has_keystore = done.profile.is_some();
         self.profile = done.profile;
         self.identities = done.identities;
+        self.accounts = done.view.accounts;
+        self.revocation = done.view.revocation;
         match done.result {
-            Ok(Outcome::Initialized(c)) => {
-                self.session.on_authenticated(c, now);
+            Ok(Outcome::Initialized(c, me)) => {
+                self.start_session(c, me, now);
                 self.push(
                     Level::Ok,
                     "Almacén creado. Crea ahora tu identidad en la pestaña Identidades.",
@@ -254,12 +347,25 @@ impl CryptonApp {
                 self.keys.clear();
                 self.push(
                     Level::Ok,
-                    "Credencial cambiada y claves selladas de nuevo. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva.",
+                    "Credencial cambiada. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva.",
                 );
             }
-            Ok(Outcome::Unlocked(c)) => {
-                self.session.on_authenticated(c, now);
-                self.push(Level::Ok, "Sesión desbloqueada.");
+            Ok(Outcome::Unlocked(c, me)) => {
+                let m = format!("Sesión desbloqueada: «{}» ({}).", me.name, me.role);
+                self.start_session(c, me, now);
+                self.push(Level::Ok, m);
+            }
+            Ok(Outcome::Diagnosed(r)) => {
+                let level = if r.findings.is_empty() {
+                    Level::Ok
+                } else {
+                    Level::Warn
+                };
+                self.push(
+                    level,
+                    format!("Diagnóstico: {} problemas.", r.findings.len()),
+                );
+                self.diagnostic = Some(r);
             }
             Ok(Outcome::Message(m)) => {
                 self.new_identity_name.clear();
@@ -272,37 +378,43 @@ impl CryptonApp {
                     None => "sin firma".into(),
                 };
                 self.enc.result = Some(format!(
-                    "Contenedor: {}\nHuella SHA-256: {}\n{} → {} en {} bloques\nDestinatarios: {}\nFirma: {signed}",
+                    "Contenedor: {}\nHuella SHA-256: {}\n{} → {} en {} bloques\nDestinatarios: {}\nFirma: {signed}{}",
                     r.output.display(),
                     r.container_sha256,
                     logic::human_bytes(r.plaintext_len),
                     logic::human_bytes(r.container_len),
                     r.blocks,
-                    to.join(", ")
+                    to.join(", "),
+                    warnings_text(&r.warnings)
                 ));
                 self.push(Level::Ok, format!("Cifrado: {}", r.output.display()));
+                for w in &r.warnings {
+                    self.push(Level::Warn, format!("Aviso: {w}"));
+                }
             }
             Ok(Outcome::Decrypted(r)) => {
                 let m = format!(
-                    "Verificado y descifrado en {} ({}, como «{}»).\nAutoría: {}.",
+                    "Verificado y descifrado en {} ({}, como «{}»).\nAutoría: {}.{}",
                     r.output.display(),
                     logic::human_bytes(r.plaintext_len),
                     r.recipient.name,
-                    r.signature.describe()
+                    r.signature.describe(),
+                    warnings_text(&r.warnings)
                 );
-                let level = signature_level(&r.signature);
+                let level = warn_if(signature_level(&r.signature), &r.warnings);
                 self.dec.result = Some((level, m.clone()));
                 self.push(level, m);
             }
             Ok(Outcome::Verified(r)) => {
                 let m = format!(
-                    "Contenedor íntegro: {}, {} bloques, para «{}».\nAutoría: {}.",
+                    "Contenedor íntegro: {}, {} bloques, para «{}».\nAutoría: {}.{}",
                     logic::human_bytes(r.plaintext_len),
                     r.blocks,
                     r.recipient.name,
-                    r.signature.describe()
+                    r.signature.describe(),
+                    warnings_text(&r.warnings)
                 );
-                let level = signature_level(&r.signature);
+                let level = warn_if(signature_level(&r.signature), &r.warnings);
                 self.dec.result = Some((level, m.clone()));
                 self.push(level, m);
             }
@@ -314,7 +426,14 @@ impl CryptonApp {
                     // La credencial de la sesión ya no sirve: estado seguro.
                     self.session.critical_failure();
                 }
-                if e.is_integrity() || matches!(e, Error::NotRecipient) {
+                if e.is_integrity()
+                    || matches!(
+                        e,
+                        Error::NotRecipient
+                            | Error::UntrustedSignature(_)
+                            | Error::StaleRevocationList(_)
+                    )
+                {
                     self.dec.result = Some((Level::Error, e.to_string()));
                 }
                 self.push(Level::Error, e.to_string());
@@ -330,6 +449,9 @@ impl CryptonApp {
             ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).weak());
             if let Some(p) = self.profile {
                 ui.label(RichText::new(format!("perfil {p}")).weak());
+            }
+            if let (Some(me), true) = (&self.me, self.active()) {
+                ui.label(RichText::new(format!("cuenta «{}» ({})", me.name, me.role)).weak());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
@@ -419,7 +541,7 @@ impl CryptonApp {
             ui.colored_label(ERR, "Las credenciales no coinciden.");
         }
         ui.label(
-            RichText::new("Si pierdes la credencial no hay forma de recuperar las claves: no existe clave maestra.")
+            RichText::new("Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, no hay forma de recuperar las claves.")
                 .color(WARN),
         );
         let enabled = long_enough && same && self.worker.busy().is_none();
@@ -452,6 +574,28 @@ impl CryptonApp {
                 );
                 return;
             }
+            // Con varias cuentas hay que elegir con cuál se entra (CU-07).
+            let several = self.accounts.len() > 1;
+            if several {
+                let shown = self
+                    .login_account
+                    .clone()
+                    .unwrap_or_else(|| "Elige tu cuenta".into());
+                egui::ComboBox::from_id_salt("login-account")
+                    .selected_text(shown)
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for a in &self.accounts {
+                            ui.selectable_value(
+                                &mut self.login_account,
+                                Some(a.name.clone()),
+                                format!("{} ({})", a.name, a.role),
+                            );
+                        }
+                    });
+            } else {
+                self.login_account = None;
+            }
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.cred_input)
                     .password(true)
@@ -459,7 +603,9 @@ impl CryptonApp {
                     .desired_width(260.0),
             );
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let can = !self.cred_input.is_empty() && self.worker.busy().is_none();
+            let can = !self.cred_input.is_empty()
+                && self.worker.busy().is_none()
+                && (!several || self.login_account.is_some());
             if (ui
                 .add_enabled(can, egui::Button::new("Desbloquear"))
                 .clicked()
@@ -467,13 +613,37 @@ impl CryptonApp {
                 && can
             {
                 let credential = Credential::new(std::mem::take(&mut self.cred_input));
-                self.submit(ui.ctx(), Job::Unlock { credential });
+                let account = self.login_account.clone();
+                self.submit(
+                    ui.ctx(),
+                    Job::Unlock {
+                        account,
+                        credential,
+                    },
+                );
             }
         });
     }
 
     fn encrypt_tab(&mut self, ui: &mut egui::Ui) {
         ui.heading("Cifrar un archivo");
+        if let Some(w) = self.revocation_warning() {
+            let reject = self
+                .revocation
+                .as_ref()
+                .is_some_and(|r| r.on_stale == StaleAction::Reject);
+            ui.colored_label(
+                if reject { ERR } else { WARN },
+                format!(
+                    "⚠ {w}{}",
+                    if reject {
+                        " La política rechaza cifrar a contactos hasta entonces."
+                    } else {
+                        ""
+                    }
+                ),
+            );
+        }
         ui.add_space(6.0);
         if path_row(ui, "Archivo", self.enc.input.clone().as_ref(), "Elegir…") {
             self.target = Some(Target::EncryptInput);
@@ -770,27 +940,36 @@ impl CryptonApp {
     fn identities_tab(&mut self, ui: &mut egui::Ui) {
         ui.heading("Identidades");
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Nueva identidad propia:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.new_identity_name)
-                    .hint_text("Nombre")
-                    .desired_width(200.0),
-            );
-            let name = self.new_identity_name.trim().to_owned();
-            if ui
-                .add_enabled(
-                    !name.is_empty() && self.worker.busy().is_none(),
-                    egui::Button::new("Crear"),
+        let admin = self.is_admin();
+        if !admin {
+            ui.label(
+                RichText::new(
+                    "Aprovisionar, revocar o rotar identidades e importar contactos es tarea del administrador.",
                 )
-                .clicked()
-            {
-                if let Some(credential) = self.session_credential() {
-                    self.submit(ui.ctx(), Job::CreateIdentity { credential, name });
+                .weak(),
+            );
+        }
+        ui.add_enabled_ui(admin, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Nueva identidad propia:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_identity_name)
+                        .hint_text("Nombre")
+                        .desired_width(200.0),
+                );
+                let name = self.new_identity_name.trim().to_owned();
+                if ui
+                    .add_enabled(
+                        !name.is_empty() && self.worker.busy().is_none(),
+                        egui::Button::new("Crear"),
+                    )
+                    .clicked()
+                {
+                    if let Some(credential) = self.session_credential() {
+                        self.submit(ui.ctx(), Job::CreateIdentity { credential, name });
+                    }
                 }
-            }
-        });
-        ui.horizontal(|ui| {
+            });
             if ui
                 .button("Importar contacto…")
                 .on_hover_text("Documento público (.cid.json) de otra persona")
@@ -798,10 +977,14 @@ impl CryptonApp {
             {
                 self.open_dialog(Target::ImportContact, false);
             }
-            if ui.button("Importar revocación…").clicked() {
-                self.open_dialog(Target::ImportRevocation, false);
-            }
         });
+        if ui
+            .button("Importar revocación…")
+            .on_hover_text("Registro firmado por la identidad revocada; no exige autenticación")
+            .clicked()
+        {
+            self.open_dialog(Target::ImportRevocation, false);
+        }
         ui.add_space(8.0);
 
         let mut action: Option<(Target, bool)> = None;
@@ -831,6 +1014,9 @@ impl CryptonApp {
                         );
                         ui.vertical(|ui| {
                             ui.label(trust_text(&id.trust));
+                            if let Some(by) = &id.revoked_by {
+                                ui.label(RichText::new(revoked_by_text(by)).small().weak());
+                            }
                             if let Some(next) = id.successor {
                                 ui.label(
                                     RichText::new(format!("→ sustituida por {}", next.display_short()))
@@ -850,18 +1036,26 @@ impl CryptonApp {
                             if ui.small_button("Exportar…").clicked() {
                                 action = Some((Target::Export(id.fingerprint), true));
                             }
-                            if id.local
+                            if admin
                                 && id.trust.is_active()
-                                && ui.small_button("Revocar…").clicked()
+                                && ui
+                                    .small_button("Revocar…")
+                                    .on_hover_text(if id.local {
+                                        "Revoca tu identidad con un registro firmado"
+                                    } else {
+                                        "Revoca el contacto por decisión del administrador"
+                                    })
+                                    .clicked()
                             {
                                 revoke = Some(RevokeDialog {
                                     fingerprint: id.fingerprint,
                                     name: id.name.clone(),
+                                    local: id.local,
                                     reason: RevocationReason::Compromised,
                                     confirm_text: String::new(),
                                 });
                             }
-                            if id.local && id.trust.is_active() {
+                            if admin && id.local && id.trust.is_active() {
                                 if ui
                                     .small_button("Rotar…")
                                     .on_hover_text("Sustituirla por una identidad nueva (CU-15)")
@@ -883,7 +1077,7 @@ impl CryptonApp {
                                     action = Some((Target::RevocationCert(id.fingerprint), true));
                                 }
                             }
-                            if !id.local && ui.small_button("Eliminar").clicked() {
+                            if admin && !id.local && ui.small_button("Eliminar").clicked() {
                                 remove = Some(id.fingerprint);
                             }
                         });
@@ -895,7 +1089,15 @@ impl CryptonApp {
             self.open_dialog(t, save);
         }
         if let Some(fingerprint) = remove {
-            self.submit(ui.ctx(), Job::RemoveContact { fingerprint });
+            if let Some(credential) = self.session_credential() {
+                self.submit(
+                    ui.ctx(),
+                    Job::RemoveContact {
+                        credential,
+                        fingerprint,
+                    },
+                );
+            }
         }
         if revoke.is_some() {
             self.revoke = revoke;
@@ -908,10 +1110,10 @@ impl CryptonApp {
     fn backup_tab(&mut self, ui: &mut egui::Ui) {
         let idle = self.worker.busy().is_none();
         ui.heading("Credencial");
-        ui.label(
-            "Cambiar la credencial vuelve a sellar todas las claves privadas con una clave nueva. \
-             Tus identidades y tus datos no cambian.",
-        );
+        ui.label(format!(
+            "Cambia la credencial de tu cuenta «{}». Las demás cuentas, tus identidades y tus datos no cambian.",
+            self.me.as_ref().map(|m| m.name.as_str()).unwrap_or("?")
+        ));
         password_field(ui, &mut self.keys.current, "Credencial actual");
         password_field(
             ui,
@@ -935,6 +1137,9 @@ impl CryptonApp {
             };
             clear(&mut self.keys.confirm);
             self.submit(ui.ctx(), job);
+        }
+        if !self.is_admin() {
+            return;
         }
         ui.add_space(16.0);
         ui.separator();
@@ -1036,7 +1241,12 @@ impl CryptonApp {
         let Some(r) = &mut self.revoke else { return };
         let mut close = false;
         let mut confirm = false;
-        egui::Window::new("Revocar identidad")
+        let title = if r.local {
+            "Revocar identidad"
+        } else {
+            "Revocar contacto"
+        };
+        egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1044,20 +1254,30 @@ impl CryptonApp {
                 ui.label(format!("Identidad: «{}» ({})", r.name, r.fingerprint.display_short()));
                 ui.colored_label(
                     ERR,
-                    "La revocación es irreversible: la identidad dejará de poder cifrar y descifrar.",
+                    if r.local {
+                        "La revocación es irreversible: la identidad dejará de poder cifrar y descifrar."
+                    } else {
+                        "La revocación es irreversible: no podrás cifrarle ni confiar en su firma. Para que otras instalaciones la apliquen, emite después una lista de revocación."
+                    },
                 );
+                let reasons: &[RevocationReason] = if r.local {
+                    &[RevocationReason::Compromised, RevocationReason::Superseded, RevocationReason::Retired]
+                } else {
+                    &[RevocationReason::Compromised, RevocationReason::Retired]
+                };
                 egui::ComboBox::from_label("Motivo")
                     .selected_text(r.reason.to_string())
                     .show_ui(ui, |ui| {
-                        for reason in [RevocationReason::Compromised, RevocationReason::Superseded, RevocationReason::Retired] {
-                            ui.selectable_value(&mut r.reason, reason, reason.to_string());
+                        for reason in reasons {
+                            ui.selectable_value(&mut r.reason, *reason, reason.to_string());
                         }
                     });
                 ui.label(format!("Escribe «{}» para confirmar:", r.name));
                 ui.text_edit_singleline(&mut r.confirm_text);
                 ui.horizontal(|ui| {
                     let ok = r.confirm_text == r.name;
-                    if ui.add_enabled(ok, egui::Button::new("Revocar y guardar registro…")).clicked() {
+                    let label = if r.local { "Revocar y guardar registro…" } else { "Revocar contacto" };
+                    if ui.add_enabled(ok, egui::Button::new(label)).clicked() {
                         confirm = true;
                     }
                     if ui.button("Cancelar").clicked() {
@@ -1066,11 +1286,384 @@ impl CryptonApp {
                 });
             });
         if confirm {
-            let (fp, reason) = (r.fingerprint, r.reason);
+            let (fp, reason, local) = (r.fingerprint, r.reason, r.local);
             self.revoke = None;
-            self.open_dialog(Target::RevokeRecord(fp, reason), true);
+            if local {
+                self.open_dialog(Target::RevokeRecord(fp, reason), true);
+            } else if let Some(credential) = self.session_credential() {
+                self.submit(
+                    ctx,
+                    Job::RevokeContact {
+                        credential,
+                        fingerprint: fp,
+                        reason,
+                    },
+                );
+            }
         } else if close {
             self.revoke = None;
+        }
+    }
+
+    /// Pestaña Administración: revocación (ST-14), cuentas y diagnóstico.
+    fn admin_tab(&mut self, ui: &mut egui::Ui) {
+        let idle = self.worker.busy().is_none();
+        let admin = self.is_admin();
+
+        ui.heading("Revocación");
+        if let Some(st) = self.revocation.clone() {
+            let (level, text) = freshness_text(&st);
+            ui.colored_label(color(level), text);
+            ui.label(format!(
+                "Antigüedad máxima: {} días{} · si se supera: {}",
+                st.max_age_secs / DAY_SECS,
+                if st.max_age_from_profile {
+                    " (la del perfil)"
+                } else {
+                    ""
+                },
+                st.on_stale
+            ));
+            let mut remove: Option<Fingerprint> = None;
+            egui::Grid::new("authorities")
+                .striped(true)
+                .num_columns(3)
+                .show(ui, |ui| {
+                    for a in &st.authorities {
+                        let name = a
+                            .identity
+                            .as_ref()
+                            .map(|i| format!("{} [{}]", i.name, i.trust))
+                            .unwrap_or_else(|| "(desconocida)".into());
+                        ui.label(format!("{name} {}", a.fingerprint.display_short()));
+                        ui.label(match (a.last_sequence, a.last_issued_unix) {
+                            (Some(s), Some(t)) => format!(
+                                "lista n.º {s}, hace {} días",
+                                now_unix().saturating_sub(t) / DAY_SECS
+                            ),
+                            _ => "sin listas aplicadas".into(),
+                        });
+                        if admin && ui.small_button("Quitar").clicked() {
+                            remove = Some(a.fingerprint);
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let (Some(fingerprint), Some(credential)) = (remove, self.session_credential()) {
+                self.submit(
+                    ui.ctx(),
+                    Job::RemoveAuthority {
+                        credential,
+                        fingerprint,
+                    },
+                );
+            }
+        }
+        if ui
+            .add_enabled(idle, egui::Button::new("Aplicar lista de revocación…"))
+            .on_hover_text("Lista firmada por una autoridad; no exige autenticación")
+            .clicked()
+        {
+            self.open_dialog(Target::ImportList, false);
+        }
+
+        if admin {
+            ui.add_space(8.0);
+            // Política.
+            ui.horizontal(|ui| {
+                ui.label("Antigüedad máxima (días):");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.admin.max_age_days)
+                        .hint_text("p. ej. 7")
+                        .desired_width(60.0),
+                );
+                let days = self.admin.max_age_days.trim().parse::<u64>().ok();
+                if ui
+                    .add_enabled(
+                        idle && days.is_some_and(|d| d > 0),
+                        egui::Button::new("Fijar"),
+                    )
+                    .clicked()
+                {
+                    if let Some(credential) = self.session_credential() {
+                        self.submit(
+                            ui.ctx(),
+                            Job::SetRevocationPolicy {
+                                credential,
+                                max_age_days: Some(days),
+                                on_stale: None,
+                            },
+                        );
+                    }
+                }
+                if ui
+                    .add_enabled(idle, egui::Button::new("Usar la del perfil"))
+                    .clicked()
+                {
+                    if let Some(credential) = self.session_credential() {
+                        self.submit(
+                            ui.ctx(),
+                            Job::SetRevocationPolicy {
+                                credential,
+                                max_age_days: Some(None),
+                                on_stale: None,
+                            },
+                        );
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Si se supera:");
+                let current = self.revocation.as_ref().map(|r| r.on_stale);
+                for action in [StaleAction::Warn, StaleAction::Reject] {
+                    if ui
+                        .add_enabled(
+                            idle && current != Some(action),
+                            egui::Button::new(action.to_string()),
+                        )
+                        .clicked()
+                    {
+                        self.admin.on_stale = Some(action);
+                    }
+                }
+            });
+            if let Some(on_stale) = self.admin.on_stale.take() {
+                if let Some(credential) = self.session_credential() {
+                    self.submit(
+                        ui.ctx(),
+                        Job::SetRevocationPolicy {
+                            credential,
+                            max_age_days: None,
+                            on_stale: Some(on_stale),
+                        },
+                    );
+                }
+            }
+
+            // Autoridades: cualquier identidad activa que aún no lo sea.
+            let current: Vec<Fingerprint> = self
+                .revocation
+                .as_ref()
+                .map(|r| r.authorities.iter().map(|a| a.fingerprint).collect())
+                .unwrap_or_default();
+            let candidates: Vec<(Fingerprint, String)> = self
+                .identities
+                .iter()
+                .filter(|i| i.trust.is_active() && !current.contains(&i.fingerprint))
+                .map(|i| {
+                    (
+                        i.fingerprint,
+                        format!("{} ({})", i.name, i.fingerprint.display_short()),
+                    )
+                })
+                .collect();
+            ui.horizontal(|ui| {
+                ui.label("Nueva autoridad:");
+                pick_identity(ui, "authority-pick", &mut self.admin.authority, &candidates);
+                if ui
+                    .add_enabled(
+                        idle && self.admin.authority.is_some(),
+                        egui::Button::new("Confiar"),
+                    )
+                    .clicked()
+                {
+                    if let (Some(fingerprint), Some(credential)) =
+                        (self.admin.authority.take(), self.session_credential())
+                    {
+                        self.submit(
+                            ui.ctx(),
+                            Job::AddAuthority {
+                                credential,
+                                fingerprint,
+                            },
+                        );
+                    }
+                }
+            });
+
+            // Emitir la lista de esta instalación.
+            let issuers: Vec<(Fingerprint, String)> = self
+                .identities
+                .iter()
+                .filter(|i| i.local && i.trust.is_active())
+                .map(|i| {
+                    (
+                        i.fingerprint,
+                        format!("{} ({})", i.name, i.fingerprint.display_short()),
+                    )
+                })
+                .collect();
+            ui.horizontal(|ui| {
+                ui.label("Emitir lista firmada por:");
+                pick_identity(ui, "issuer-pick", &mut self.admin.issuer, &issuers);
+                if ui
+                    .add_enabled(
+                        idle && self.admin.issuer.is_some(),
+                        egui::Button::new("Emitir lista…"),
+                    )
+                    .on_hover_text(
+                        "Incluye todas las identidades revocadas como compromised o retired que conoce esta instalación",
+                    )
+                    .clicked()
+                {
+                    if let Some(fp) = self.admin.issuer {
+                        self.open_dialog(Target::IssueList(fp), true);
+                    }
+                }
+            });
+
+            ui.add_space(16.0);
+            ui.separator();
+            self.accounts_section(ui, idle);
+        }
+
+        ui.add_space(16.0);
+        ui.separator();
+        ui.heading("Diagnóstico");
+        ui.label(
+            RichText::new(
+                "Revisa el almacén sin desellar ninguna clave: cuentas bloqueadas, revocación, temporales y eventos recientes.",
+            )
+            .weak(),
+        );
+        if ui
+            .add_enabled(idle, egui::Button::new("Ejecutar diagnóstico"))
+            .clicked()
+        {
+            if let Some(credential) = self.session_credential() {
+                self.submit(ui.ctx(), Job::Diagnose { credential });
+            }
+        }
+        if let Some(d) = &self.diagnostic {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(format!(
+                    "{} · perfil {} · {}",
+                    d.home.display(),
+                    d.profile,
+                    d.keystore_format
+                ));
+                ui.label(format!(
+                    "Identidades propias: {} ({} activas) · contactos: {} ({} activos) · cuentas: {}",
+                    d.identities_total,
+                    d.identities_active,
+                    d.contacts_total,
+                    d.contacts_active,
+                    d.accounts.len()
+                ));
+                ui.label(format!(
+                    "Registro: {} eventos · temporales sin borrar: {}",
+                    d.event_log_entries, d.leftover_temp_files
+                ));
+                if d.findings.is_empty() {
+                    ui.colored_label(OK, "✔ Sin problemas detectados.");
+                }
+                for f in &d.findings {
+                    ui.colored_label(WARN, format!("⚠ {f}"));
+                }
+                if !d.recent_events.is_empty() {
+                    ui.label(RichText::new("Últimos eventos").strong());
+                    for e in &d.recent_events {
+                        ui.label(RichText::new(e).monospace().small());
+                    }
+                }
+            });
+        }
+    }
+
+    fn accounts_section(&mut self, ui: &mut egui::Ui, idle: bool) {
+        ui.heading("Cuentas");
+        ui.label(
+            RichText::new(
+                "Cada cuenta tiene su credencial y un rol: usuario (cifra y descifra), \
+                 administrador (además identidades, contactos, copias y cuentas) u \
+                 operador (solo diagnóstico, sin acceso a claves).",
+            )
+            .weak(),
+        );
+        let me = self.me.as_ref().map(|m| m.name.clone()).unwrap_or_default();
+        let now = now_unix();
+        let mut remove: Option<String> = None;
+        let mut unblock: Option<String> = None;
+        egui::Grid::new("accounts")
+            .striped(true)
+            .num_columns(4)
+            .show(ui, |ui| {
+                for a in &self.accounts {
+                    ui.label(&a.name);
+                    ui.label(a.role.to_string());
+                    match a.locked_until_unix {
+                        Some(t) => {
+                            ui.colored_label(ERR, format!("bloqueada {} s", t.saturating_sub(now)));
+                        }
+                        None => {
+                            ui.label("activa");
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if a.locked_until_unix.is_some() && ui.small_button("Desbloquear").clicked()
+                        {
+                            unblock = Some(a.name.clone());
+                        }
+                        if a.name != me && ui.small_button("Eliminar").clicked() {
+                            remove = Some(a.name.clone());
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        if let Some(credential) = (remove.is_some() || unblock.is_some())
+            .then(|| self.session_credential())
+            .flatten()
+        {
+            let job = match (remove, unblock) {
+                (Some(name), _) => Job::RemoveAccount { credential, name },
+                (None, Some(name)) => Job::UnblockAccount { credential, name },
+                (None, None) => unreachable!(),
+            };
+            self.submit(ui.ctx(), job);
+        }
+
+        ui.add_space(6.0);
+        ui.label(RichText::new("Nueva cuenta").strong());
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.admin.new_name)
+                    .hint_text("nombre (letras, cifras, . _ -)")
+                    .desired_width(200.0),
+            );
+            for r in Role::ALL {
+                ui.radio_value(&mut self.admin.new_role, r, r.to_string());
+            }
+        });
+        password_field(
+            ui,
+            &mut self.admin.new_credential,
+            &format!("Credencial de la cuenta (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
+        );
+        password_field(ui, &mut self.admin.new_confirm, "Repítela");
+        let same = self.admin.new_credential == self.admin.new_confirm;
+        if !self.admin.new_confirm.is_empty() && !same {
+            ui.colored_label(ERR, "Las credenciales no coinciden.");
+        }
+        let ready = idle
+            && !self.admin.new_name.trim().is_empty()
+            && self.admin.new_credential.chars().count() >= MIN_CREDENTIAL_LEN
+            && same;
+        if ui
+            .add_enabled(ready, egui::Button::new("Crear cuenta"))
+            .clicked()
+        {
+            if let Some(credential) = self.session_credential() {
+                let job = Job::AddAccount {
+                    credential,
+                    name: self.admin.new_name.trim().to_owned(),
+                    role: self.admin.new_role,
+                    new: Credential::new(std::mem::take(&mut self.admin.new_credential)),
+                };
+                clear(&mut self.admin.new_confirm);
+                self.admin.new_name.clear();
+                self.submit(ui.ctx(), job);
+            }
         }
     }
 
@@ -1101,7 +1694,24 @@ impl CryptonApp {
                 self.dec.overwrite = path.exists();
                 self.dec.output = Some(path);
             }
-            Target::ImportContact => self.submit(ctx, Job::ImportContact { path }),
+            Target::ImportContact => {
+                if let Some(credential) = self.session_credential() {
+                    self.submit(ctx, Job::ImportContact { credential, path });
+                }
+            }
+            Target::ImportList => self.submit(ctx, Job::ImportRevocationList { path }),
+            Target::IssueList(issuer) => {
+                if let Some(credential) = self.session_credential() {
+                    self.submit(
+                        ctx,
+                        Job::IssueRevocationList {
+                            credential,
+                            issuer,
+                            path,
+                        },
+                    );
+                }
+            }
             Target::ImportRevocation => self.submit(ctx, Job::ImportRevocation { path }),
             Target::Export(fingerprint) => {
                 self.submit(ctx, Job::ExportIdentity { fingerprint, path })
@@ -1152,8 +1762,16 @@ impl CryptonApp {
                 } else {
                     Some(Credential::new(typed))
                 };
+                let account = self.me.as_ref().map(|m| m.name.clone());
                 if let Some(credential) = credential {
-                    self.submit(ctx, Job::VerifyBackup { credential, path });
+                    self.submit(
+                        ctx,
+                        Job::VerifyBackup {
+                            account,
+                            credential,
+                            path,
+                        },
+                    );
                 }
             }
             Target::Backup => {
@@ -1202,11 +1820,25 @@ impl eframe::App for CryptonApp {
             } else if !self.active() {
                 self.unlock_screen(ui);
             } else {
+                // Pestañas según el rol de la cuenta (ADR-0013); el núcleo
+                // vuelve a comprobar cada operación.
+                let keys = self.has_keys();
+                let admin_tab = matches!(self.role(), Some(Role::Admin | Role::Operator));
+                if (!keys && matches!(self.tab, Tab::Encrypt | Tab::Decrypt | Tab::Identities))
+                    || (!admin_tab && self.tab == Tab::Admin)
+                {
+                    self.tab = if keys { Tab::Encrypt } else { Tab::Backup };
+                }
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.tab, Tab::Encrypt, "Cifrar");
-                    ui.selectable_value(&mut self.tab, Tab::Decrypt, "Descifrar");
-                    ui.selectable_value(&mut self.tab, Tab::Identities, "Identidades");
+                    if keys {
+                        ui.selectable_value(&mut self.tab, Tab::Encrypt, "Cifrar");
+                        ui.selectable_value(&mut self.tab, Tab::Decrypt, "Descifrar");
+                        ui.selectable_value(&mut self.tab, Tab::Identities, "Identidades");
+                    }
                     ui.selectable_value(&mut self.tab, Tab::Backup, "Claves y copias");
+                    if admin_tab {
+                        ui.selectable_value(&mut self.tab, Tab::Admin, "Administración");
+                    }
                 });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
@@ -1214,6 +1846,7 @@ impl eframe::App for CryptonApp {
                     Tab::Decrypt => self.decrypt_tab(ui),
                     Tab::Identities => self.identities_tab(ui),
                     Tab::Backup => self.backup_tab(ui),
+                    Tab::Admin => self.admin_tab(ui),
                 });
             }
         });
@@ -1239,6 +1872,51 @@ fn clear(s: &mut String) {
     s.clear();
     s.push_str(&"\0".repeat(n));
     s.clear();
+}
+
+fn warnings_text(warnings: &[String]) -> String {
+    warnings.iter().map(|w| format!("\n⚠ {w}")).collect()
+}
+
+fn warn_if(level: Level, warnings: &[String]) -> Level {
+    if warnings.is_empty() || level == Level::Error {
+        level
+    } else {
+        Level::Warn
+    }
+}
+
+fn revoked_by_text(by: &crypton_api::RevokedBy) -> String {
+    match by {
+        crypton_api::RevokedBy::Authority { fingerprint } => {
+            format!("por la autoridad {}…", &fingerprint[..16])
+        }
+        crypton_api::RevokedBy::Admin { account } => {
+            format!("por el administrador «{account}»")
+        }
+    }
+}
+
+fn freshness_text(st: &RevocationStatus) -> (Level, String) {
+    match st.freshness {
+        RevocationFreshness::NotConfigured => (
+            Level::Info,
+            "Sin autoridades de revocación: solo cuentan los registros firmados por cada titular."
+                .into(),
+        ),
+        RevocationFreshness::Fresh { age_secs, .. } => (
+            Level::Ok,
+            format!(
+                "Al día: la última lista tiene {} días (máximo {}).",
+                age_secs / DAY_SECS,
+                st.max_age_secs / DAY_SECS
+            ),
+        ),
+        RevocationFreshness::Stale { .. } => (
+            Level::Warn,
+            st.warning(now_unix()).unwrap_or_else(|| "Obsoleta.".into()),
+        ),
+    }
 }
 
 fn signature_level(s: &SignatureStatus) -> Level {
@@ -1330,4 +2008,26 @@ fn spanish_labels() -> FileDialogLabels {
         err_directory_exists: "Ya existe una carpeta con ese nombre".into(),
         err_file_exists: "Ya existe un archivo con ese nombre".into(),
     }
+}
+
+fn pick_identity(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut Option<Fingerprint>,
+    options: &[(Fingerprint, String)],
+) {
+    if value.is_some_and(|v| !options.iter().any(|(f, _)| *f == v)) {
+        *value = None;
+    }
+    let shown = value
+        .and_then(|v| options.iter().find(|(f, _)| *f == v))
+        .map(|(_, n)| n.clone())
+        .unwrap_or_else(|| "(elige)".into());
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for (fp, name) in options {
+                ui.selectable_value(value, Some(*fp), name);
+            }
+        });
 }

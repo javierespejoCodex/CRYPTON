@@ -16,6 +16,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Función | Caso de uso | Requisitos |
 |---|---|---|
 | Crear el almacén de claves protegido por credencial (Argon2id) | CU-07 | RF-03 |
+| Cuentas con credencial propia y rol (usuario, administrador, operador); cada operación se autoriza según el rol | CU-07 | RF-03, RF-09 |
 | Aprovisionar identidades (X25519 + Ed25519, documento autofirmado) | CU-09 | RF-01 |
 | Importar identidades de terceros y comprobar su autofirma | — | RF-02 |
 | Cifrar un archivo para uno o varios destinatarios (contenedor CRP) | CU-01 | RF-02 |
@@ -23,6 +24,8 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Verificar un contenedor sin escribir su contenido | CU-04 | RF-04 |
 | Ver metadatos públicos sin credencial | CU-06 | RF-05 |
 | Revocar una identidad y distribuir la revocación offline | CU-10 | RF-08 |
+| Listas de revocación firmadas por una autoridad, con antigüedad máxima por perfil y aviso o rechazo si se supera | CU-10, SC-06 | RF-08, ST-14 |
+| Diagnóstico del almacén sin acceso a claves | CU-11 | RF-11 |
 | Bloqueo por intentos con espera creciente | CU-07 | RF-07, ST-02 |
 | Copia de seguridad, comprobación sin restaurar y restauración | CU-15 | RF-16, HU-11 |
 | Cambio de credencial, rotación de identidades con sucesora firmada y certificados de revocación anticipados | CU-15 | RF-16, D-08 |
@@ -31,7 +34,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
 
-Pendiente para siguientes iteraciones: roles diferenciados, antigüedad máxima de revocaciones (ST-14), interfaz C ABI, campañas largas de *fuzzing* y medición de cobertura, parte post-cuántica (D-02).
+Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de cobertura, parte post-cuántica (D-02).
 Etapas 2–8 según el plan maestro.
 
 ## Compilar y probar
@@ -71,9 +74,9 @@ crates/
   crypton-format     contenedor CRP 0.1: cabecera, cifrado por bloques en streaming
   crypton-platform   rutas por perfil, reloj, detección de plataforma
   crypton-storage    escritura atómica, temporales, JSON, registro de eventos
-  crypton-identity   identidades, documentos firmados, huellas, revocación
-  crypton-keystore   custodia y sellado de claves, contactos, copia de seguridad
-  crypton-auth       política de intentos y máquina de estados de sesión
+  crypton-identity   identidades, documentos firmados, huellas, revocación y listas de revocación
+  crypton-keystore   cuentas, custodia y sellado de claves, contactos, autoridades, copia de seguridad
+  crypton-auth       autorización por rol, política de intentos y máquina de estados de sesión
   crypton-core       orquestación de los casos de uso
   crypton-api        API estable para las interfaces
   crypton-testkit    utilidades de prueba y prueba de arquitectura
@@ -96,12 +99,13 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
 * **Negativas / seguridad**: mutación de cada bit de la cabecera (ST-06), truncado (ST-07),
   reordenación/duplicado/eliminación de bloques (ST-08), sustitución entre contenedores (ST-09),
   carpeta robada sin credencial (ST-01), intentos repetidos (ST-02), secretos en disco y registros
-  (ST-03, ST-10), identidad revocada (ST-13), revocación falsificada.
+  (ST-03, ST-10), identidad revocada (ST-13), lista de revocación obsoleta (ST-14), revocación y
+  lista falsificadas, operaciones fuera del rol (CU-07 3a).
 * **Integración**: ciclo completo entre usuarios, copia/restauración, sin salidas parciales.
 * **Interoperabilidad**: vectores CRP 0.1 y 0.2 fijos en `crates/crypton-format/tests/vectors/`.
 * **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
 * **CLI**: prueba de caja negra con códigos de salida.
-* **Propiedades y fuzzing**: `proptest` sobre el formato y cuatro objetivos de `cargo-fuzz`
+* **Propiedades y fuzzing**: `proptest` sobre el formato y cinco objetivos de `cargo-fuzz`
   ([fuzz/README.md](fuzz/README.md)).
 * **Mediciones**: `cargo run --release -p crypton-bench`
   ([informe](docs/measurements/2026-12-21-windows-x86_64.md)).

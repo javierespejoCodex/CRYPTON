@@ -32,6 +32,19 @@ pub enum Error {
     #[error("autoría no garantizada: {0}")]
     UntrustedSignature(String),
 
+    /// El rol de la cuenta autenticada no permite la operación (CU-07 3a).
+    #[error("la cuenta «{account}» ({role}) no puede {operation}")]
+    Forbidden {
+        account: String,
+        role: String,
+        operation: String,
+    },
+
+    /// La lista de revocación supera la antigüedad máxima y la política
+    /// rechaza las operaciones que dependen de ella (ST-14).
+    #[error("lista de revocación obsoleta: {0}")]
+    StaleRevocationList(String),
+
     #[error("versión de formato CRP no soportada: {major}.{minor}")]
     UnsupportedVersion { major: u8, minor: u8 },
 

@@ -76,10 +76,18 @@ autenticarse contra el almacén, con la misma política de intentos que la CLI.
 
 | Archivo | Contenido | Secretos |
 |---|---|---|
-| `keystore.json` | parámetros Argon2id y sal, bloque de comprobación, identidades propias con claves privadas **selladas** | solo sellados |
-| `contacts.json` | documentos públicos de terceros y su estado | no |
-| `auth-state.json` | contador de intentos y fin de bloqueo | no |
+| `keystore.json` (`crypton-keystore/v1`) | cuentas (nombre, rol, parámetros Argon2id y sal, KEK del almacén **envuelta**; el operador solo tiene un bloque de comprobación), identidades propias con claves privadas **selladas**, autoridades y política de revocación | solo sellados |
+| `contacts.json` | documentos públicos de terceros, su estado y quién los revocó | no |
+| `auth-state.json` | contador de intentos y fin de bloqueo de cada cuenta | no |
 | `events.log` | eventos JSONL: hora, operación, resultado, huella corta | no |
+
+Un `keystore.json` v0 (una sola credencial) se lee tal cual: su credencial pasa a ser la cuenta
+`admin` y su clave derivada actúa como KEK. Se escribe en v1 en el siguiente cambio.
+
+```text
+credencial de la cuenta ──Argon2id──▶ clave de cuenta ──AEAD(aad = rol ‖ cuenta)──▶ KEK del almacén
+KEK del almacén ──AEAD(aad = huella)──▶ claves privadas de cada identidad
+```
 
 Ubicación: `--home`, `CRYPTON_HOME`, o por perfil (`%APPDATA%\CRYPTON`, `~/.local/share/crypton`,
 o `crypton-data/` junto al ejecutable en el perfil portable).

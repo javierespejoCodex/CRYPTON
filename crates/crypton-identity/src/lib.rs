@@ -7,6 +7,11 @@
 //! Ciclo de vida (memoria técnica, fig. «estado-identidad»): `Active` →
 //! `Revoked`. *Revocada* es absorbente: nunca se reactiva; se aprovisiona una
 //! identidad nueva y distinta.
+//!
+//! Hay dos formas de revocar: el registro firmado por la propia identidad
+//! (`RevocationRecord`) y la lista fechada y firmada por una autoridad de
+//! revocación (`RevocationList`, ADR-0013), que permite revocar sin la clave
+//! del titular y medir la antigüedad de la información de revocación (ST-14).
 
 use core::fmt;
 use core::str::FromStr;
@@ -20,12 +25,16 @@ use zeroize::Zeroize;
 
 pub const IDENTITY_FORMAT: &str = "crypton-identity/v0";
 pub const REVOCATION_FORMAT: &str = "crypton-revocation/v0";
+pub const REVOCATION_LIST_FORMAT: &str = "crypton-revocation-list/v0";
+/// Máximo de entradas de una lista (acota el trabajo de verificación).
+pub const MAX_REVOCATION_LIST_ENTRIES: usize = 100_000;
 pub const MAX_NAME_LEN: usize = 64;
 
 const DOMAIN_FINGERPRINT: &[u8] = b"CRYPTON/v0/identity-fingerprint";
 const DOMAIN_DOCUMENT: &[u8] = b"CRYPTON/v0/identity-document";
 const DOMAIN_REVOCATION: &[u8] = b"CRYPTON/v0/revocation";
 const DOMAIN_SUCCESSOR: &[u8] = b"/successor";
+const DOMAIN_REVOCATION_LIST: &[u8] = b"CRYPTON/v0/revocation-list";
 
 /// Huella de una identidad a partir de sus claves públicas.
 pub fn fingerprint_of(x25519_public: &[u8; 32], ed25519_public: &[u8; 32]) -> Fingerprint {
@@ -410,6 +419,181 @@ impl RevocationRecord {
     }
 }
 
+/// Entrada de una lista de revocación.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevocationListEntry {
+    pub fingerprint: String,
+    pub reason: RevocationReason,
+    pub revoked_at_unix: u64,
+}
+
+impl RevocationListEntry {
+    pub fn new(fingerprint: &Fingerprint, reason: RevocationReason, revoked_at_unix: u64) -> Self {
+        Self {
+            fingerprint: fingerprint.to_hex(),
+            reason,
+            revoked_at_unix,
+        }
+    }
+
+    pub fn fingerprint(&self) -> Result<Fingerprint> {
+        Fingerprint::from_hex(&self.fingerprint)
+    }
+}
+
+/// Lista de revocación fechada y firmada por una autoridad (ADR-0013).
+///
+/// * `issued_at_unix` permite calcular su antigüedad (ST-14).
+/// * `sequence` crece con cada lista del mismo emisor: una lista anterior no
+///   puede volver a aplicarse para ocultar revocaciones (anti-*rollback*).
+/// * Es la lista **completa** del emisor, no un incremento: las entradas van
+///   ordenadas por huella y sin repetir, para que la firma sea canónica.
+/// * Solo admite los motivos `compromised` y `retired`: la sustitución por
+///   rotación la declara el propio titular con su registro firmado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevocationList {
+    pub format: String,
+    pub issuer: String,
+    pub issued_at_unix: u64,
+    pub sequence: u64,
+    pub entries: Vec<RevocationListEntry>,
+    pub signature: String,
+}
+
+impl RevocationList {
+    fn signing_bytes(
+        issuer: &Fingerprint,
+        issued_at: u64,
+        sequence: u64,
+        entries: &[(Fingerprint, RevocationReason, u64)],
+    ) -> Vec<u8> {
+        let mut b = Vec::with_capacity(DOMAIN_REVOCATION_LIST.len() + 52 + entries.len() * 41);
+        b.extend_from_slice(DOMAIN_REVOCATION_LIST);
+        b.extend_from_slice(issuer.as_bytes());
+        b.extend_from_slice(&issued_at.to_be_bytes());
+        b.extend_from_slice(&sequence.to_be_bytes());
+        b.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+        for (fp, reason, at) in entries {
+            b.extend_from_slice(fp.as_bytes());
+            b.push(reason.code());
+            b.extend_from_slice(&at.to_be_bytes());
+        }
+        b
+    }
+
+    /// Emite y firma una lista. Ordena las entradas y rechaza duplicados,
+    /// motivos no admitidos o que el emisor se incluya a sí mismo.
+    pub fn issue(
+        keys: &IdentityKeys,
+        issued_at_unix: u64,
+        sequence: u64,
+        entries: Vec<RevocationListEntry>,
+    ) -> Result<Self> {
+        let issuer = keys.fingerprint();
+        let mut parsed = parse_entries(&entries)?;
+        parsed.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        check_entries(&issuer, &parsed)?;
+        let sig = keys.ed25519.sign(&Self::signing_bytes(
+            &issuer,
+            issued_at_unix,
+            sequence,
+            &parsed,
+        ));
+        Ok(Self {
+            format: REVOCATION_LIST_FORMAT.into(),
+            issuer: issuer.to_hex(),
+            issued_at_unix,
+            sequence,
+            entries: parsed
+                .iter()
+                .map(|(fp, r, at)| RevocationListEntry::new(fp, *r, *at))
+                .collect(),
+            signature: hex::encode(sig),
+        })
+    }
+
+    pub fn issuer(&self) -> Result<Fingerprint> {
+        Fingerprint::from_hex(&self.issuer)
+    }
+
+    /// Comprueba formato, forma canónica y firma del emisor `issuer`.
+    pub fn verify(
+        &self,
+        issuer: &PublicIdentity,
+    ) -> Result<Vec<(Fingerprint, RevocationReason, u64)>> {
+        if self.format != REVOCATION_LIST_FORMAT {
+            return Err(Error::InvalidDocument(format!(
+                "formato «{}» no soportado",
+                self.format
+            )));
+        }
+        let fp = self.issuer()?;
+        if fp != issuer.fingerprint() {
+            return Err(Error::InvalidDocument("la lista es de otro emisor".into()));
+        }
+        let parsed = parse_entries(&self.entries)?;
+        if parsed
+            .windows(2)
+            .any(|w| w[0].0.as_bytes() >= w[1].0.as_bytes())
+        {
+            return Err(Error::InvalidDocument(
+                "entradas de la lista desordenadas o repetidas".into(),
+            ));
+        }
+        check_entries(&fp, &parsed)?;
+        let sig = decode64(&self.signature, "firma")?;
+        if !ed25519::verify(
+            &issuer.ed25519_public,
+            &Self::signing_bytes(&fp, self.issued_at_unix, self.sequence, &parsed),
+            &sig,
+        ) {
+            return Err(Error::InvalidDocument(
+                "firma de la lista de revocación no válida".into(),
+            ));
+        }
+        Ok(parsed)
+    }
+}
+
+fn parse_entries(
+    entries: &[RevocationListEntry],
+) -> Result<Vec<(Fingerprint, RevocationReason, u64)>> {
+    if entries.len() > MAX_REVOCATION_LIST_ENTRIES {
+        return Err(Error::InvalidDocument(
+            "la lista de revocación tiene demasiadas entradas".into(),
+        ));
+    }
+    entries
+        .iter()
+        .map(|e| Ok((e.fingerprint()?, e.reason, e.revoked_at_unix)))
+        .collect()
+}
+
+fn check_entries(
+    issuer: &Fingerprint,
+    sorted: &[(Fingerprint, RevocationReason, u64)],
+) -> Result<()> {
+    if sorted.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::InvalidDocument(
+            "la lista de revocación repite una identidad".into(),
+        ));
+    }
+    for (fp, reason, _) in sorted {
+        if fp == issuer {
+            return Err(Error::InvalidDocument(
+                "el emisor no puede revocarse en su propia lista: usa su registro de revocación"
+                    .into(),
+            ));
+        }
+        if *reason == RevocationReason::Superseded {
+            return Err(Error::InvalidDocument(
+                "una lista de revocación solo admite los motivos compromised y retired".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn decode32(s: &str, what: &str) -> Result<[u8; 32]> {
     hex::decode(s)
         .ok()
@@ -534,6 +718,94 @@ mod tests {
         s.revoke(RevocationReason::Superseded, 1, &fp).unwrap();
         assert!(!s.is_active());
         assert!(s.revoke(RevocationReason::Compromised, 2, &fp).is_err());
+    }
+
+    fn list_fixture() -> (IdentityKeys, PublicIdentity, Fingerprint, Fingerprint) {
+        let k = IdentityKeys::generate();
+        let p = IdentityDocument::issue(&k, "Autoridad", 1)
+            .unwrap()
+            .verify()
+            .unwrap();
+        let a = IdentityKeys::generate().fingerprint();
+        let b = IdentityKeys::generate().fingerprint();
+        (k, p, a, b)
+    }
+
+    #[test]
+    fn revocation_list_signed_canonical_and_bound() {
+        let (k, p, a, b) = list_fixture();
+        let list = RevocationList::issue(
+            &k,
+            100,
+            3,
+            vec![
+                RevocationListEntry::new(&b, RevocationReason::Retired, 9),
+                RevocationListEntry::new(&a, RevocationReason::Compromised, 8),
+            ],
+        )
+        .unwrap();
+        let entries = list.verify(&p).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(
+            entries[0].0.as_bytes() < entries[1].0.as_bytes(),
+            "ordenada"
+        );
+
+        // Cualquier campo alterado invalida la firma.
+        for mutate in [
+            (|l: &mut RevocationList| l.issued_at_unix += 1) as fn(&mut RevocationList),
+            |l| l.sequence += 1,
+            |l| {
+                l.entries[0].reason = match l.entries[0].reason {
+                    RevocationReason::Retired => RevocationReason::Compromised,
+                    _ => RevocationReason::Retired,
+                }
+            },
+            |l| l.entries[0].revoked_at_unix += 1,
+            |l| {
+                l.entries.pop();
+            },
+        ] {
+            let mut forged = list.clone();
+            mutate(&mut forged);
+            assert!(forged.verify(&p).is_err());
+        }
+
+        // Desordenada (aunque la firma fuera de otra forma) se rechaza.
+        let mut swapped = list.clone();
+        swapped.entries.swap(0, 1);
+        assert!(swapped.verify(&p).is_err());
+
+        // Firmada por otra clave.
+        let other = IdentityDocument::issue(&IdentityKeys::generate(), "X", 1)
+            .unwrap()
+            .verify()
+            .unwrap();
+        assert!(list.verify(&other).is_err());
+    }
+
+    #[test]
+    fn revocation_list_rejects_bad_entries() {
+        let (k, _, a, _) = list_fixture();
+        let dup = vec![
+            RevocationListEntry::new(&a, RevocationReason::Retired, 1),
+            RevocationListEntry::new(&a, RevocationReason::Compromised, 2),
+        ];
+        assert!(RevocationList::issue(&k, 1, 1, dup).is_err());
+        let own = vec![RevocationListEntry::new(
+            &k.fingerprint(),
+            RevocationReason::Retired,
+            1,
+        )];
+        assert!(RevocationList::issue(&k, 1, 1, own).is_err());
+        let superseded = vec![RevocationListEntry::new(
+            &a,
+            RevocationReason::Superseded,
+            1,
+        )];
+        assert!(RevocationList::issue(&k, 1, 1, superseded).is_err());
+        // Lista vacía: válida (confirma que no hay revocaciones nuevas).
+        assert!(RevocationList::issue(&k, 1, 1, vec![]).is_ok());
     }
 
     #[test]

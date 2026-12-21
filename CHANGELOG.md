@@ -3,6 +3,29 @@
 ## [Sin publicar]
 
 ### Añadido
+- Cuentas locales con rol (ADR-0013, CU-07): `user`, `admin` y `operator`, cada una con su
+  credencial y su contador de intentos.
+  - Cada operación se autoriza según el rol; una denegación devuelve `Forbidden` (código de
+    salida 6) y queda en el registro.
+  - El operador no recibe la KEK del almacén: no puede desellar ninguna clave.
+  - `crypton account list|add|remove|unblock`, opción global `--account` (`CRYPTON_ACCOUNT`).
+  - Nunca se elimina el último administrador; la copia se restaura con una cuenta de administrador.
+- Listas de revocación fechadas y firmadas por una autoridad (ST-14, ADR-0013):
+  - `crypton revocation status|policy|authority-add|authority-remove|issue|import`.
+  - `crypton contact revoke`: el administrador revoca un contacto sin su registro y lo propaga
+    con la lista.
+  - Secuencia anti-*rollback*, rechazo de listas de emisores que no son autoridad o fechadas en
+    el futuro.
+  - Antigüedad máxima por perfil (30 días desktop/minimal, 7 portable; provisional). Si se
+    supera: aviso, o rechazo de cifrar a contactos y de `--require-signature` (código 7).
+  - Los informes de cifrado, descifrado y verificación incluyen `warnings`.
+- `crypton diagnose` (RF-11, CU-11): estado del almacén sin usar claves, para operador o
+  administrador.
+- App de escritorio: elección de cuenta al desbloquear, pestañas y acciones según el rol,
+  pestaña «Administración» (revocación, autoridades, listas, cuentas y diagnóstico), revocar
+  contactos y avisos de información de revocación obsoleta.
+- Objetivo de fuzzing `revocation_list`.
+- ADR-0013 (roles por cuenta y listas de revocación).
 - Pruebas de propiedades del formato CRP con `proptest` (ida y vuelta, cualquier byte alterado,
   cortes, entradas arbitrarias).
 - Fuzzing con `cargo-fuzz` (`fuzz/`): cabecera, descifrado completo, documentos de identidad y
@@ -40,6 +63,15 @@
   firma pasa de ~135 a ~500 MiB/s.
 
 ### Cambiado
+- `keystore.json` pasa a `crypton-keystore/v1`: cuentas que envuelven una KEK aleatoria del
+  almacén. Un almacén o una copia v0 se abren sin conversión (su credencial es la cuenta
+  `admin`). Un binario anterior no abre un almacén v1.
+- Importar y eliminar contactos exige la credencial de un administrador
+  (`import_contact`/`remove_contact` reciben la credencial).
+- `Crypton::restore` y `Crypton::verify_backup` reciben la cuenta de la copia (`None`: la única).
+- `crypton credential change` cambia solo la credencial de la cuenta en uso; ya no vuelve a
+  sellar las claves privadas, sino que vuelve a envolver la KEK.
+- `contact import`/`contact remove` en la CLI piden la credencial.
 - Los permisos de las carpetas privadas se aplican desde `crypton-platform`
   (`restrict_dir_to_owner`): ya no queda código condicional por sistema fuera de ese módulo (RNF-07).
 - Política de descifrado por motivo de revocación: `superseded` conserva el descifrado;

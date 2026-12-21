@@ -47,5 +47,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "revocation_list"
+path = "fuzz_targets/revocation_list.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1

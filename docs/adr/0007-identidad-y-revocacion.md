@@ -16,6 +16,9 @@ Fecha: 2026-12-21
   firmado. Sin ese campo, los bytes firmados son los mismos que antes, así que los registros
   anteriores siguen siendo válidos.
 
+* Además del registro firmado por el titular, una identidad puede revocarse mediante una lista
+  fechada y firmada por una autoridad de revocación (ADR-0013).
+
 ## Pendiente
-Revocación por un administrador distinto del titular, roles y antigüedad máxima de la lista de
-revocación (ST-14). La recuperación de identidad (D-08) se trata en ADR-0011.
+La recuperación de identidad (D-08) se trata en ADR-0011. La revocación por un administrador,
+los roles y la antigüedad máxima de la lista de revocación (ST-14) se tratan en ADR-0013.

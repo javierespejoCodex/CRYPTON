@@ -27,6 +27,10 @@ y recuperación. Riesgos: R03 (fuga de claves) y R08 (pérdida de credenciales).
 | Compromiso con acceso al equipo | `identity revoke --reason compromised`: la identidad deja de cifrar y de descifrar |
 | Baja de un dispositivo | `identity revoke --reason retired` y, si procede, rotación en el dispositivo nuevo |
 
+Nota (ADR-0013): con cuentas, `credential change` cambia la credencial de la cuenta en uso y
+vuelve a envolver la KEK del almacén con la clave nueva; las claves privadas ya no se vuelven a
+sellar. El efecto para el usuario es el mismo: la credencial antigua deja de abrir el almacén.
+
 ## Consecuencias
 * **Positivas:** no hay claves maestras; todo funciona sin conexión; la confianza se transmite
   de una identidad a su sucesora con una firma comprobable.
