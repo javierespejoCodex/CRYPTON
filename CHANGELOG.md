@@ -12,6 +12,7 @@
   - App de escritorio: selector «Firmar como» y autoría al verificar o descifrar.
   - Vector de interoperabilidad `crp-v0.2-signed.crp`.
   - Los contenedores sin firma se siguen escribiendo como CRP 0.1.
+- ADR-0012 aceptado: diseño de la firma del remitente (CRP 0.2).
 - Ciclo de vida de claves (RF-16, CU-15, D-08 / ADR-0011):
   - `crypton credential change`: nueva KEK con los parámetros del perfil y claves selladas de
     nuevo en una escritura atómica.

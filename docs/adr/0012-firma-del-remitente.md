@@ -1,6 +1,7 @@
 # ADR-0012: Firma del remitente en contenedores (CRP 0.2)
-Estado: propuesta
+Estado: aceptada
 Fecha: 2026-12-21
+Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
 ## Contexto
 CU-02 pide firmar contenedores para que el destinatario conozca al autor. En CRP 0.1, cualquiera
