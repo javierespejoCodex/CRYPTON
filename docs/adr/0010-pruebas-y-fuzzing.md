@@ -1,6 +1,7 @@
 # ADR-0010: Estrategia de pruebas, fuzzing y mediciones
-Estado: propuesta
+Estado: aceptada
 Fecha: 2026-12-21
+Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
 ## Contexto
 RNF-04 pide pruebas automatizadas, también negativas. El capítulo 15 exige pruebas de seguridad

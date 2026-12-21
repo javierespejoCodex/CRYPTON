@@ -11,10 +11,6 @@
   rendimiento por tamaño de bloque, memoria, sobrecarga, binarios).
 - ADR-0009 (CI y dependencias) y ADR-0010 (pruebas, fuzzing y mediciones).
 - CI: fuzzing breve por objetivo y mediciones informativas en las tres plataformas.
-
-### Corregido
-- El resumen SHA-256 de la firma solo se calcula al firmar o al verificar una firma. Descifrar sin
-  firma pasa de ~135 a ~500 MiB/s.
 - Firma opcional del remitente (CU-02, ADR-0012): formato CRP 0.2 (`docs/specs/crp-v0.2.md`).
   Firma Ed25519 de cabecera y bloques; remitente y firma cifrados, visibles solo para los
   destinatarios.
@@ -36,6 +32,12 @@
     Identidades).
 - Manual de recuperación (`docs/user-guide/recuperacion.md`).
 - ADR-0011 aceptado: queda cerrada la decisión D-08 (estrategia de recuperación de identidad).
+- ADR-0009 y ADR-0010 aceptados: política de CI y dependencias, y estrategia de pruebas, fuzzing
+  y mediciones.
+
+### Corregido
+- El resumen SHA-256 de la firma solo se calcula al firmar o al verificar una firma. Descifrar sin
+  firma pasa de ~135 a ~500 MiB/s.
 
 ### Cambiado
 - Política de descifrado por motivo de revocación: `superseded` conserva el descifrado;

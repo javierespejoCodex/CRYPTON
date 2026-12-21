@@ -1,6 +1,7 @@
 # ADR-0009: Integración continua y política de dependencias
-Estado: propuesta
+Estado: aceptada
 Fecha: 2026-12-21
+Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
 ## Contexto
 RF-17 y RNF-06 exigen el mismo comportamiento en Windows y Linux, x86-64 y ARM64. RNF-04
