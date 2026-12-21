@@ -18,15 +18,11 @@ use tempfile::NamedTempFile;
 pub const TEMP_PREFIX: &str = ".crypton-";
 pub const TEMP_SUFFIX: &str = ".tmp";
 
-/// Crea un directorio (y sus padres); en Unix con permisos 0700.
+/// Crea un directorio (y sus padres) restringido a su propietario
+/// (`crypton_platform::restrict_dir_to_owner`).
 pub fn ensure_private_dir(path: &Path) -> Result<()> {
     fs::create_dir_all(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
+    crypton_platform::restrict_dir_to_owner(path)
 }
 
 /// Archivo de salida que solo aparece en su ruta final al confirmarse.

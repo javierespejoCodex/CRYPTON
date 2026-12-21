@@ -40,6 +40,8 @@
   firma pasa de ~135 a ~500 MiB/s.
 
 ### Cambiado
+- Los permisos de las carpetas privadas se aplican desde `crypton-platform`
+  (`restrict_dir_to_owner`): ya no queda código condicional por sistema fuera de ese módulo (RNF-07).
 - Política de descifrado por motivo de revocación: `superseded` conserva el descifrado;
   `compromised` y `retired` no (ADR-0007).
 - `IdentitySummary` incluye `successor` y `predecessor`.
