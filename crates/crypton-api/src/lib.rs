@@ -10,5 +10,5 @@ pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use crypton_core::{
     default_home, now_unix, ContainerInfo, Credential, Crypton, DecryptReport, EncryptReport,
     Error, Fingerprint, IdentitySummary, InspectReport, PlatformInfo, Profile, Result,
-    RevocationReason, TrustState, VerifyReport, MIN_CREDENTIAL_LEN,
+    RevocationReason, Session, SessionState, TrustState, VerifyReport, MIN_CREDENTIAL_LEN,
 };

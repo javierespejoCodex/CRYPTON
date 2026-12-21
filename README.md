@@ -27,10 +27,11 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Copia de seguridad y restauración del almacén | CU-15 | RF-16 |
 | Registro de eventos sin secretos | — | RF-09 |
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
+| Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
 
-Pendiente para siguientes iteraciones: aplicación de escritorio (RF-19, la CLI ya usa la API
-estable), firma opcional de contenedores (CU-02), rotación de credencial, roles diferenciados,
-interfaz C ABI, *fuzzing* continuo, parte post-cuántica (D-02). Etapas 2–8 según el plan maestro.
+Pendiente para siguientes iteraciones: firma opcional de contenedores (CU-02), rotación de
+credencial, roles diferenciados, interfaz C ABI, *fuzzing* continuo, parte post-cuántica (D-02).
+Etapas 2–8 según el plan maestro.
 
 ## Compilar y probar
 
@@ -41,7 +42,9 @@ cargo test --workspace
 cargo build --release
 ```
 
-El binario queda en `target/release/crypton(.exe)`.
+Los binarios quedan en `target/release/`: `crypton(.exe)` (terminal) y `crypton-desktop(.exe)`
+(escritorio). En Linux, la compilación de la interfaz necesita `libxkbcommon-dev`, `libwayland-dev`
+y las bibliotecas `libxcb-*` (ver `.github/workflows/ci.yml`).
 
 ## Uso rápido
 
@@ -74,6 +77,7 @@ crates/
   crypton-testkit    utilidades de prueba y prueba de arquitectura
 apps/
   crypton-cli        interfaz de terminal (`crypton`)
+  crypton-desktop    interfaz de escritorio (egui), sin lógica criptográfica
 docs/                arquitectura, ADR, especificaciones, amenazas, guía de usuario
 ```
 
@@ -92,3 +96,5 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
 * **Interoperabilidad**: vector CRP 0.1 fijo en `crates/crypton-format/tests/vectors/`.
 * **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
 * **CLI**: prueba de caja negra con códigos de salida.
+* **Escritorio**: reglas de prevención de errores (destinatarios, bloqueo automático) y flujo
+  completo a través del trabajador en segundo plano.

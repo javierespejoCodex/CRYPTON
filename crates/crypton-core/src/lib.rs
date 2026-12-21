@@ -14,6 +14,7 @@ use crypton_identity::{IdentityDocument, IdentityKeys, RevocationRecord};
 use crypton_keystore::{Keystore, Unlocked};
 use crypton_storage::{AtomicOutput, EventLog, Outcome};
 
+pub use crypton_auth::{Session, SessionState};
 pub use crypton_format::ContainerInfo;
 pub use crypton_identity::{RevocationReason, TrustState};
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};

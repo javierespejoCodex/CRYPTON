@@ -2,7 +2,7 @@
 # Etapa 1: CRYPTON Software. Ver docs/architecture/README.md para las reglas de dependencia.
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/crypton-cli"]
+members = ["crates/*", "apps/crypton-cli", "apps/crypton-desktop"]
 
 [workspace.package]
 version = "0.1.0"

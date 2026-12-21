@@ -3,7 +3,8 @@
 ## Capas
 
 ```
-apps/crypton-cli ──▶ crypton-api ──▶ crypton-core
+apps/crypton-cli ─────┐
+apps/crypton-desktop ─┴──▶ crypton-api ──▶ crypton-core
                                          │
           ┌──────────┬───────────┬───────┼──────────┬─────────────┐
           ▼          ▼           ▼       ▼          ▼             ▼
@@ -38,6 +39,22 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-api | core |
 | crypton-cli / crypton-desktop | api |
 | crypton-guardian (futuro) | types, update, platform — **nunca** keystore ni core |
+
+## Aplicación de escritorio
+
+`apps/crypton-desktop` (egui/eframe) se divide en:
+
+* `logic.rs`: reglas de presentación comprobables sin ventana (revisión de destinatarios,
+  nombres de salida, cuenta atrás del bloqueo).
+* `worker.rs`: ejecuta cada operación de la API en un hilo aparte, para que Argon2id no congele
+  la ventana; una operación a la vez.
+* `app.rs`: la vista.
+
+La sesión usa la máquina de estados de `crypton-auth` (reexportada por la API): *Bloqueada* →
+*Activa* tras autenticar; vuelve a *Bloqueada* con el botón «Bloquear», tras 5 min sin actividad
+o ante un fallo crítico; pasa a *Bloqueada temporalmente* tras demasiados intentos. Mientras está
+activa conserva la credencial en un `Secret` (borrado al bloquear) y cada operación vuelve a
+autenticarse contra el almacén, con la misma política de intentos que la CLI.
 
 ## Flujo de cifrado (CU-01)
 

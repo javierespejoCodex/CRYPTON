@@ -1,4 +1,4 @@
-# Guía de uso de CRYPTON 0.1 (CLI)
+# Guía de uso de CRYPTON 0.1
 
 > Prototipo de investigación. Lee antes los [límites](../threat-model/README.md).
 
@@ -89,3 +89,32 @@ soportado · `3` autenticación fallida o bloqueada · `4` ninguna identidad pro
 
 `events.log` en el directorio de datos: una línea JSON por operación con hora, operación,
 resultado y, como mucho, una huella corta o un contador. Nunca rutas, contenido ni credenciales.
+
+## 10. Aplicación de escritorio
+
+```powershell
+crypton-desktop                         # directorio de datos por defecto
+crypton-desktop --home D:\datos --profile portable
+```
+
+Usa el mismo directorio de datos que la CLI. Al abrirla:
+
+* **Sin almacén**: crea uno eligiendo perfil y credencial.
+* **Con almacén**: pide la credencial para desbloquear la sesión.
+
+Pestañas:
+
+* **Cifrar**: elige el archivo y marca los destinatarios. Antes de cifrar se muestra un resumen
+  para confirmar. Avisa si no te incluyes (no podrías abrir el contenedor) o si hay identidades
+  con el mismo nombre.
+* **Descifrar**: al elegir un contenedor muestra sus metadatos públicos y si puedes abrirlo.
+  *Verificar* comprueba todo sin escribir; *Descifrar* solo escribe el archivo si todo es auténtico.
+* **Identidades**: crear identidades propias, exportar documentos públicos, importar contactos y
+  revocaciones, revocar (pide escribir el nombre para confirmar) y eliminar contactos.
+* **Copia de seguridad**: guarda el almacén. La restauración, por ahora, con la CLI.
+
+La sesión se bloquea con el botón **Bloquear** o tras **5 minutos sin actividad**. Al bloquearse
+se descartan la credencial y los resultados mostrados.
+
+Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,
+que CRYPTON no puede borrar. Úsala solo en equipos de confianza (ver el modelo de amenazas).

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Sin publicar]
+
+### Añadido
+- `crypton-desktop`: aplicación de escritorio (egui) sobre `crypton-api` (RF-19). Incluye
+  creación y desbloqueo del almacén, cifrado con resumen previo y avisos sobre los destinatarios
+  (RNF-14), inspección, verificación y descifrado, identidades y contactos, revocación con
+  confirmación escrita y copia de seguridad.
+- Bloqueo de sesión manual y por 5 min de inactividad (RF-07, CU-08, HU-09), con la máquina de
+  estados de `crypton-auth`, que ahora se reexporta en la API.
+- Advertencia permanente de equipo no confiable (SC-04).
+- CI: bibliotecas de sistema de Linux para la interfaz. `deny.toml`: excepciones de licencia de
+  las dependencias gráficas.
+
 ## [0.1.0] — 2026-12-21
 Primera versión: prototipo de la etapa 1 (CRYPTON Software).
 

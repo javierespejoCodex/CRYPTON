@@ -31,6 +31,9 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   lista ni advertencia de lista obsoleta todavía (ST-14 pendiente).
 * **Metadatos.** El tamaño aproximado del archivo, el número de destinatarios y una referencia
   estable de cada destinatario son visibles sin clave.
+* **Interfaz gráfica.** Mientras la sesión de escritorio está activa, la credencial se guarda en
+  memoria (en un `Secret`, borrado al bloquear). Además, el texto tecleado pasa por los búferes
+  de egui y del sistema de ventanas, que no se pueden borrar desde CRYPTON.
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
   el volcado a disco por el sistema (swap, hibernación).
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
