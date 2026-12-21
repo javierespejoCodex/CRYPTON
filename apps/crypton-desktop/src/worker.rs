@@ -9,8 +9,8 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use crypton_api::{
     AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptReport, Error,
-    Fingerprint, IdentitySummary, InspectReport, Profile, RevocationReason, RevocationStatus, Role,
-    StaleAction, VerifyReport,
+    Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, RevocationReason,
+    RevocationStatus, Role, StaleAction, VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -25,6 +25,14 @@ pub enum Job {
         /// Cuenta elegida; `None`: la única que haya.
         account: Option<String>,
         credential: Credential,
+        /// Archivo de clave (segundo factor), si la cuenta lo exige.
+        key_file: Option<PathBuf>,
+    },
+    /// Crea (`Some`, ruta nueva) o retira (`None`) el archivo de clave de la
+    /// cuenta en uso.
+    SetKeyFile {
+        credential: Credential,
+        output: Option<PathBuf>,
     },
     CreateIdentity {
         credential: Credential,
@@ -99,6 +107,7 @@ pub enum Job {
     VerifyBackup {
         account: Option<String>,
         credential: Credential,
+        key_file: Option<PathBuf>,
         path: PathBuf,
     },
     AddAccount {
@@ -171,6 +180,7 @@ impl Job {
             Job::Inspect { .. } => "Leyendo metadatos…",
             Job::Backup { .. } => "Guardando la copia de seguridad…",
             Job::ChangeCredential { .. } => "Cambiando la credencial…",
+            Job::SetKeyFile { .. } => "Cambiando el archivo de clave…",
             Job::Rotate { .. } => "Rotando la identidad…",
             Job::RevocationCert { .. } => "Emitiendo el certificado de revocación…",
             Job::VerifyBackup { .. } => "Comprobando la copia de seguridad…",
@@ -189,6 +199,8 @@ pub enum Outcome {
     CredentialChanged(Credential),
     Unlocked(Credential, AccountSummary),
     Diagnosed(DiagnosticReport),
+    /// Archivo de clave creado (ruta) o retirado (`None`).
+    KeyFileChanged(Option<PathBuf>),
     Message(String),
     Encrypted(EncryptReport),
     Decrypted(DecryptReport),
@@ -310,10 +322,12 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
     if let Job::VerifyBackup {
         account,
         credential,
+        key_file,
         path,
     } = job
     {
-        let s = Crypton::verify_backup(&path, account.as_deref(), &credential)?;
+        let kf = key_file.as_deref().map(KeyFile::read).transpose()?;
+        let s = Crypton::verify_backup(&path, account.as_deref(), &credential, kf.as_ref())?;
         return Ok(Outcome::Message(format!(
             "Copia válida: perfil {}, {} cuentas, {} identidades ({} activas), {} contactos; todas las claves se pueden desellar.",
             s.profile, s.accounts, s.identities, s.active_identities, s.contacts
@@ -382,11 +396,28 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         Job::Unlock {
             account,
             credential,
+            key_file,
         } => {
             c.select_account(account.as_deref())?;
+            c.set_key_file(key_file.as_deref().map(KeyFile::read).transpose()?);
             let me = c.authenticate(&credential)?;
             Ok(Outcome::Unlocked(credential, me))
         }
+        Job::SetKeyFile { credential, output } => match output {
+            Some(path) => {
+                let kf = KeyFile::generate()?;
+                kf.write_new(&path)?;
+                if let Err(e) = c.set_account_key_file(&credential, Some(kf)) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                Ok(Outcome::KeyFileChanged(Some(path)))
+            }
+            None => {
+                c.set_account_key_file(&credential, None)?;
+                Ok(Outcome::KeyFileChanged(None))
+            }
+        },
         Job::CreateIdentity { credential, name } => {
             let id = c.create_identity(&credential, &name)?;
             Ok(Outcome::Message(format!(
@@ -617,6 +648,7 @@ mod tests {
             Job::Unlock {
                 account: None,
                 credential: Credential::new("incorrecta-123".into()),
+                key_file: None,
             },
         );
         assert!(d.was_unlock && matches!(d.result, Err(Error::AuthenticationFailed)));
@@ -625,6 +657,7 @@ mod tests {
             Job::Unlock {
                 account: None,
                 credential: cred(),
+                key_file: None,
             },
         );
         match d.result {
@@ -773,6 +806,7 @@ mod tests {
             Job::VerifyBackup {
                 account: None,
                 credential: new,
+                key_file: None,
                 path: backup.clone(),
             },
         );
@@ -782,6 +816,7 @@ mod tests {
             Job::VerifyBackup {
                 account: None,
                 credential: cred(),
+                key_file: None,
                 path: backup,
             },
         );
@@ -789,6 +824,63 @@ mod tests {
             d.result.is_err(),
             "la credencial antigua no abre la copia nueva"
         );
+    }
+
+    /// Segundo factor desde la interfaz: crear, exigir y retirar.
+    #[test]
+    fn key_file_through_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home: home.clone(),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        let kf = dir.path().join("llave.key");
+        let d = run_job(
+            &mut w,
+            Job::SetKeyFile {
+                credential: cred(),
+                output: Some(kf.clone()),
+            },
+        );
+        assert!(matches!(d.result, Ok(Outcome::KeyFileChanged(Some(_)))));
+        assert!(kf.is_file());
+        assert!(d.view.accounts[0].key_file);
+
+        let (mut w, _) = Worker::new(&home);
+        let unlock = |key_file| Job::Unlock {
+            account: None,
+            credential: cred(),
+            key_file,
+        };
+        let d = run_job(&mut w, unlock(None));
+        assert!(matches!(d.result, Err(Error::Policy(_))));
+        let d = run_job(&mut w, unlock(Some(kf.clone())));
+        assert!(matches!(d.result, Ok(Outcome::Unlocked(..))));
+        // No sobrescribe un archivo existente.
+        let d = run_job(
+            &mut w,
+            Job::SetKeyFile {
+                credential: cred(),
+                output: Some(kf.clone()),
+            },
+        );
+        assert!(matches!(d.result, Err(Error::OutputExists(_))));
+        let d = run_job(
+            &mut w,
+            Job::SetKeyFile {
+                credential: cred(),
+                output: None,
+            },
+        );
+        assert!(matches!(d.result, Ok(Outcome::KeyFileChanged(None))));
+        let (mut w, _) = Worker::new(&home);
+        assert!(run_job(&mut w, unlock(None)).result.is_ok());
     }
 
     #[test]
@@ -846,6 +938,7 @@ mod tests {
             Job::Unlock {
                 account: Some("lector".into()),
                 credential: user.clone(),
+                key_file: None,
             },
         );
         match d.result {
@@ -866,6 +959,7 @@ mod tests {
             Job::Unlock {
                 account: Some("admin".into()),
                 credential: cred(),
+                key_file: None,
             },
         );
         let d = run_job(&mut w, Job::Diagnose { credential: cred() });

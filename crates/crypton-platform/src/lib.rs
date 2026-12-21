@@ -12,8 +12,37 @@ use crypton_types::{Error, Profile, Result};
 
 /// Variable de entorno que fija explícitamente el directorio de datos.
 pub const HOME_ENV: &str = "CRYPTON_HOME";
-/// Carpeta de datos del perfil portable, junto al ejecutable.
+/// Carpeta de datos del perfil portable, junto al ejecutable, cuando no
+/// se ejecuta desde un medio CRYPTON.
 pub const PORTABLE_DIR: &str = "crypton-data";
+/// Archivo que marca la raíz de un medio portable (etapa 2, ADR-0014).
+pub const PORTABLE_MARKER: &str = "CRYPTON.portable";
+/// Carpeta de datos dentro del medio portable.
+pub const MEDIUM_DATA_DIR: &str = "keystore";
+/// Niveles que se suben desde el ejecutable buscando la raíz del medio
+/// (`bin/<plataforma>/crypton` → raíz).
+const MAX_MARKER_DEPTH: usize = 3;
+
+/// Raíz del medio portable que contiene `dir`, si la hay: la primera carpeta
+/// con `CRYPTON.portable`, subiendo como mucho tres niveles.
+pub fn portable_root_from(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .take(MAX_MARKER_DEPTH + 1)
+        .find(|d| d.join(PORTABLE_MARKER).is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Raíz del medio portable desde el que se ejecuta este programa.
+pub fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    portable_root_from(exe.parent()?)
+}
+
+/// Nombre de la carpeta de binarios de esta plataforma en el medio
+/// (`windows-x86_64`, `linux-x86_64`, `linux-aarch64`…).
+pub fn layout_platform_dir() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
 
 /// Segundos desde la época Unix (0 si el reloj del sistema es anterior).
 pub fn now_unix() -> u64 {
@@ -44,7 +73,9 @@ impl PlatformInfo {
 /// Directorio de datos por defecto para un perfil.
 ///
 /// 1. `CRYPTON_HOME`, si está definida.
-/// 2. Perfil portable: `crypton-data/` junto al ejecutable (RNF-15).
+/// 2. Perfil portable: `keystore/` del medio CRYPTON desde el que se
+///    ejecuta o, fuera de un medio, `crypton-data/` junto al ejecutable
+///    (RNF-15).
 /// 3. Windows: `%APPDATA%\CRYPTON`; Linux: `$XDG_DATA_HOME/crypton` o
 ///    `~/.local/share/crypton`.
 pub fn default_home(profile: Profile) -> Result<PathBuf> {
@@ -57,6 +88,9 @@ pub fn default_home(profile: Profile) -> Result<PathBuf> {
         )));
     }
     if profile == Profile::Portable {
+        if let Some(root) = portable_root() {
+            return Ok(root.join(MEDIUM_DATA_DIR));
+        }
         let exe = std::env::current_exe()?;
         let dir = exe.parent().ok_or_else(|| {
             Error::Policy("no se puede determinar la carpeta del ejecutable".into())
@@ -115,6 +149,23 @@ mod tests {
         let p = PlatformInfo::detect();
         assert!(!p.os.is_empty() && !p.arch.is_empty());
         assert!(now_unix() > 1_700_000_000);
+        let d = layout_platform_dir();
+        assert!(d.contains('-') && !d.contains(['/', '\\']));
+    }
+
+    #[test]
+    fn finds_marker_up_to_three_levels() {
+        let root = std::env::temp_dir().join(format!("crypton-marker-{}", std::process::id()));
+        let bin = root.join("bin").join("windows-x86_64");
+        std::fs::create_dir_all(&bin).unwrap();
+        assert_eq!(portable_root_from(&bin), None);
+        std::fs::write(root.join(PORTABLE_MARKER), "{}").unwrap();
+        assert_eq!(portable_root_from(&bin), Some(root.clone()));
+        assert_eq!(portable_root_from(&root), Some(root.clone()));
+        let deep = bin.join("a").join("b");
+        std::fs::create_dir_all(&deep).unwrap();
+        assert_eq!(portable_root_from(&deep), None, "más de tres niveles");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

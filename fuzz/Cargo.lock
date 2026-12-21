@@ -166,6 +166,7 @@ dependencies = [
  "crypton-format",
  "crypton-identity",
  "crypton-types",
+ "crypton-update",
  "libfuzzer-sys",
  "serde_json",
 ]
@@ -182,6 +183,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypton-platform"
+version = "0.1.0"
+dependencies = [
+ "crypton-types",
+]
+
+[[package]]
 name = "crypton-types"
 version = "0.1.0"
 dependencies = [
@@ -189,6 +197,18 @@ dependencies = [
  "serde",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "crypton-update"
+version = "0.1.0"
+dependencies = [
+ "crypton-crypto",
+ "crypton-platform",
+ "crypton-types",
+ "hex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

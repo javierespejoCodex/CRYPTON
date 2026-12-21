@@ -914,6 +914,8 @@ name = "crypton-api"
 version = "0.1.0"
 dependencies = [
  "crypton-core",
+ "crypton-platform",
+ "crypton-update",
 ]
 
 [[package]]
@@ -943,6 +945,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "crypton-api",
+ "crypton-update",
  "rpassword",
  "tempfile",
 ]
@@ -1034,6 +1037,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypton-release"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crypton-types",
+ "crypton-update",
+ "tempfile",
+]
+
+[[package]]
 name = "crypton-storage"
 version = "0.1.0"
 dependencies = [
@@ -1061,6 +1074,19 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "zeroize",
+]
+
+[[package]]
+name = "crypton-update"
+version = "0.1.0"
+dependencies = [
+ "crypton-crypto",
+ "crypton-platform",
+ "crypton-types",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

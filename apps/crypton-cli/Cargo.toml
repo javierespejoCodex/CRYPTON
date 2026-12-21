@@ -18,6 +18,8 @@ rpassword.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# Solo para armar y firmar medios de prueba (tests/portable.rs).
+crypton-update.workspace = true
 
 [lints]
 workspace = true

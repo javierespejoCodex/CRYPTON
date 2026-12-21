@@ -10,28 +10,34 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use crypton_api::portable::{self, InstallMode, MediumReport, SignatureCheck, Startup};
 use crypton_api::{
-    default_home, now_unix, Credential, Crypton, Error, IdentitySummary, PlatformInfo, Profile,
-    RevocationFreshness, RevocationReason, RevocationStatus, RevokedBy, Role, SignatureStatus,
-    StaleAction, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
+    default_home, now_unix, Credential, Crypton, Error, IdentitySummary, KeyFile, PlatformInfo,
+    Profile, RevocationFreshness, RevocationReason, RevocationStatus, RevokedBy, Role,
+    SignatureStatus, StaleAction, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
 };
 
 #[derive(Parser, Debug)]
 #[command(
     name = "crypton",
     version,
-    about = "CRYPTON — cifrado autenticado de archivos, offline (prototipo de la etapa 1)",
+    about = "CRYPTON — cifrado autenticado de archivos, offline (prototipo, etapa 2)",
     long_about = "CRYPTON — cifrado autenticado de archivos para uno o varios destinatarios, sin conexión.\n\
-                  Prototipo de investigación (etapa 1): no es un producto certificado. Ver docs/user-guide."
+                  Prototipo de investigación (etapa 2, medio portable): no es un producto certificado. Ver docs/user-guide."
 )]
 struct Cli {
     /// Directorio de datos (keystore, contactos, registro). Por defecto depende del perfil.
     #[arg(long, global = true, env = "CRYPTON_HOME")]
     home: Option<PathBuf>,
 
-    /// Perfil de ejecución: desktop, portable o minimal.
-    #[arg(long, global = true, default_value = "desktop")]
-    profile: String,
+    /// Perfil de ejecución: desktop, portable o minimal. Por defecto,
+    /// portable si se ejecuta desde un medio CRYPTON y desktop si no.
+    #[arg(long, global = true)]
+    profile: Option<String>,
+
+    /// Archivo de clave (segundo factor) de la cuenta, guardado fuera del medio.
+    #[arg(long, global = true, env = "CRYPTON_KEY_FILE", value_name = "ARCHIVO")]
+    key_file: Option<PathBuf>,
 
     /// Cuenta con la que te autenticas (obligatoria si el almacén tiene varias).
     #[arg(long, global = true, env = "CRYPTON_ACCOUNT")]
@@ -116,6 +122,9 @@ enum Cmd {
     Revocation(RevocationCmd),
     /// Diagnóstico del almacén sin usar claves (operador o administrador).
     Diagnose,
+    /// Medio portable: integridad del software, instalación, actualización y reparación.
+    #[command(subcommand)]
+    Medium(MediumCmd),
     /// Muestra plataforma, perfil, directorio de datos y versión.
     Info,
 }
@@ -223,6 +232,57 @@ enum IdentityCmd {
 enum CredentialCmd {
     /// Cambia la credencial de tu cuenta.
     Change,
+    /// Archivo de clave: segundo factor que se guarda fuera del medio.
+    #[command(subcommand)]
+    KeyFile(KeyFileCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum KeyFileCmd {
+    /// Crea un archivo de clave nuevo y lo exige desde ahora a tu cuenta
+    /// (si ya tenía uno, indica el actual con --key-file).
+    Create {
+        /// Dónde guardarlo: fuera del medio portable (otro USB, el móvil…).
+        output: PathBuf,
+    },
+    /// Deja de exigir archivo de clave a tu cuenta (indica el actual con --key-file).
+    Remove,
+}
+
+#[derive(Subcommand, Debug)]
+enum MediumCmd {
+    /// Comprueba firma, resúmenes, versión y archivos inesperados de un medio.
+    Verify {
+        /// Raíz del medio (por defecto, el medio desde el que se ejecuta).
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Clave pública de publicación (hex), obtenida por un canal de confianza.
+        #[arg(long)]
+        pubkey: Option<String>,
+    },
+    /// Instala o actualiza el software de un medio desde un paquete firmado (CU-13).
+    Install {
+        /// Paquete: carpeta con manifest/, bin/ y docs/.
+        #[arg(long)]
+        from: PathBuf,
+        /// Medio de destino (por defecto, el medio desde el que se ejecuta).
+        #[arg(long)]
+        to: Option<PathBuf>,
+        #[arg(long)]
+        pubkey: Option<String>,
+        /// No pide confirmación.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Reinstala el software desde la copia firmada de recovery/ (CU-12).
+    Repair {
+        #[arg(long)]
+        root: Option<PathBuf>,
+        #[arg(long)]
+        pubkey: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -248,6 +308,10 @@ enum ContactCmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(e) = startup_gate(&cli.cmd) {
+        eprintln!("error: {e}");
+        return ExitCode::from(exit_code(&e));
+    }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -265,8 +329,53 @@ fn exit_code(e: &Error) -> u8 {
         Error::UntrustedSignature(_) => 5,
         Error::Forbidden { .. } => 6,
         Error::StaleRevocationList(_) => 7,
+        Error::SoftwareIntegrity(_) => 8,
+        Error::PackageRejected(_) => 9,
         e if e.is_integrity() => 2,
         _ => 1,
+    }
+}
+
+/// Comprobación de integridad al arrancar desde un medio (SC-02, ST-04).
+/// Con el software alterado solo se permiten `medium` (diagnóstico y
+/// reparación) e `info`.
+fn startup_gate(cmd: &Cmd) -> Result<(), Error> {
+    if let Some(root) = portable::portable_root() {
+        // Restos de una actualización anterior (el ejecutable sustituido no
+        // se puede borrar mientras está en uso en Windows).
+        let _ = portable::cleanup_leftovers(&root);
+    }
+    let startup = match portable::startup_check() {
+        Ok(s) => s,
+        Err(e) => {
+            return Err(Error::SoftwareIntegrity(format!(
+                "no se puede comprobar el medio: {e}"
+            )))
+        }
+    };
+    match startup {
+        Startup::NotPortable => Ok(()),
+        Startup::Intact(r) => {
+            for w in &r.warnings {
+                eprintln!("aviso: {w}");
+            }
+            Ok(())
+        }
+        Startup::Blocked(r) => {
+            for p in &r.problems {
+                eprintln!("problema: {p}");
+            }
+            if matches!(cmd, Cmd::Medium(_) | Cmd::Info) {
+                eprintln!("aviso: el software de este medio no está íntegro; solo se permite diagnosticar y reparar");
+                Ok(())
+            } else {
+                Err(Error::SoftwareIntegrity(
+                    "el software de este medio está alterado, incompleto o bloqueado; \
+                     ejecuta `crypton medium verify` y `crypton medium repair` desde una copia de confianza"
+                        .into(),
+                ))
+            }
+        }
     }
 }
 
@@ -275,13 +384,47 @@ struct Ctx {
     profile: Profile,
     account: Option<String>,
     stdin_credential: bool,
+    key_file: Option<PathBuf>,
 }
 
 impl Ctx {
     fn open(&self) -> Result<Crypton, Error> {
         let mut c = Crypton::open(&self.home)?;
         c.select_account(self.account.as_deref())?;
+        c.set_key_file(self.read_key_file()?);
         Ok(c)
+    }
+
+    fn read_key_file(&self) -> Result<Option<KeyFile>, Error> {
+        let Some(p) = &self.key_file else {
+            return Ok(None);
+        };
+        if let Some(root) = portable::portable_root() {
+            if portable::is_inside(&root, p) {
+                eprintln!(
+                    "aviso: el archivo de clave está dentro del medio: quien tenga el medio tiene también el segundo factor"
+                );
+            }
+        }
+        KeyFile::read(p).map(Some)
+    }
+
+    fn confirm(&self, question: &str, yes: bool) -> Result<(), Error> {
+        if yes {
+            return Ok(());
+        }
+        print!("{question} [s/N] ");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        if matches!(
+            line.trim().to_lowercase().as_str(),
+            "s" | "si" | "sí" | "y" | "yes"
+        ) {
+            Ok(())
+        } else {
+            Err(Error::Policy("operación cancelada".into()))
+        }
     }
 
     /// Pide la credencial de la cuenta en uso, nombrándola si hay varias.
@@ -319,7 +462,11 @@ impl Ctx {
 }
 
 fn run(cli: Cli) -> Result<(), Error> {
-    let profile: Profile = cli.profile.parse()?;
+    let profile: Profile = match &cli.profile {
+        Some(p) => p.parse()?,
+        None if portable::portable_root().is_some() => Profile::Portable,
+        None => Profile::Desktop,
+    };
     let home = match cli.home {
         Some(h) => h,
         None => default_home(profile)?,
@@ -329,6 +476,7 @@ fn run(cli: Cli) -> Result<(), Error> {
         profile,
         account: cli.account,
         stdin_credential: cli.credential_stdin,
+        key_file: cli.key_file,
     };
 
     match cli.cmd {
@@ -670,9 +818,47 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("Las copias de seguridad anteriores siguen usando la credencial antigua: haz una copia nueva.");
         }
 
+        Cmd::Credential(CredentialCmd::KeyFile(KeyFileCmd::Create { output })) => {
+            if let Some(root) = portable::portable_root() {
+                if portable::is_inside(&root, &output) {
+                    return Err(Error::Policy(
+                        "el archivo de clave no puede guardarse dentro del medio portable: \
+                         guárdalo en otro dispositivo"
+                            .into(),
+                    ));
+                }
+            }
+            let mut c = ctx.open()?;
+            let account = c.current_account()?;
+            let cred = ctx.credential(&format!("Credencial de «{account}»: "))?;
+            let kf = KeyFile::generate()?;
+            kf.write_new(&output)?;
+            if let Err(e) = c.set_account_key_file(&cred, Some(kf)) {
+                let _ = std::fs::remove_file(&output);
+                return Err(e);
+            }
+            println!(
+                "La cuenta «{account}» exige desde ahora el archivo de clave {}.",
+                output.display()
+            );
+            println!("Guárdalo fuera del medio y haz una copia: sin él, la cuenta no se abre.");
+            println!(
+                "Las copias de seguridad anteriores siguen sin exigirlo: haz una copia nueva."
+            );
+        }
+
+        Cmd::Credential(CredentialCmd::KeyFile(KeyFileCmd::Remove)) => {
+            let mut c = ctx.open()?;
+            let account = c.current_account()?;
+            let cred = ctx.credential(&format!("Credencial de «{account}»: "))?;
+            c.set_account_key_file(&cred, None)?;
+            println!("La cuenta «{account}» ya no exige archivo de clave.");
+        }
+
         Cmd::BackupCheck { input } => {
             let cred = ctx.credential("Credencial de la copia: ")?;
-            let s = Crypton::verify_backup(&input, ctx.account.as_deref(), &cred)?;
+            let kf = ctx.read_key_file()?;
+            let s = Crypton::verify_backup(&input, ctx.account.as_deref(), &cred, kf.as_ref())?;
             println!(
                 "Copia válida: se abre con esa credencial y todas las claves se pueden desellar."
             );
@@ -684,7 +870,14 @@ fn run(cli: Cli) -> Result<(), Error> {
 
         Cmd::Restore { input } => {
             let cred = ctx.credential("Credencial de administrador de la copia: ")?;
-            let c = Crypton::restore(&ctx.home, &input, ctx.account.as_deref(), &cred)?;
+            let kf = ctx.read_key_file()?;
+            let c = Crypton::restore(
+                &ctx.home,
+                &input,
+                ctx.account.as_deref(),
+                &cred,
+                kf.as_ref(),
+            )?;
             println!("Almacén restaurado en {}", c.home().display());
             print_identities(&c.identities());
         }
@@ -692,7 +885,7 @@ fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Info => {
             let p = PlatformInfo::detect();
             println!(
-                "CRYPTON {} (API {API_VERSION}) — prototipo etapa 1, no certificado",
+                "CRYPTON {} (API {API_VERSION}) — prototipo etapa 2, no certificado",
                 env!("CARGO_PKG_VERSION")
             );
             println!(
@@ -705,6 +898,20 @@ fn run(cli: Cli) -> Result<(), Error> {
                     " (no declarada: sin garantías)"
                 }
             );
+            match portable::portable_root() {
+                Some(root) => {
+                    match portable::verify_medium(&root, portable::embedded_release_key().as_ref())
+                    {
+                        Ok(r) => println!(
+                            "Medio portable: {} — {}",
+                            root.display(),
+                            medium_summary(&r)
+                        ),
+                        Err(e) => println!("Medio portable: {} — {e}", root.display()),
+                    }
+                }
+                None => println!("Medio portable: no (se ejecuta desde una instalación local)"),
+            }
             match ctx.open() {
                 Ok(c) => {
                     println!("Directorio de datos: {}", c.home().display());
@@ -735,7 +942,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     ),
                     None => "activa".into(),
                 };
-                println!("{:<20} {:<14} {state}", a.name, a.role.to_string());
+                let factor = if a.key_file {
+                    " · archivo de clave"
+                } else {
+                    ""
+                };
+                println!("{:<20} {:<14} {state}{factor}", a.name, a.role.to_string());
             }
         }
 
@@ -843,6 +1055,86 @@ fn run(cli: Cli) -> Result<(), Error> {
                     r.unknown_entries
                 );
             }
+        }
+
+        Cmd::Medium(MediumCmd::Verify { root, pubkey }) => {
+            let root = medium_root(root)?;
+            let key = trusted_key(pubkey.as_deref(), false)?;
+            let r = portable::verify_medium(&root, key.as_ref())?;
+            print_medium(&r);
+            if let Some(v) = r.version.filter(|v| *v < portable::Version::current()) {
+                println!(
+                    "aviso: el medio tiene la versión {v}, anterior a la de esta copia ({})",
+                    portable::Version::current()
+                );
+            }
+            if !r.is_intact() {
+                return Err(Error::SoftwareIntegrity(format!(
+                    "el medio {} no está íntegro",
+                    root.display()
+                )));
+            }
+        }
+
+        Cmd::Medium(MediumCmd::Install {
+            from,
+            to,
+            pubkey,
+            yes,
+        }) => {
+            let to = medium_root(to)?;
+            let key = trusted_key(pubkey.as_deref(), true)?.expect("clave exigida");
+            let pkg = portable::verify_medium(&from, Some(&key))?;
+            println!(
+                "Paquete: versión {} · {} archivos · {}",
+                pkg.version.map(|v| v.to_string()).unwrap_or_default(),
+                pkg.files_checked,
+                signature_text(&pkg.signature)
+            );
+            if !pkg.is_trusted() {
+                for pr in &pkg.problems {
+                    println!("problema: {pr}");
+                }
+                return Err(Error::PackageRejected(
+                    "el paquete no está íntegro o no lo firma la clave de publicación de confianza"
+                        .into(),
+                ));
+            }
+            println!("Destino: {}", to.display());
+            println!(
+                "Se sustituyen bin/, docs/ y manifest/. No se tocan: {}.",
+                portable::DATA_DIRS.join("/, ") + "/"
+            );
+            ctx.confirm("¿Instalar?", yes)?;
+            let r = portable::install(&from, &to, &key, InstallMode::Update)?;
+            match r.previous {
+                Some(p) => println!("Actualizado de {p} a {}.", r.installed),
+                None => println!("Instalada la versión {} en un medio nuevo.", r.installed),
+            }
+            if !r.recovery_saved {
+                println!("aviso: no se pudo guardar la copia de recuperación en recovery/");
+            }
+            print_medium(&r.after);
+        }
+
+        Cmd::Medium(MediumCmd::Repair { root, pubkey, yes }) => {
+            let root = medium_root(root)?;
+            let key = trusted_key(pubkey.as_deref(), true)?.expect("clave exigida");
+            let before = portable::verify_medium(&root, Some(&key))?;
+            print_medium(&before);
+            let rec = portable::recovery_package(&root).ok_or_else(|| {
+                Error::Policy(
+                    "el medio no tiene copia de recuperación de la versión instalada; \
+                     instala de nuevo desde un paquete firmado con `crypton medium install`"
+                        .into(),
+                )
+            })?;
+            println!("Se reinstalará el software desde {}.", rec.display());
+            println!("No se tocan: {}.", portable::DATA_DIRS.join("/, ") + "/");
+            ctx.confirm("¿Reparar?", yes)?;
+            let r = portable::install(&rec, &root, &key, InstallMode::Repair)?;
+            println!("Reinstalada la versión {}.", r.installed);
+            print_medium(&r.after);
         }
 
         Cmd::Diagnose => {
@@ -1016,6 +1308,72 @@ fn confirm(question: &str) -> Result<bool, Error> {
         answer.trim().to_lowercase().as_str(),
         "s" | "si" | "sí" | "y" | "yes"
     ))
+}
+
+/// Raíz del medio indicada o, si no, la del medio desde el que se ejecuta.
+fn medium_root(root: Option<PathBuf>) -> Result<PathBuf, Error> {
+    root.or_else(portable::portable_root).ok_or_else(|| {
+        Error::Policy("no se ejecuta desde un medio CRYPTON: indica la carpeta del medio".into())
+    })
+}
+
+/// Clave de publicación de confianza: `--pubkey` o la incluida al compilar.
+fn trusted_key(pubkey: Option<&str>, required: bool) -> Result<Option<[u8; 32]>, Error> {
+    let key = match pubkey {
+        Some(k) => Some(portable::parse_public_key(k)?),
+        None => portable::embedded_release_key(),
+    };
+    if key.is_none() && required {
+        return Err(Error::Policy(
+            "esta compilación no incluye la clave de publicación: indica --pubkey \
+             (obtenida por un canal de confianza)"
+                .into(),
+        ));
+    }
+    Ok(key)
+}
+
+fn signature_text(s: &SignatureCheck) -> String {
+    match s {
+        SignatureCheck::Verified { key_id } => format!("firma verificada (clave {key_id})"),
+        SignatureCheck::NoTrustedKey => "firma sin comprobar (no hay clave de publicación)".into(),
+        SignatureCheck::Invalid => "FIRMA NO VÁLIDA".into(),
+    }
+}
+
+fn medium_summary(r: &MediumReport) -> String {
+    let state = if r.is_trusted() {
+        "íntegro y auténtico"
+    } else if r.is_intact() {
+        "íntegro (autenticidad sin comprobar)"
+    } else {
+        "NO ÍNTEGRO"
+    };
+    format!(
+        "versión {} · {state}",
+        r.version
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "?".into())
+    )
+}
+
+fn print_medium(r: &MediumReport) {
+    println!("Medio: {}", r.root.display());
+    println!("Estado: {}", medium_summary(r));
+    println!("Firma: {}", signature_text(&r.signature));
+    println!(
+        "Archivos comprobados: {}{}",
+        r.files_checked,
+        r.floor
+            .map(|f| format!(" · versión mínima permitida: {f}"))
+            .unwrap_or_default()
+    );
+    for p in &r.problems {
+        println!("problema: {p}");
+    }
+    for w in &r.warnings {
+        println!("aviso: {w}");
+    }
 }
 
 #[cfg(test)]

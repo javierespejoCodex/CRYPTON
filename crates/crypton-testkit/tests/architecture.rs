@@ -43,7 +43,14 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
                 "crypton-platform",
             ][..],
         ),
-        ("crypton-api", &["crypton-core"][..]),
+        // La API expone también el medio portable (etapa 2, ADR-0014).
+        (
+            "crypton-api",
+            &["crypton-core", "crypton-platform", "crypton-update"][..],
+        ),
+        // Herramienta de publicación: firma manifiestos (no forma parte del
+        // producto que se distribuye).
+        ("crypton-release", &["crypton-types", "crypton-update"][..]),
         ("crypton-testkit", &["crypton-types"][..]),
         ("crypton-cli", &["crypton-api"][..]),
         ("crypton-desktop", &["crypton-api"][..]),

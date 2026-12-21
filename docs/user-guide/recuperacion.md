@@ -67,6 +67,9 @@ descifrar lo que te enviaron a la identidad antigua.
 | **Robo del equipo o sospecha de compromiso** (tienes acceso) | `crypton identity revoke "Ana" --reason compromised` y distribuye el registro. Una identidad comprometida **no** descifra ni siquiera lo antiguo. Crea una identidad nueva y verifica su huella con tus contactos por otro canal: no hay aval, porque la clave antigua ya no es de fiar |
 | **Robo o pérdida sin acceso a las claves** | Distribuye el certificado de revocación anticipado. Tus contactos lo aplican con `crypton contact import-revocation`. Luego crea una identidad nueva |
 | **Un dispositivo se retira** | `crypton identity revoke "<identidad>" --reason retired` |
+| **Has perdido el archivo de clave** (segundo factor) | La cuenta no se abre sin él. Entra con otra cuenta de administrador y crea una cuenta nueva, o restaura una copia de seguridad hecha antes de activarlo. Si nadie más tiene acceso, trátalo como una credencial olvidada |
+| **Te han robado el medio portable** | Sin la credencial (y el archivo de clave, si lo usas) no se abre. Aun así, si pudieron ver la credencial, cámbiala desde una copia y rota o revoca las identidades del medio |
+| **El software del medio está alterado** (código 8) | No escribas tu credencial con ese programa. Compruébalo desde una copia de confianza: `crypton medium verify --root <medio> --pubkey <clave>`. Repara con `crypton medium repair` o instala de nuevo un paquete firmado. Tus datos no se tocan |
 
 ## 4. Qué protege y qué no
 

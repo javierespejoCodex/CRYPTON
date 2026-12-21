@@ -2,7 +2,7 @@
 # Etapa 1: CRYPTON Software. Ver docs/architecture/README.md para las reglas de dependencia.
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/crypton-cli", "apps/crypton-desktop", "tools/crypton-bench"]
+members = ["crates/*", "apps/crypton-cli", "apps/crypton-desktop", "tools/crypton-bench", "tools/crypton-release"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -32,6 +32,7 @@ crypton-keystore = { path = "crates/crypton-keystore" }
 crypton-auth = { path = "crates/crypton-auth" }
 crypton-core = { path = "crates/crypton-core" }
 crypton-api = { path = "crates/crypton-api" }
+crypton-update = { path = "crates/crypton-update" }
 crypton-testkit = { path = "crates/crypton-testkit" }
 
 # Criptografía (candidatas RustCrypto / dalek; selección provisional, D-01 / ADR-0004)

@@ -1,7 +1,7 @@
 # CRYPTON
 
 Plataforma criptográfica modular, portable y *offline-first*.
-**Versión 0.1.0 — prototipo de la etapa 1 (CRYPTON Software).**
+**Versión 0.1.0 — prototipo de las etapas 1 (CRYPTON Software) y 2 (CRYPTON USB Portable).**
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no
 > protege frente a un equipo anfitrión comprometido, análisis físico, canales laterales ni coerción,
@@ -33,9 +33,15 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Registro de eventos sin secretos | — | RF-09 |
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
+| Medio portable: se ejecuta desde un USB en Windows y Linux, sin instalación ni datos en el anfitrión, sin conexión | — | RNF-15, RNF-06 |
+| Comprobación de la integridad del software del medio al arrancar (manifiesto firmado); no abre claves si está alterado | SC-02 | RF-11, ST-04, ST-05 |
+| Instalación, actualización y reparación del medio solo con paquetes firmados y sin *rollback* | CU-12, CU-13, CU-14 | RF-10, RF-12, RNF-09, ST-11, ST-12 |
+| Segundo factor por archivo de clave guardado fuera del medio (alternativa A de D-03) | CU-07, SC-01 | RF-03, ST-01 |
+| Publicación firmada: clave de publicación, empaquetado y firma del manifiesto | — | RNF-16 |
 
-Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de cobertura, parte post-cuántica (D-02).
-Etapas 2–8 según el plan maestro.
+Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de
+cobertura, parte post-cuántica (D-02) y token de autorización separado (alternativa B de D-03).
+Etapas 3–8 según el plan maestro; estado de la etapa 2 y su puerta: [docs/etapas](docs/etapas/etapa-2.md).
 
 ## Compilar y probar
 
@@ -62,6 +68,14 @@ crypton inspect informe.pdf.crp                # metadatos públicos, sin creden
 crypton decrypt informe.pdf.crp                # → informe.pdf (solo si todo verifica)
 ```
 
+Medio portable (USB):
+
+```powershell
+./scripts/package-portable.ps1 -Key D:\offline\release.key -Out E:\CRYPTON   # publicar
+E:\CRYPTON\bin\windows-x86_64\crypton.exe init                              # usar desde el USB
+crypton medium verify                                                       # comprobar el software
+```
+
 Guía completa: [docs/user-guide](docs/user-guide/README.md). Ciclo de vida de claves e incidentes:
 [manual de recuperación](docs/user-guide/recuperacion.md).
 
@@ -79,12 +93,15 @@ crates/
   crypton-auth       autorización por rol, política de intentos y máquina de estados de sesión
   crypton-core       orquestación de los casos de uso
   crypton-api        API estable para las interfaces
+  crypton-update     medio portable: manifiesto firmado, verificación, instalación, anti-rollback
   crypton-testkit    utilidades de prueba y prueba de arquitectura
 apps/
   crypton-cli        interfaz de terminal (`crypton`)
   crypton-desktop    interfaz de escritorio (egui), sin lógica criptográfica
 tools/
   crypton-bench      mediciones de rendimiento y recursos (no forma parte del producto)
+  crypton-release    clave de publicación, empaquetado y firma de medios portables
+scripts/             empaquetado del medio portable (Windows y Linux)
 fuzz/                objetivos de cargo-fuzz y corpus semilla (fuera del workspace)
 docs/                arquitectura, ADR, especificaciones, amenazas, guía de usuario, mediciones
 ```
@@ -100,12 +117,17 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
   reordenación/duplicado/eliminación de bloques (ST-08), sustitución entre contenedores (ST-09),
   carpeta robada sin credencial (ST-01), intentos repetidos (ST-02), secretos en disco y registros
   (ST-03, ST-10), identidad revocada (ST-13), lista de revocación obsoleta (ST-14), revocación y
-  lista falsificadas, operaciones fuera del rol (CU-07 3a).
+  lista falsificadas, operaciones fuera del rol (CU-07 3a), binario o manifiesto alterados
+  (ST-04), archivos inesperados (ST-05), paquete con firma no válida (ST-11), *rollback* (ST-12),
+  segundo factor ausente o falso.
 * **Integración**: ciclo completo entre usuarios, copia/restauración, sin salidas parciales.
 * **Interoperabilidad**: vectores CRP 0.1 y 0.2 fijos en `crates/crypton-format/tests/vectors/`.
 * **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
 * **CLI**: prueba de caja negra con códigos de salida.
-* **Propiedades y fuzzing**: `proptest` sobre el formato y cinco objetivos de `cargo-fuzz`
+* **Medio portable**: el ejecutable real se instala en una carpeta-USB y se usa desde allí, con el
+  anfitrión simulado; robo simulado con y sin segundo factor, software alterado, reparación,
+  paquetes rechazados y ausencia de rastros en el anfitrión (`apps/crypton-cli/tests/portable.rs`).
+* **Propiedades y fuzzing**: `proptest` sobre el formato y seis objetivos de `cargo-fuzz`
   ([fuzz/README.md](fuzz/README.md)).
 * **Mediciones**: `cargo run --release -p crypton-bench`
   ([informe](docs/measurements/2026-12-21-windows-x86_64.md)).

@@ -49,6 +49,33 @@ jobs:
           targets: aarch64-pc-windows-msvc
       - run: cargo build --workspace --locked --target aarch64-pc-windows-msvc
 
+  portable:
+    # Etapa 2 (ADR-0014): arma y firma un medio con una clave de publicación
+    # efímera y comprueba que los binarios, con la clave incluida, lo aceptan.
+    # El medio es solo de prueba: su clave se descarta.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Dependencias de sistema de la interfaz (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-3-dev
+      - name: Clave efímera
+        run: cargo run -q --locked -p crypton-release -- keygen -o "${{ runner.temp }}/ci-release.key"
+        shell: bash
+      - name: Empaquetar (Windows)
+        if: runner.os == 'Windows'
+        run: ./scripts/package-portable.ps1 -Key "${{ runner.temp }}/ci-release.key" -Out "${{ runner.temp }}/CRYPTON"
+        shell: pwsh
+      - name: Empaquetar (Linux)
+        if: runner.os == 'Linux'
+        run: ./scripts/package-portable.sh "${{ runner.temp }}/ci-release.key" "${{ runner.temp }}/CRYPTON"
+        shell: bash
+
   dependencies:
     runs-on: ubuntu-latest
     steps:
@@ -61,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [crp_header, crp_decrypt, identity_document, revocation_record, revocation_list]
+        target: [crp_header, crp_decrypt, identity_document, revocation_record, revocation_list, release_manifest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

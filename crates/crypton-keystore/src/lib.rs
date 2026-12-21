@@ -56,6 +56,103 @@ const CHECK_PLAINTEXT: &[u8] = b"CRYPTON keystore v0";
 const IDENTITY_AAD: &[u8] = b"CRYPTON/v0/keystore/identity";
 const ACCOUNT_MASTER_AAD: &[u8] = b"CRYPTON/v1/keystore/account-master";
 const ACCOUNT_CHECK_AAD: &[u8] = b"CRYPTON/v1/keystore/account-check";
+const KEY_FILE_INFO: &[u8] = b"CRYPTON/v1/account-key/key-file";
+
+pub const KEY_FILE_FORMAT: &str = "crypton-keyfile/v1";
+/// Valor de `Account::factor` cuando la cuenta exige archivo de clave.
+const FACTOR_KEY_FILE: &str = "keyfile";
+
+/// Segundo factor de una cuenta (alternativa A de D-03, ADR-0014): 32 bytes
+/// aleatorios en un archivo que se guarda **fuera** del medio portable.
+/// Sin él, la credencial sola no abre la cuenta; con el medio y el archivo,
+/// pero sin la credencial, tampoco.
+pub struct KeyFile(Secret<[u8; 32]>);
+
+impl KeyFile {
+    pub fn generate() -> Result<Self> {
+        Ok(Self(Secret::new(rng::random_array::<32>()?)))
+    }
+
+    pub fn from_text(text: &str) -> Result<Self> {
+        let mut lines = text.lines().map(str::trim);
+        if lines.next() != Some(KEY_FILE_FORMAT) {
+            return Err(Error::Policy("no es un archivo de clave de CRYPTON".into()));
+        }
+        let mut v = lines
+            .next()
+            .and_then(|h| hex::decode(h).ok())
+            .ok_or_else(|| Error::Policy("archivo de clave dañado".into()))?;
+        let r = <[u8; 32]>::try_from(v.as_slice())
+            .map(|a| Self(Secret::new(a)))
+            .map_err(|_| Error::Policy("archivo de clave dañado".into()));
+        v.zeroize();
+        r
+    }
+
+    pub fn to_text(&self) -> Secret<String> {
+        Secret::new(format!(
+            "{KEY_FILE_FORMAT}\n{}\n",
+            hex::encode(self.0.expose())
+        ))
+    }
+
+    pub fn read(path: &Path) -> Result<Self> {
+        let text = Secret::new(std::fs::read_to_string(path).map_err(|e| {
+            Error::Policy(format!(
+                "no se puede leer el archivo de clave {}: {e}",
+                path.display()
+            ))
+        })?);
+        Self::from_text(text.expose())
+    }
+
+    /// Escribe el archivo; nunca sobrescribe uno existente.
+    pub fn write_new(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => {
+                    Error::OutputExists(path.display().to_string())
+                }
+                _ => Error::Io(e),
+            })?;
+        f.write_all(self.to_text().expose().as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    }
+}
+
+impl Clone for KeyFile {
+    fn clone(&self) -> Self {
+        Self(Secret::new(*self.0.expose()))
+    }
+}
+
+impl std::fmt::Debug for KeyFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeyFile([REDACTED])")
+    }
+}
+
+/// Clave de una cuenta: Argon2id de la credencial y, si la cuenta exige
+/// archivo de clave, HKDF con él. Si falta el archivo, error de política
+/// (no consume intento); si es otro, el mismo fallo que una credencial
+/// incorrecta (CU-07 2a).
+fn account_key(
+    credential: &Credential,
+    salt: &[u8],
+    params: &Argon2Params,
+    factor: Option<&KeyFile>,
+) -> Result<Secret<[u8; 32]>> {
+    let key = kdf::argon2id(credential.as_bytes(), salt, params)?;
+    Ok(match factor {
+        None => key,
+        Some(f) => kdf::hkdf_sha256(key.expose(), f.0.expose(), KEY_FILE_INFO),
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SealedBlob {
@@ -90,9 +187,17 @@ pub struct Account {
     pub created_unix: u64,
     kdf: KdfRecord,
     master: SlotMaster,
+    /// Segundo factor exigido (`keyfile`), si lo hay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    factor: Option<String>,
 }
 
 impl Account {
+    /// La cuenta exige archivo de clave además de la credencial.
+    pub fn requires_key_file(&self) -> bool {
+        self.factor.as_deref() == Some(FACTOR_KEY_FILE)
+    }
+
     pub fn kdf_params(&self) -> Argon2Params {
         self.kdf.params
     }
@@ -287,6 +392,7 @@ impl AnyKeystore {
                         created_unix: 0,
                         kdf: v0.kdf,
                         master: SlotMaster::Direct { check: v0.check },
+                        factor: None,
                     }],
                     identities: v0.identities,
                     revocation: RevocationPolicy::default(),
@@ -401,6 +507,8 @@ pub struct Keystore {
     home: PathBuf,
     file: KeystoreFile,
     contacts: ContactsFile,
+    /// Archivo de clave aportado para las cuentas que lo exigen.
+    key_file: Option<KeyFile>,
 }
 
 fn seal(key: &[u8; 32], aad: &[u8], pt: &[u8]) -> Result<SealedBlob> {
@@ -464,11 +572,12 @@ fn build_account(
     params: Argon2Params,
     master: Option<&Unlocked>,
     now: u64,
+    factor: Option<&KeyFile>,
 ) -> Result<Account> {
     validate_account_name(name)?;
     check_credential_policy(credential)?;
     let (kdf, salt) = new_kdf(params)?;
-    let key = kdf::argon2id(credential.as_bytes(), &salt, &params)?;
+    let key = account_key(credential, &salt, &params, factor)?;
     let master = if role.has_key_access() {
         let m = master.ok_or_else(|| {
             Error::Policy("hace falta la KEK del almacén para crear esta cuenta".into())
@@ -495,6 +604,7 @@ fn build_account(
         created_unix: now,
         kdf,
         master,
+        factor: factor.map(|_| FACTOR_KEY_FILE.to_owned()),
     })
 }
 
@@ -525,6 +635,12 @@ impl KeystoreFile {
                 ));
             }
             a.kdf.params.validate()?;
+            if a.factor.as_deref().is_some_and(|f| f != FACTOR_KEY_FILE) {
+                return Err(Error::Corrupt(format!(
+                    "la cuenta «{}» exige un segundo factor desconocido",
+                    a.name
+                )));
+            }
             let coherent = match a.master {
                 SlotMaster::Keyless { .. } => !a.role.has_key_access(),
                 SlotMaster::Wrapped { .. } | SlotMaster::Direct { .. } => a.role.has_key_access(),
@@ -556,10 +672,25 @@ impl KeystoreFile {
     }
 
     /// Autentica una cuenta y, si su rol lo permite, recupera la KEK del almacén.
-    fn open_account(&self, name: &str, credential: &Credential) -> Result<Access> {
+    fn open_account(
+        &self,
+        name: &str,
+        credential: &Credential,
+        key_file: Option<&KeyFile>,
+    ) -> Result<Access> {
         let a = &self.accounts[self.account_index(name)?];
+        let factor = if a.requires_key_file() {
+            Some(key_file.ok_or_else(|| {
+                Error::Policy(format!(
+                    "la cuenta «{}» exige su archivo de clave (segundo factor)",
+                    a.name
+                ))
+            })?)
+        } else {
+            None
+        };
         let salt = hex::decode(&a.kdf.salt).map_err(|_| Error::Corrupt("sal no válida".into()))?;
-        let key = kdf::argon2id(credential.as_bytes(), &salt, &a.kdf.params)?;
+        let key = account_key(credential, &salt, &a.kdf.params, factor)?;
         let auth_err = |e: Error| match e {
             Error::IntegrityFailure => Error::AuthenticationFailed,
             other => other,
@@ -636,6 +767,7 @@ impl Keystore {
             profile.argon2(),
             Some(&master),
             now,
+            None,
         )?;
         ensure_private_dir(home)?;
         let ks = Self {
@@ -648,6 +780,7 @@ impl Keystore {
                 revocation: RevocationPolicy::default(),
             },
             contacts: ContactsFile::default(),
+            key_file: None,
         };
         ks.save()?;
         Ok(ks)
@@ -672,7 +805,18 @@ impl Keystore {
             home: home.to_path_buf(),
             file,
             contacts,
+            key_file: None,
         })
+    }
+
+    /// Aporta (o retira) el archivo de clave para desbloquear las cuentas
+    /// que lo exigen.
+    pub fn set_key_file(&mut self, key_file: Option<KeyFile>) {
+        self.key_file = key_file;
+    }
+
+    pub fn has_key_file(&self) -> bool {
+        self.key_file.is_some()
     }
 
     fn save(&self) -> Result<()> {
@@ -727,7 +871,8 @@ impl Keystore {
     /// Comprueba la credencial de una cuenta. No aplica la política de
     /// intentos ni la de roles: usar `crypton_auth::authorize`.
     pub fn unlock_account(&self, account: &str, credential: &Credential) -> Result<Access> {
-        self.file.open_account(account, credential)
+        self.file
+            .open_account(account, credential, self.key_file.as_ref())
     }
 
     /// Atajo para la cuenta por defecto con acceso a claves.
@@ -749,7 +894,17 @@ impl Keystore {
         if self.file.account_index(name).is_ok() {
             return Err(Error::Policy(format!("ya existe la cuenta «{name}»")));
         }
-        let account = build_account(name, role, credential, self.profile().argon2(), master, now)?;
+        // Las cuentas nuevas no exigen archivo de clave: su titular lo
+        // activa con su propia credencial (`set_account_key_file`).
+        let account = build_account(
+            name,
+            role,
+            credential,
+            self.profile().argon2(),
+            master,
+            now,
+            None,
+        )?;
         let mut file = self.file.clone();
         file.accounts.push(account);
         self.commit_file(file)
@@ -790,6 +945,16 @@ impl Keystore {
     ) -> Result<()> {
         let idx = self.file.account_index(&access.account)?;
         let a = &self.file.accounts[idx];
+        // Se conserva el segundo factor: si la cuenta lo exige, `access` se
+        // obtuvo con el archivo aportado.
+        let factor =
+            if a.requires_key_file() {
+                Some(self.key_file.as_ref().ok_or_else(|| {
+                    Error::Policy("falta el archivo de clave de la cuenta".into())
+                })?)
+            } else {
+                None
+            };
         let account = build_account(
             &a.name,
             a.role,
@@ -797,11 +962,41 @@ impl Keystore {
             params,
             access.keys.as_ref(),
             a.created_unix,
+            factor,
         )?;
         let mut file = self.file.clone();
         file.accounts[idx] = account;
         self.commit_file(file)?;
         // El contador de intentos pertenece a la credencial anterior.
+        let _ = self.save_auth_state(&access.account, AuthState::default());
+        Ok(())
+    }
+
+    /// Activa, sustituye (`Some`) o retira (`None`) el archivo de clave de
+    /// una cuenta. Exige su credencial (y el archivo actual, si ya tenía).
+    /// Las copias de seguridad anteriores siguen con el factor antiguo.
+    pub fn set_account_key_file(
+        &mut self,
+        account: &str,
+        credential: &Credential,
+        new: Option<KeyFile>,
+    ) -> Result<()> {
+        let access = self.unlock_account(account, credential)?;
+        let idx = self.file.account_index(&access.account)?;
+        let a = &self.file.accounts[idx];
+        let rebuilt = build_account(
+            &a.name,
+            a.role,
+            credential,
+            a.kdf.params,
+            access.keys.as_ref(),
+            a.created_unix,
+            new.as_ref(),
+        )?;
+        let mut file = self.file.clone();
+        file.accounts[idx] = rebuilt;
+        self.commit_file(file)?;
+        self.key_file = new;
         let _ = self.save_auth_state(&access.account, AuthState::default());
         Ok(())
     }
@@ -1427,9 +1622,10 @@ impl Keystore {
         backup_json: &str,
         account: Option<&str>,
         credential: &Credential,
+        key_file: Option<&KeyFile>,
     ) -> Result<BackupSummary> {
         let b = parse_backup(backup_json)?;
-        let access = open_backup_account(&b.keystore, account, credential)?;
+        let access = open_backup_account(&b.keystore, account, credential, key_file)?;
         let keys = access.keys()?;
         for id in &b.keystore.identities {
             unseal_identity(&keys.kek, id)?;
@@ -1456,12 +1652,13 @@ impl Keystore {
         backup_json: &str,
         account: Option<&str>,
         credential: &Credential,
+        key_file: Option<&KeyFile>,
     ) -> Result<Self> {
         if Self::exists(home) {
             return Err(Error::KeystoreExists(home.display().to_string()));
         }
         let b = parse_backup(backup_json)?;
-        let access = open_backup_account(&b.keystore, account, credential)?;
+        let access = open_backup_account(&b.keystore, account, credential, key_file)?;
         if access.role != Role::Admin {
             return Err(Error::Forbidden {
                 account: access.account,
@@ -1474,6 +1671,7 @@ impl Keystore {
             home: home.to_path_buf(),
             file: b.keystore,
             contacts: b.contacts,
+            key_file: key_file.cloned(),
         };
         ks.save()?;
         Ok(ks)
@@ -1553,6 +1751,7 @@ fn open_backup_account(
     file: &KeystoreFile,
     account: Option<&str>,
     credential: &Credential,
+    key_file: Option<&KeyFile>,
 ) -> Result<Access> {
     let name = match (account, file.accounts.as_slice()) {
         (Some(a), _) => a.to_owned(),
@@ -1563,7 +1762,7 @@ fn open_backup_account(
             ))
         }
     };
-    file.open_account(&name, credential)
+    file.open_account(&name, credential, key_file)
 }
 
 #[cfg(test)]
@@ -1647,6 +1846,63 @@ mod tests {
             ks.unlock_account("ana", &cred("usuario-cred")),
             Err(Error::AuthenticationFailed)
         ));
+    }
+
+    /// Segundo factor (D-03 A): sin el archivo, la credencial no basta; con
+    /// otro archivo, el fallo es el mismo que con una credencial errónea.
+    #[test]
+    fn key_file_is_a_second_factor() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let kf = KeyFile::generate().unwrap();
+        let kf_path = d.path().join("fuera-del-usb.key");
+        kf.write_new(&kf_path).unwrap();
+        assert!(kf.write_new(&kf_path).is_err(), "no sobrescribe");
+        assert!(!format!("{kf:?}").contains(&kf.to_text().expose()[20..30]));
+        ks.set_account_key_file("admin", &c, Some(kf.clone()))
+            .unwrap();
+        let backup = ks.export_backup(&ks.unlock(&c).unwrap(), 1).unwrap();
+
+        let mut ks = Keystore::open(d.path()).unwrap();
+        assert!(ks.account("admin").unwrap().requires_key_file());
+        assert!(matches!(
+            ks.unlock_account("admin", &c),
+            Err(Error::Policy(_))
+        ));
+        ks.set_key_file(Some(KeyFile::generate().unwrap()));
+        assert!(matches!(
+            ks.unlock_account("admin", &c),
+            Err(Error::AuthenticationFailed)
+        ));
+        ks.set_key_file(Some(KeyFile::read(&kf_path).unwrap()));
+        assert!(matches!(
+            ks.unlock_account("admin", &cred("otra-credencial")),
+            Err(Error::AuthenticationFailed)
+        ));
+        let access = ks.unlock_account("admin", &c).unwrap();
+
+        // Cambiar la credencial conserva el factor.
+        let c2 = cred("admin-credencial-2");
+        ks.change_credential(&access, &c2, Profile::Minimal.argon2())
+            .unwrap();
+        let mut ks = Keystore::open(d.path()).unwrap();
+        assert!(ks.unlock_account("admin", &c2).is_err());
+        ks.set_key_file(Some(kf.clone()));
+        ks.unlock_account("admin", &c2).unwrap();
+
+        // La copia exige el archivo.
+        assert!(Keystore::verify_backup(&backup, None, &c, None).is_err());
+        Keystore::verify_backup(&backup, None, &c, Some(&kf)).unwrap();
+
+        // Retirarlo.
+        ks.set_account_key_file("admin", &c2, None).unwrap();
+        let ks = Keystore::open(d.path()).unwrap();
+        ks.unlock_account("admin", &c2).unwrap();
+
+        // Formato.
+        assert!(KeyFile::from_text("otra cosa").is_err());
+        assert!(KeyFile::from_text(&format!("{KEY_FILE_FORMAT}\nabcd\n")).is_err());
     }
 
     #[test]
@@ -1747,8 +2003,8 @@ mod tests {
         );
 
         // La copia anterior sigue abriéndose con la credencial antigua.
-        assert!(Keystore::verify_backup(&backup, None, &old).is_ok());
-        assert!(Keystore::verify_backup(&backup, None, &new).is_err());
+        assert!(Keystore::verify_backup(&backup, None, &old, None).is_ok());
+        assert!(Keystore::verify_backup(&backup, None, &new, None).is_err());
     }
 
     #[test]
@@ -1800,10 +2056,10 @@ mod tests {
         let u = ks.unlock(&c).unwrap();
         ks.create_identity(&u, "Ana", 1).unwrap();
         let b = ks.export_backup(&u, 7).unwrap();
-        let s = Keystore::verify_backup(&b, None, &c).unwrap();
+        let s = Keystore::verify_backup(&b, None, &c, None).unwrap();
         assert_eq!((s.identities, s.contacts, s.created_unix), (1, 0, 7));
         assert!(matches!(
-            Keystore::verify_backup(&b, None, &cred("otra-credencial")),
+            Keystore::verify_backup(&b, None, &cred("otra-credencial"), None),
             Err(Error::AuthenticationFailed)
         ));
         // Claves selladas alteradas: se detecta sin restaurar.
@@ -1815,10 +2071,10 @@ mod tests {
         let flipped = format!("{}{}", if &ct[..1] == "0" { "1" } else { "0" }, &ct[1..]);
         v["keystore"]["identities"][0]["sealed_keys"]["ciphertext"] = flipped.into();
         assert!(matches!(
-            Keystore::verify_backup(&v.to_string(), None, &c),
+            Keystore::verify_backup(&v.to_string(), None, &c, None),
             Err(Error::Corrupt(_))
         ));
-        assert!(Keystore::verify_backup("{}", None, &c).is_err());
+        assert!(Keystore::verify_backup("{}", None, &c, None).is_err());
     }
 
     #[test]
@@ -1833,15 +2089,15 @@ mod tests {
         let target = tempfile::tempdir().unwrap();
         let home = target.path().join("h");
         assert!(matches!(
-            Keystore::restore_backup(&home, &b, None, &c),
+            Keystore::restore_backup(&home, &b, None, &c, None),
             Err(Error::Policy(_))
         ));
         assert!(matches!(
-            Keystore::restore_backup(&home, &b, Some("ana"), &cred("usuario-cred")),
+            Keystore::restore_backup(&home, &b, Some("ana"), &cred("usuario-cred"), None),
             Err(Error::Forbidden { .. })
         ));
         assert!(!Keystore::exists(&home));
-        Keystore::restore_backup(&home, &b, Some("admin"), &c).unwrap();
+        Keystore::restore_backup(&home, &b, Some("admin"), &c, None).unwrap();
     }
 
     fn two_installations() -> (

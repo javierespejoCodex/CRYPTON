@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 crypton-core.workspace = true
+crypton-platform.workspace = true
+crypton-update.workspace = true
 
 [lints]
 workspace = true

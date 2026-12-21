@@ -1,4 +1,4 @@
-# Modelo de amenazas y límites de CRYPTON 0.1
+# Modelo de amenazas y límites de CRYPTON 0.1 (etapa 2)
 
 Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta versión.
 
@@ -6,7 +6,11 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 
 | Amenaza | Protección en 0.1 | Prueba |
 |---|---|---|
-| Robo o copia del directorio de datos / USB | Claves privadas selladas con la KEK del almacén, que solo se guarda envuelta por la clave Argon2id de cada cuenta; ninguna de las dos se escribe en claro | ST-01, ST-03 |
+| Robo o copia del directorio de datos / USB (SC-01, R01) | Claves privadas selladas con la KEK del almacén, que solo se guarda envuelta por la clave Argon2id de cada cuenta; ninguna de las dos se escribe en claro | ST-01, ST-03 |
+| Robo del USB con la credencial observada (SC-01) | Archivo de clave opcional fuera del medio (alternativa A de D-03): la clave de la cuenta depende de la credencial **y** del archivo; con otro archivo, el fallo es el de una credencial errónea (ADR-0014) | ST-01, IT |
+| Software del medio alterado (SC-02, R07) | Manifiesto firmado con Ed25519 por la clave de publicación (incluida en los binarios); al arrancar se comprueban firma, resumen y tamaño de cada archivo, versión y que el programa en curso figura en él; si algo falla no se abren claves (código 8) | ST-04, ST-05 |
+| Actualización maliciosa o antigua (SC-05, R07, R10) | Solo paquetes firmados, de versión posterior y no bloqueada; copia y comprobación antes de sustituir; el medio no cambia si se rechaza; reparación desde la copia firmada de `recovery/` | ST-11, ST-12 |
+| Rastros en el anfitrión (R13) | Desde un medio, datos, registro y temporales van al medio; nada en los directorios de datos ni temporales del anfitrión | IT (`portable.rs`) |
 | Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos, por cuenta | ST-02 |
 | Operación fuera del rol (CU-07 3a) | Cada operación se autoriza según el rol de la cuenta; la denegación se registra. La cuenta de operador no envuelve la KEK: no puede desellar ninguna clave aunque se salte la aplicación. El rol se autentica junto a la KEK envuelta: editarlo en disco invalida la cuenta (ADR-0013) | IT |
 | Contacto revocado del que no llegó la revocación (R08, ST-14) | Listas de revocación fechadas y firmadas por una autoridad, con secuencia anti-*rollback*; antigüedad máxima por perfil; aviso o rechazo (según política) al cifrar a contactos o exigir su firma con información obsoleta | ST-14, IT |
@@ -27,7 +31,22 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   puede capturar la credencial y el contenido en claro.
 * **Ataque fuera de línea a la credencial.** Quien copie `keystore.json` puede probar
   credenciales sin el contador de intentos; solo le frena el coste de Argon2id. Usa credenciales
-  largas. Un token independiente (alternativa B del USB, D-03) queda para la etapa 2.
+  largas o activa el archivo de clave, que hace inútil este ataque mientras el archivo no se
+  copie con el medio. Un token independiente (alternativa B de D-03) queda para las etapas 5–6.
+* **Un USB no es una raíz de confianza (cap. 11).** Un programa alterado puede saltarse su propia
+  comprobación de integridad: esta detecta daños y alteraciones torpes, no a un atacante que
+  reescriba el binario. Frente a él, verifica el medio desde una copia de confianza
+  (`crypton medium verify --root … --pubkey …`). El estado anti-*rollback* del medio
+  (`CRYPTON.portable`) no va firmado: quien pueda escribir en el medio puede bajarlo.
+* **Clave de publicación.** Quien la tenga puede publicar software que todos los medios
+  aceptarán. Se guarda fuera de línea; su compromiso invalida el modelo (SC-05). Las
+  compilaciones de desarrollo no la incluyen y solo comprueban resúmenes (lo avisan siempre).
+* **Archivo de clave copiado.** Si se guarda junto al medio o se copia con él, deja de ser un
+  segundo factor. Perderlo equivale a perder la cuenta.
+* **Rastros del sistema operativo en el anfitrión.** CRYPTON no escribe fuera del medio, pero no
+  controla la paginación, la hibernación, los volcados de memoria, las cachés del explorador, la
+  lista de archivos recientes, el registro de dispositivos USB ni el antivirus. No se promete
+  ausencia de rastros en un equipo ajeno (memoria cap. 11): opera solo en equipos autorizados.
 * **Autenticidad del remitente.** La firma es opcional (CRP 0.2, ADR-0012). En un contenedor
   sin firma, el destinatario sabe que no se alteró *tras* cifrarse, pero no quién lo cifró:
   cualquiera con su documento público puede cifrarle archivos. `--require-signature` rechaza
@@ -67,7 +86,23 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
 * **Algoritmos post-cuánticos**: no incluidos (D-02).
 
-## Riesgos de la memoria tratados parcialmente
+## Límites del anfitrión (puerta G2 → 3)
 
-R01 (robo del USB) y R13 (rastros) se cierran en la etapa 2 con el empaquetado portable y sus
-pruebas de anfitrión; aquí solo se cubre la parte del software.
+| Rastro posible en el anfitrión | Qué hace CRYPTON | Qué no se puede garantizar |
+|---|---|---|
+| Archivos de datos y configuración | Desde un medio, todo va a `keystore/` del medio. Una prueba comprueba que no se escribe nada en `APPDATA`, `LOCALAPPDATA`, `HOME`, `XDG_*` ni en el temporal del sistema | Que otro software (antivirus, sincronización) no copie el medio |
+| Archivos temporales | Junto al destino, con permisos restrictivos; se borran al fallar | Recuperación forense en medios con *wear-leveling* |
+| Memoria y volcados | `Secret` con borrado al soltarse; credencial solo durante la sesión | Paginación, hibernación y volcados del sistema |
+| Historial y cachés | El registro propio no guarda rutas ni contenido | Archivos recientes, miniaturas y cachés del sistema |
+| Entrada y pantalla | Credencial oculta; aviso en la documentación | *Keyloggers* y capturas de pantalla |
+| Registro de dispositivos | — | El sistema registra la conexión del USB |
+
+## Riesgos de la memoria
+
+* **R01 (robo del USB):** tratado: claves selladas, archivo de clave fuera del medio, bloqueo por
+  intentos y revocación; probado con robo simulado (ST-01).
+* **R07 (actualización maliciosa) y R10 (fallo de recuperación):** tratados con el manifiesto
+  firmado, el anti-*rollback* y la reparación desde `recovery/` (ST-04, ST-05, ST-11, ST-12).
+* **R13 (rastros):** tratado dentro de lo que controla CRYPTON (tabla anterior).
+* **Pendiente:** medición forense de rastros en el anfitrión y empaquetado de Linux y ARM64 en
+  CI (ADR-0014).

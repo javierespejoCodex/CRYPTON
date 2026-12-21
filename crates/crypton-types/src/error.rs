@@ -45,6 +45,16 @@ pub enum Error {
     #[error("lista de revocación obsoleta: {0}")]
     StaleRevocationList(String),
 
+    /// El software del medio portable está alterado, incompleto o bloqueado
+    /// (SC-02, ST-04): no se opera con él.
+    #[error("software no íntegro: {0}")]
+    SoftwareIntegrity(String),
+
+    /// Paquete de instalación o actualización rechazado sin modificar el
+    /// medio (SC-05, ST-11, ST-12).
+    #[error("paquete rechazado: {0}")]
+    PackageRejected(String),
+
     #[error("versión de formato CRP no soportada: {major}.{minor}")]
     UnsupportedVersion { major: u8, minor: u8 },
 

@@ -371,9 +371,9 @@ fn backup_and_restore() {
 
     let new_home = tempdir().unwrap();
     let home = new_home.path().join("h");
-    assert!(Crypton::restore(&home, &backup, None, &credential("otra-credencial")).is_err());
+    assert!(Crypton::restore(&home, &backup, None, &credential("otra-credencial"), None).is_err());
     assert!(!Crypton::exists(&home));
-    let restored = Crypton::restore(&home, &backup, None, &credential(BOB_CRED)).unwrap();
+    let restored = Crypton::restore(&home, &backup, None, &credential(BOB_CRED), None).unwrap();
     let out = new_home.path().join("out.pdf");
     restored
         .decrypt_file(&credential(BOB_CRED), &ct, &out, false)
@@ -526,15 +526,15 @@ fn backup_can_be_verified_without_restoring() {
     let (_alice, bob, _, _) = exchange();
     let b = bob.file("copia.json");
     bob.c.backup(&credential(BOB_CRED), &b, false).unwrap();
-    let s = Crypton::verify_backup(&b, None, &credential(BOB_CRED)).unwrap();
+    let s = Crypton::verify_backup(&b, None, &credential(BOB_CRED), None).unwrap();
     assert_eq!((s.identities, s.active_identities, s.contacts), (1, 1, 1));
-    assert!(Crypton::verify_backup(&b, None, &credential("no-es-esta")).is_err());
+    assert!(Crypton::verify_backup(&b, None, &credential("no-es-esta"), None).is_err());
 
     let mut bytes = fs::read(&b).unwrap();
     let n = bytes.len() / 3;
     bytes[n] ^= 0x01;
     fs::write(&b, bytes).unwrap();
-    assert!(Crypton::verify_backup(&b, None, &credential(BOB_CRED)).is_err());
+    assert!(Crypton::verify_backup(&b, None, &credential(BOB_CRED), None).is_err());
 }
 
 // ---- firma del remitente (CU-02) -------------------------------------------
@@ -836,14 +836,20 @@ fn admin_unblocks_and_manages_accounts() {
             &home,
             &backup,
             Some("bob-user"),
-            &credential("usuario-nueva-2")
+            &credential("usuario-nueva-2"),
+            None
         ),
         Err(Error::Forbidden { .. })
     ));
-    let s =
-        Crypton::verify_backup(&backup, Some("bob-user"), &credential("usuario-nueva-2")).unwrap();
+    let s = Crypton::verify_backup(
+        &backup,
+        Some("bob-user"),
+        &credential("usuario-nueva-2"),
+        None,
+    )
+    .unwrap();
     assert_eq!(s.accounts, 2);
-    let restored = Crypton::restore(&home, &backup, Some("admin"), &admin).unwrap();
+    let restored = Crypton::restore(&home, &backup, Some("admin"), &admin, None).unwrap();
     assert_eq!(restored.current_account().unwrap(), "admin");
 }
 

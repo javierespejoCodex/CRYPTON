@@ -3,6 +3,23 @@
 ## [Sin publicar]
 
 ### Añadido
+- **Etapa 2, CRYPTON USB Portable** (ADR-0014, `docs/specs/portable-v1.md`, `docs/etapas/etapa-2.md`):
+  - Medio portable detectado por `CRYPTON.portable`: perfil portable y datos en el propio medio,
+    sin escribir en el anfitrión (RNF-15).
+  - Módulo `crypton-update`: manifiesto firmado con Ed25519, verificación de integridad,
+    instalación, actualización y reparación atómicas con anti-*rollback* y copia de recuperación
+    firmada.
+  - Comprobación del software al arrancar en la CLI y en la app de escritorio; si está alterado,
+    no se abren claves (código de salida 8) y la app ofrece repararlo.
+  - `crypton medium verify|install|repair` (CU-12, CU-13, CU-14); paquete rechazado: código 9.
+  - Segundo factor por archivo de clave fuera del medio (alternativa A de D-03):
+    `crypton credential key-file create|remove` y `--key-file` (`CRYPTON_KEY_FILE`); en la app,
+    en «Claves y copias» y al desbloquear.
+  - Herramienta `crypton-release` (clave de publicación, empaquetado y firma) y scripts
+    `scripts/package-portable.ps1` y `.sh`.
+  - Pruebas ST-04, ST-05, ST-11, ST-12, robo simulado con segundo factor y rastros en el
+    anfitrión (`apps/crypton-cli/tests/portable.rs`); objetivo de fuzzing `release_manifest`;
+    trabajo `portable` en CI.
 - Cuentas locales con rol (ADR-0013, CU-07): `user`, `admin` y `operator`, cada una con su
   credencial y su contador de intentos.
   - Cada operación se autoriza según el rol; una denegación devuelve `Forbidden` (código de
@@ -64,6 +81,10 @@
   firma pasa de ~135 a ~500 MiB/s.
 
 ### Cambiado
+- `Crypton::verify_backup` y `Crypton::restore` reciben el archivo de clave (`Option<&KeyFile>`).
+- `AccountSummary` indica si la cuenta exige archivo de clave.
+- `crypton-api` depende también de `crypton-update` y `crypton-platform` (módulo `portable`).
+- La CLI ya no fija `--profile desktop` por defecto: desde un medio usa `portable`.
 - `keystore.json` pasa a `crypton-keystore/v1`: cuentas que envuelven una KEK aleatoria del
   almacén. Un almacén o una copia v0 se abren sin conversión (su credencial es la cuenta
   `admin`). Un binario anterior no abre un almacén v1.

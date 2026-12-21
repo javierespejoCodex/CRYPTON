@@ -21,7 +21,7 @@ pub use crypton_auth::{Session, SessionState};
 pub use crypton_format::ContainerInfo;
 pub use crypton_identity::{RevocationReason, TrustState};
 pub use crypton_keystore::{
-    BackupSummary, RevocationFreshness, RevokedBy, StaleAction, DEFAULT_ADMIN_ACCOUNT,
+    BackupSummary, KeyFile, RevocationFreshness, RevokedBy, StaleAction, DEFAULT_ADMIN_ACCOUNT,
 };
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
 pub use crypton_types::{
@@ -55,6 +55,8 @@ pub struct AccountSummary {
     pub failed_attempts: u32,
     /// Bloqueada por intentos fallidos hasta este instante.
     pub locked_until_unix: Option<u64>,
+    /// Exige archivo de clave además de la credencial (D-03 A).
+    pub key_file: bool,
 }
 
 /// Autoridad de revocación configurada.
@@ -320,9 +322,50 @@ impl Crypton {
                     created_unix: a.created_unix,
                     failed_attempts: st.failed_attempts,
                     locked_until_unix: (st.locked_until_unix > now).then_some(st.locked_until_unix),
+                    key_file: a.requires_key_file(),
                 }
             })
             .collect()
+    }
+
+    /// Aporta el archivo de clave (segundo factor) para las cuentas que lo
+    /// exigen. Se guarda solo en memoria.
+    pub fn set_key_file(&mut self, key_file: Option<KeyFile>) {
+        self.keystore.set_key_file(key_file);
+    }
+
+    /// Activa o sustituye (`Some`) o retira (`None`) el archivo de clave de
+    /// la cuenta en uso. Cualquier rol, con su propia credencial (y el
+    /// archivo actual, si ya lo tenía).
+    pub fn set_account_key_file(
+        &mut self,
+        credential: &Credential,
+        new: Option<KeyFile>,
+    ) -> Result<()> {
+        let access = self.authorize(credential, Operation::ChangeOwnCredential)?;
+        let enabling = new.is_some();
+        let event = if enabling {
+            "keyfile.set"
+        } else {
+            "keyfile.remove"
+        };
+        match self
+            .keystore
+            .set_account_key_file(&access.account, credential, new)
+        {
+            Ok(()) => {
+                self.event(
+                    event,
+                    Outcome::Ok,
+                    Some(&format!("account={}", access.account)),
+                );
+                Ok(())
+            }
+            Err(e) => {
+                self.event(event, Outcome::Failed, None);
+                Err(e)
+            }
+        }
     }
 
     fn account_summary(&self, name: &str) -> Result<AccountSummary> {
@@ -1139,9 +1182,10 @@ impl Crypton {
         backup: &Path,
         account: Option<&str>,
         credential: &Credential,
+        key_file: Option<&KeyFile>,
     ) -> Result<BackupSummary> {
         let json = std::fs::read_to_string(backup)?;
-        Keystore::verify_backup(&json, account, credential)
+        Keystore::verify_backup(&json, account, credential, key_file)
     }
 
     // ---- copia de seguridad (CU-15) ------------------------------------
@@ -1168,9 +1212,10 @@ impl Crypton {
         backup: &Path,
         account: Option<&str>,
         credential: &Credential,
+        key_file: Option<&KeyFile>,
     ) -> Result<Self> {
         let json = std::fs::read_to_string(backup)?;
-        let ks = Keystore::restore_backup(home, &json, account, credential)?;
+        let ks = Keystore::restore_backup(home, &json, account, credential, key_file)?;
         let mut me = Self::from_keystore(ks);
         if let Some(a) = account {
             me.select_account(Some(a))?;

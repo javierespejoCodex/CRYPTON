@@ -1,0 +1,399 @@
+use super::*;
+use tempfile::TempDir;
+
+fn v(s: &str) -> Version {
+    s.parse().unwrap()
+}
+
+/// Paquete firmado de la versión `ver` con un «binario» cuyo contenido
+/// depende de la versión.
+fn package(key: &ReleaseKey, ver: &str, min: &str) -> TempDir {
+    let d = TempDir::new().unwrap();
+    let bin = d.path().join("bin").join("windows-x86_64");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("crypton.exe"), format!("binario {ver}")).unwrap();
+    fs::create_dir_all(d.path().join("docs")).unwrap();
+    fs::write(d.path().join("docs").join("LEEME.txt"), "guía").unwrap();
+    write_release(d.path(), key, v(ver), v(min), 1_700_000_000).unwrap();
+    d
+}
+
+fn exe(root: &Path) -> PathBuf {
+    root.join("bin").join("windows-x86_64").join("crypton.exe")
+}
+
+#[test]
+fn versions_parse_and_order() {
+    assert!(v("0.10.0") > v("0.9.9"));
+    assert_eq!(v("1.2.3").to_string(), "1.2.3");
+    for bad in ["1.2", "1.2.3.4", "1..3", "a.b.c", "1.2.-3", "+1.2.3", ""] {
+        assert!(bad.parse::<Version>().is_err(), "{bad}");
+    }
+    assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn release_key_roundtrip() {
+    let k = ReleaseKey::generate();
+    let k2 = ReleaseKey::from_text(k.to_text().expose()).unwrap();
+    assert_eq!(k.public_key(), k2.public_key());
+    assert!(ReleaseKey::from_text("otra cosa\n00").is_err());
+}
+
+#[test]
+fn signed_package_verifies() {
+    let key = ReleaseKey::generate();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let r = verify_medium(pkg.path(), Some(&key.public_key())).unwrap();
+    assert!(r.is_trusted(), "{r:?}");
+    assert_eq!(r.files_checked, 2);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // Sin clave de confianza: íntegro, pero no auténtico.
+    let r = verify_medium(pkg.path(), None).unwrap();
+    assert!(r.is_intact() && !r.is_trusted());
+    // Otra clave: firma no válida.
+    let other = ReleaseKey::generate();
+    let r = verify_medium(pkg.path(), Some(&other.public_key())).unwrap();
+    assert_eq!(r.signature, SignatureCheck::Invalid);
+    assert!(!r.is_intact());
+}
+
+/// ST-04: un binario o el manifiesto modificados impiden la ejecución.
+#[test]
+fn st04_tampered_binary_or_manifest_blocks() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let running = v("1.0.0");
+
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    assert!(matches!(
+        startup_check_at(pkg.path(), &exe(pkg.path()), running, Some(&pk)).unwrap(),
+        Startup::Intact(_)
+    ));
+
+    // Binario alterado.
+    fs::write(exe(pkg.path()), "binario 1.0.0 con puerta trasera").unwrap();
+    match startup_check_at(pkg.path(), &exe(pkg.path()), running, Some(&pk)).unwrap() {
+        Startup::Blocked(r) => assert!(r.problems.iter().any(|p| p.contains("modificado"))),
+        other => panic!("{other:?}"),
+    }
+    // Sin clave de confianza también se detecta (los resúmenes no cuadran).
+    assert!(matches!(
+        startup_check_at(pkg.path(), &exe(pkg.path()), running, None).unwrap(),
+        Startup::Blocked(_)
+    ));
+
+    // Manifiesto alterado para que cuadre con el binario: la firma falla.
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    fs::write(exe(pkg.path()), "binario malicioso").unwrap();
+    let mpath = pkg.path().join(MANIFEST_PATH);
+    let mut m: Manifest = serde_json::from_slice(&fs::read(&mpath).unwrap()).unwrap();
+    let (h, size) = file_sha256(&exe(pkg.path())).unwrap();
+    let f = m
+        .files
+        .iter_mut()
+        .find(|f| f.path.starts_with("bin/"))
+        .unwrap();
+    f.sha256 = h;
+    f.size = size;
+    fs::write(&mpath, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    match startup_check_at(pkg.path(), &exe(pkg.path()), running, Some(&pk)).unwrap() {
+        Startup::Blocked(r) => assert_eq!(r.signature, SignatureCheck::Invalid),
+        other => panic!("{other:?}"),
+    }
+
+    // Firma borrada.
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    fs::remove_file(pkg.path().join(SIGNATURE_PATH)).unwrap();
+    assert!(matches!(
+        startup_check_at(pkg.path(), &exe(pkg.path()), running, Some(&pk)).unwrap(),
+        Startup::Blocked(_)
+    ));
+
+    // Binario ausente del manifiesto o de otra versión.
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let stray = pkg.path().join("bin").join("crypton-otro.exe");
+    fs::write(&stray, "x").unwrap();
+    assert!(matches!(
+        startup_check_at(pkg.path(), &stray, running, Some(&pk)).unwrap(),
+        Startup::Blocked(_)
+    ));
+    assert!(matches!(
+        startup_check_at(pkg.path(), &exe(pkg.path()), v("1.0.1"), Some(&pk)).unwrap(),
+        Startup::Blocked(_)
+    ));
+}
+
+/// ST-05: archivos inesperados o configuración alterada se avisan.
+#[test]
+fn st05_unexpected_files_warn() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    fs::write(
+        pkg.path()
+            .join("bin")
+            .join("windows-x86_64")
+            .join("helper.dll"),
+        "x",
+    )
+    .unwrap();
+    fs::write(pkg.path().join("autorun.inf"), "x").unwrap();
+    fs::write(pkg.path().join(MANIFEST_DIR).join("extra.json"), "x").unwrap();
+    let r = verify_medium(pkg.path(), Some(&pk)).unwrap();
+    assert!(r.is_trusted(), "los añadidos avisan, no bloquean: {r:?}");
+    let w = r.warnings.join("\n");
+    assert!(w.contains("helper.dll") && w.contains("autorun.inf") && w.contains("extra.json"));
+
+    // Marcador manipulado (configuración): se rechaza como dañado.
+    fs::write(pkg.path().join(PORTABLE_MARKER), "{\"format\":\"otro\"}").unwrap();
+    assert!(matches!(
+        verify_medium(pkg.path(), Some(&pk)),
+        Err(Error::Corrupt(_))
+    ));
+}
+
+#[test]
+fn manifest_rejects_unsafe_paths() {
+    let key = ReleaseKey::generate();
+    let mut m = build_manifest(
+        package(&key, "1.0.0", "1.0.0").path(),
+        v("1.0.0"),
+        v("1.0.0"),
+        0,
+    )
+    .unwrap();
+    for bad in [
+        "../evil",
+        "bin/../../evil",
+        "keystore/keystore.json",
+        "bin",
+        "bin//x",
+        "bin/C:\\x",
+        "/bin/x",
+        "bin/x.crypton-new",
+    ] {
+        m.files[0].path = bad.into();
+        assert!(m.validate().is_err(), "{bad}");
+        assert!(key.sign(&m).is_err());
+    }
+    let mut m2 = build_manifest(
+        package(&key, "1.0.0", "1.0.0").path(),
+        v("1.0.0"),
+        v("1.0.0"),
+        0,
+    )
+    .unwrap();
+    m2.min_version = "2.0.0".into();
+    assert!(m2.validate().is_err(), "mínima posterior a la versión");
+    m2.min_version = "1.0.0".into();
+    m2.files.reverse();
+    assert!(m2.validate().is_err(), "desordenado");
+}
+
+#[test]
+fn install_fresh_update_and_keep_data() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let usb = TempDir::new().unwrap();
+    let dst = usb.path().join("CRYPTON");
+
+    let r = install(
+        package(&key, "1.0.0", "1.0.0").path(),
+        &dst,
+        &pk,
+        InstallMode::Update,
+    )
+    .unwrap();
+    assert!(r.fresh && r.recovery_saved && r.after.is_trusted());
+    for d in DATA_DIRS {
+        assert!(dst.join(d).is_dir());
+    }
+    // Datos del usuario.
+    fs::write(
+        dst.join("keystore").join("keystore.json"),
+        "secreto cifrado",
+    )
+    .unwrap();
+    fs::write(dst.join("containers").join("a.crp"), "datos").unwrap();
+
+    // Actualización: la 1.1.0 quita la guía y la versión 1.0.0 queda bloqueada.
+    let pkg11 = package(&key, "1.1.0", "1.1.0");
+    fs::remove_file(pkg11.path().join("docs").join("LEEME.txt")).unwrap();
+    write_release(pkg11.path(), &key, v("1.1.0"), v("1.1.0"), 0).unwrap();
+    let r = install(pkg11.path(), &dst, &pk, InstallMode::Update).unwrap();
+    assert_eq!(r.previous, Some(v("1.0.0")));
+    assert_eq!(r.after.version, Some(v("1.1.0")));
+    assert_eq!(r.after.floor, Some(v("1.1.0")));
+    assert!(
+        !dst.join("docs").join("LEEME.txt").exists(),
+        "archivo retirado"
+    );
+    assert!(r.after.warnings.is_empty(), "{:?}", r.after.warnings);
+    assert_eq!(fs::read_to_string(exe(&dst)).unwrap(), "binario 1.1.0");
+    assert_eq!(
+        fs::read_to_string(dst.join("keystore").join("keystore.json")).unwrap(),
+        "secreto cifrado"
+    );
+    assert_eq!(
+        fs::read_to_string(dst.join("containers").join("a.crp")).unwrap(),
+        "datos"
+    );
+    // Recuperación: solo la versión instalada.
+    assert!(dst.join(RECOVERY_DIR).join("1.1.0").is_dir());
+    assert!(!dst.join(RECOVERY_DIR).join("1.0.0").exists());
+    assert_eq!(
+        recovery_package(&dst),
+        Some(dst.join(RECOVERY_DIR).join("1.1.0"))
+    );
+}
+
+/// ST-11: un paquete con firma no válida se rechaza sin tocar el medio.
+#[test]
+fn st11_invalid_signature_rejected_without_changes() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let usb = TempDir::new().unwrap();
+    let dst = usb.path().join("CRYPTON");
+    install(
+        package(&key, "1.0.0", "1.0.0").path(),
+        &dst,
+        &pk,
+        InstallMode::Update,
+    )
+    .unwrap();
+    let before = snapshot(&dst);
+
+    let attacker = ReleaseKey::generate();
+    let evil = package(&attacker, "9.0.0", "9.0.0");
+    assert!(matches!(
+        install(evil.path(), &dst, &pk, InstallMode::Update),
+        Err(Error::PackageRejected(_))
+    ));
+    let tampered = package(&key, "1.1.0", "1.0.0");
+    fs::write(exe(tampered.path()), "alterado").unwrap();
+    assert!(matches!(
+        install(tampered.path(), &dst, &pk, InstallMode::Update),
+        Err(Error::PackageRejected(_))
+    ));
+    assert_eq!(snapshot(&dst), before, "el medio no cambia");
+}
+
+/// ST-12: no se instala una versión anterior ni bloqueada.
+#[test]
+fn st12_rollback_rejected() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let usb = TempDir::new().unwrap();
+    let dst = usb.path().join("CRYPTON");
+    install(
+        package(&key, "1.0.0", "1.0.0").path(),
+        &dst,
+        &pk,
+        InstallMode::Update,
+    )
+    .unwrap();
+    // La 1.2.0 declara mínima 1.1.0.
+    install(
+        package(&key, "1.2.0", "1.1.0").path(),
+        &dst,
+        &pk,
+        InstallMode::Update,
+    )
+    .unwrap();
+    let before = snapshot(&dst);
+    for (ver, mode) in [
+        ("1.0.0", InstallMode::Update),
+        ("1.1.5", InstallMode::Update),
+        ("1.2.0", InstallMode::Update),
+        ("1.0.0", InstallMode::Repair),
+    ] {
+        let err = install(package(&key, ver, "1.0.0").path(), &dst, &pk, mode).unwrap_err();
+        assert!(matches!(err, Error::PackageRejected(_)), "{ver}: {err}");
+    }
+    assert_eq!(snapshot(&dst), before);
+
+    // Aunque alguien borre el manifiesto y copie a mano la 1.0.0, el
+    // marcador la sigue bloqueando.
+    let old = package(&key, "1.0.0", "1.0.0");
+    fs::copy(old.path().join(MANIFEST_PATH), dst.join(MANIFEST_PATH)).unwrap();
+    fs::copy(old.path().join(SIGNATURE_PATH), dst.join(SIGNATURE_PATH)).unwrap();
+    fs::copy(exe(old.path()), exe(&dst)).unwrap();
+    let r = verify_medium(&dst, Some(&pk)).unwrap();
+    assert!(!r.is_intact());
+    assert!(r.problems.iter().any(|p| p.contains("bloqueada")), "{r:?}");
+}
+
+/// RF-12: reparación del software dañado desde la copia del propio medio.
+#[test]
+fn repair_from_recovery_copy() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let usb = TempDir::new().unwrap();
+    let dst = usb.path().join("CRYPTON");
+    install(
+        package(&key, "1.0.0", "1.0.0").path(),
+        &dst,
+        &pk,
+        InstallMode::Update,
+    )
+    .unwrap();
+    fs::write(dst.join("keystore").join("keystore.json"), "secreto").unwrap();
+    fs::write(exe(&dst), "dañado").unwrap();
+    fs::remove_file(dst.join("docs").join("LEEME.txt")).unwrap();
+    assert!(!verify_medium(&dst, Some(&pk)).unwrap().is_intact());
+
+    let rec = recovery_package(&dst).unwrap();
+    let r = install(&rec, &dst, &pk, InstallMode::Repair).unwrap();
+    assert!(r.after.is_trusted(), "{:?}", r.after);
+    assert_eq!(fs::read_to_string(exe(&dst)).unwrap(), "binario 1.0.0");
+    assert_eq!(
+        fs::read_to_string(dst.join("keystore").join("keystore.json")).unwrap(),
+        "secreto"
+    );
+    // La copia de recuperación sigue ahí y se puede volver a usar.
+    assert!(recovery_package(&dst).is_some());
+    // Repair con otra versión se rechaza.
+    let pkg = package(&key, "1.1.0", "1.0.0");
+    assert!(install(pkg.path(), &dst, &pk, InstallMode::Repair).is_err());
+}
+
+#[test]
+fn install_refuses_foreign_folder_and_cleans_leftovers() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let other = TempDir::new().unwrap();
+    fs::write(other.path().join("mis-fotos.jpg"), "x").unwrap();
+    assert!(install(pkg.path(), other.path(), &pk, InstallMode::Update).is_err());
+    assert!(!other.path().join(PORTABLE_MARKER).exists());
+
+    let usb = TempDir::new().unwrap();
+    let dst = usb.path().join("CRYPTON");
+    install(pkg.path(), &dst, &pk, InstallMode::Update).unwrap();
+    // Restos de una instalación interrumpida: se avisan y se limpian.
+    let left = with_suffix(&exe(&dst), OLD_SUFFIX);
+    fs::write(&left, "viejo").unwrap();
+    let r = verify_medium(&dst, Some(&pk)).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("interrumpida")));
+    cleanup_leftovers(&dst).unwrap();
+    assert!(!left.exists());
+}
+
+fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else {
+                let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+                out.push((rel, fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}

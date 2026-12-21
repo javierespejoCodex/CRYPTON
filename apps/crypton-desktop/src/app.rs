@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crypton_api::portable::{self, InstallMode, MediumReport, SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, Credential, DiagnosticReport, Error, Fingerprint, IdentitySummary,
     InspectReport, PlatformInfo, Profile, RevocationFreshness, RevocationReason, RevocationStatus,
@@ -49,6 +50,10 @@ enum Target {
     VerifyBackup,
     IssueList(Fingerprint),
     ImportList,
+    /// Archivo de clave para desbloquear (pantalla bloqueada).
+    LoginKeyFile,
+    /// Dónde guardar un archivo de clave nuevo.
+    NewKeyFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +101,7 @@ struct KeysForm {
     new: String,
     confirm: String,
     backup_credential: String,
+    factor_credential: String,
 }
 
 impl std::fmt::Debug for KeysForm {
@@ -110,6 +116,7 @@ impl KeysForm {
         clear(&mut self.new);
         clear(&mut self.confirm);
         clear(&mut self.backup_credential);
+        clear(&mut self.factor_credential);
     }
 }
 
@@ -176,6 +183,10 @@ pub struct CryptonApp {
     revocation: Option<RevocationStatus>,
     /// Cuenta elegida en la pantalla de desbloqueo.
     login_account: Option<String>,
+    /// Archivo de clave elegido para desbloquear (segundo factor).
+    login_key_file: Option<PathBuf>,
+    /// Comprobación del medio portable al arrancar (SC-02).
+    startup: Startup,
     /// Cuenta de la sesión activa y su rol.
     me: Option<AccountSummary>,
     tab: Tab,
@@ -206,7 +217,7 @@ impl std::fmt::Debug for CryptonApp {
 }
 
 impl CryptonApp {
-    pub fn new(home: PathBuf, init_profile: Profile) -> Self {
+    pub fn new(home: PathBuf, init_profile: Profile, startup: Startup) -> Self {
         let (worker, open_error) = Worker::new(&home);
         let (has_keystore, identities, profile, view) = worker.snapshot();
         let mut app = Self {
@@ -221,6 +232,8 @@ impl CryptonApp {
             accounts: view.accounts,
             revocation: view.revocation,
             login_account: None,
+            login_key_file: None,
+            startup,
             me: None,
             tab: Tab::Encrypt,
             cred_input: String::new(),
@@ -242,6 +255,28 @@ impl CryptonApp {
         };
         if let Some(e) = open_error {
             app.push(Level::Error, format!("No se pudo abrir el almacén: {e}"));
+        }
+        if let Startup::Intact(r) = &app.startup {
+            let (level, msg) = match &r.signature {
+                SignatureCheck::Verified { key_id } => (
+                    Level::Ok,
+                    format!("Software del medio comprobado: íntegro y firmado (clave {key_id})."),
+                ),
+                _ => (
+                    Level::Warn,
+                    "Software del medio íntegro, pero esta compilación no incluye la clave de publicación: su autenticidad no se ha comprobado.".to_owned(),
+                ),
+            };
+            let warnings: Vec<String> = r
+                .warnings
+                .iter()
+                .filter(|w| !w.contains("clave de publicación"))
+                .cloned()
+                .collect();
+            app.push(level, msg);
+            for w in warnings {
+                app.push(Level::Warn, w);
+            }
         }
         app
     }
@@ -350,6 +385,25 @@ impl CryptonApp {
                     "Credencial cambiada. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva.",
                 );
             }
+            Ok(Outcome::KeyFileChanged(path)) => {
+                if let Some(me) = self.me.as_mut() {
+                    me.key_file = path.is_some();
+                }
+                self.keys.factor_credential.clear();
+                match path {
+                    Some(p) => {
+                        self.push(
+                            Level::Ok,
+                            format!(
+                                "Tu cuenta exige desde ahora el archivo de clave {}. Guárdalo fuera del medio y haz una copia. Las copias de seguridad anteriores no lo exigen: haz una nueva.",
+                                p.display()
+                            ),
+                        );
+                        self.login_key_file = Some(p);
+                    }
+                    None => self.push(Level::Ok, "Tu cuenta ya no exige archivo de clave."),
+                }
+            }
             Ok(Outcome::Unlocked(c, me)) => {
                 let m = format!("Sesión desbloqueada: «{}» ({}).", me.name, me.role);
                 self.start_session(c, me, now);
@@ -449,6 +503,10 @@ impl CryptonApp {
             ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).weak());
             if let Some(p) = self.profile {
                 ui.label(RichText::new(format!("perfil {p}")).weak());
+            }
+            if !matches!(self.startup, Startup::NotPortable) {
+                ui.label(RichText::new("medio portable").weak())
+                    .on_hover_text(self.home.display().to_string());
             }
             if let (Some(me), true) = (&self.me, self.active()) {
                 ui.label(RichText::new(format!("cuenta «{}» ({})", me.name, me.role)).weak());
@@ -596,6 +654,28 @@ impl CryptonApp {
             } else {
                 self.login_account = None;
             }
+            // Segundo factor (D-03 A): solo si la cuenta elegida lo exige.
+            let chosen = match &self.login_account {
+                Some(n) => self.accounts.iter().find(|a| &a.name == n),
+                None if !several => self.accounts.first(),
+                None => None,
+            };
+            let needs_key_file = chosen.is_some_and(|a| a.key_file);
+            if needs_key_file {
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
+                    let shown = self
+                        .login_key_file
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "sin elegir".into());
+                    ui.label(format!("Archivo de clave: {shown}"));
+                    if ui.button("Elegir…").clicked() {
+                        self.target = Some(Target::LoginKeyFile);
+                        self.dialog.pick_file();
+                    }
+                });
+            }
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.cred_input)
                     .password(true)
@@ -605,7 +685,8 @@ impl CryptonApp {
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let can = !self.cred_input.is_empty()
                 && self.worker.busy().is_none()
-                && (!several || self.login_account.is_some());
+                && (!several || self.login_account.is_some())
+                && (!needs_key_file || self.login_key_file.is_some());
             if (ui
                 .add_enabled(can, egui::Button::new("Desbloquear"))
                 .clicked()
@@ -614,11 +695,17 @@ impl CryptonApp {
             {
                 let credential = Credential::new(std::mem::take(&mut self.cred_input));
                 let account = self.login_account.clone();
+                let key_file = if needs_key_file {
+                    self.login_key_file.clone()
+                } else {
+                    None
+                };
                 self.submit(
                     ui.ctx(),
                     Job::Unlock {
                         account,
                         credential,
+                        key_file,
                     },
                 );
             }
@@ -1138,6 +1225,7 @@ impl CryptonApp {
             clear(&mut self.keys.confirm);
             self.submit(ui.ctx(), job);
         }
+        self.key_file_section(ui);
         if !self.is_admin() {
             return;
         }
@@ -1667,11 +1755,130 @@ impl CryptonApp {
         }
     }
 
+    /// Segundo factor de la cuenta en uso (alternativa A de D-03).
+    fn key_file_section(&mut self, ui: &mut egui::Ui) {
+        let idle = self.worker.busy().is_none();
+        let has = self.me.as_ref().is_some_and(|m| m.key_file);
+        ui.add_space(16.0);
+        ui.separator();
+        ui.heading("Archivo de clave (segundo factor)");
+        if has {
+            ui.label(
+                "Tu cuenta exige un archivo de clave además de la credencial. Sin él no se abre, \
+                 ni siquiera con la credencial.",
+            );
+        } else {
+            ui.label(
+                "Un archivo de clave guardado fuera de este medio (otro USB, el móvil…) hace que \
+                 quien se lleve el medio y conozca tu credencial siga sin poder abrir tu cuenta. \
+                 Si lo pierdes, la cuenta no se abre: guarda una copia.",
+            );
+        }
+        password_field(ui, &mut self.keys.factor_credential, "Credencial actual");
+        let ready = idle && !self.keys.factor_credential.is_empty();
+        ui.horizontal(|ui| {
+            let label = if has {
+                "Sustituir por uno nuevo…"
+            } else {
+                "Crear archivo de clave…"
+            };
+            if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                self.open_dialog(Target::NewKeyFile, true);
+            }
+            if has
+                && ui
+                    .add_enabled(ready, egui::Button::new("Dejar de exigirlo"))
+                    .clicked()
+            {
+                let credential = Credential::new(std::mem::take(&mut self.keys.factor_credential));
+                self.submit(
+                    ui.ctx(),
+                    Job::SetKeyFile {
+                        credential,
+                        output: None,
+                    },
+                );
+            }
+        });
+    }
+
+    /// Pantalla cuando el software del medio no está íntegro (ST-04): no se
+    /// opera; se ofrece reparar desde la copia firmada del medio.
+    fn blocked_screen(&mut self, ui: &mut egui::Ui, r: &MediumReport) {
+        ui.add_space(30.0);
+        ui.heading(RichText::new("⛔ El software de este medio no es íntegro").color(ERR));
+        ui.label(format!("Medio: {}", r.root.display()));
+        ui.add_space(8.0);
+        for p in &r.problems {
+            ui.colored_label(ERR, format!("• {p}"));
+        }
+        for w in &r.warnings {
+            ui.colored_label(WARN, format!("• {w}"));
+        }
+        ui.add_space(12.0);
+        ui.label(
+            "CRYPTON no abre tus claves con un programa que puede estar alterado. Tus datos \
+             (keystore/, identities/, containers/) no se han tocado.",
+        );
+        let key = portable::embedded_release_key();
+        let rec = portable::recovery_package(&r.root);
+        match (key, rec) {
+            (Some(key), Some(rec)) => {
+                ui.label(format!(
+                    "Se puede reinstalar el software desde la copia firmada {}.",
+                    rec.display()
+                ));
+                if ui.button("Reparar el software").clicked() {
+                    match portable::install(&rec, &r.root, &key, InstallMode::Repair) {
+                        Ok(rep) => {
+                            self.push(
+                                Level::Ok,
+                                format!(
+                                    "Software reinstalado (versión {}). Cierra y vuelve a abrir CRYPTON.",
+                                    rep.installed
+                                ),
+                            );
+                            self.startup = Startup::Intact(rep.after);
+                        }
+                        Err(e) => self.push(Level::Error, format!("No se pudo reparar: {e}")),
+                    }
+                }
+            }
+            _ => {
+                ui.label(
+                    "Repáralo desde una copia de confianza de CRYPTON: \
+                     crypton medium repair --root <medio> --pubkey <clave de publicación>, \
+                     o instala de nuevo un paquete firmado con crypton medium install.",
+                );
+            }
+        }
+    }
+
     fn handle_picked(&mut self, ctx: &egui::Context, path: PathBuf) {
         let Some(target) = self.target.take() else {
             return;
         };
         match target {
+            Target::LoginKeyFile => self.login_key_file = Some(path),
+            Target::NewKeyFile => {
+                if let Some(root) = portable::portable_root() {
+                    if portable::is_inside(&root, &path) {
+                        self.push(
+                            Level::Error,
+                            "El archivo de clave no puede guardarse dentro del medio: elige otro dispositivo.",
+                        );
+                        return;
+                    }
+                }
+                let credential = Credential::new(std::mem::take(&mut self.keys.factor_credential));
+                self.submit(
+                    ctx,
+                    Job::SetKeyFile {
+                        credential,
+                        output: Some(path),
+                    },
+                );
+            }
             Target::EncryptInput => {
                 self.enc.output = Some(logic::default_encrypt_output(&path));
                 self.enc.input = Some(path);
@@ -1763,12 +1970,14 @@ impl CryptonApp {
                     Some(Credential::new(typed))
                 };
                 let account = self.me.as_ref().map(|m| m.name.clone());
+                let key_file = self.login_key_file.clone();
                 if let Some(credential) = credential {
                     self.submit(
                         ctx,
                         Job::VerifyBackup {
                             account,
                             credential,
+                            key_file,
                             path,
                         },
                     );
@@ -1815,7 +2024,10 @@ impl eframe::App for CryptonApp {
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| {
-            if !self.has_keystore {
+            if let Startup::Blocked(r) = &self.startup {
+                let r = r.clone();
+                self.blocked_screen(ui, &r);
+            } else if !self.has_keystore {
                 self.init_screen(ui);
             } else if !self.active() {
                 self.unlock_screen(ui);
@@ -1857,7 +2069,7 @@ impl eframe::App for CryptonApp {
         }
         self.dialog.update(&ctx);
         if let Some(path) = self.dialog.take_picked() {
-            if self.active() {
+            if self.active() || self.target == Some(Target::LoginKeyFile) {
                 self.handle_picked(&ctx, path);
             }
         }

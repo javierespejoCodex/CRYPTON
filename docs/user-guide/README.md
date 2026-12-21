@@ -1,4 +1,4 @@
-# Guía de uso de CRYPTON 0.1
+# Guía de uso de CRYPTON 0.1 (etapa 2)
 
 > Prototipo de investigación. Lee antes los [límites](../threat-model/README.md).
 
@@ -11,7 +11,8 @@ crypton init
 Pide una credencial (mínimo 8 caracteres; usa una frase larga). Crea el almacén, con una cuenta
 de administrador llamada `admin`, en el directorio de datos del perfil (`crypton info` lo
 muestra). Si solo usas esa cuenta, no tienes que hacer nada más: ver [cuentas y roles](#1-bis-cuentas-y-roles). Para otra ubicación: `--home <carpeta>` o la
-variable `CRYPTON_HOME`. Perfil portable (datos junto al ejecutable): `--profile portable`.
+variable `CRYPTON_HOME`. Desde un medio CRYPTON los datos van al propio medio: ver
+[CRYPTON Portable](#11-crypton-portable-medio-usb).
 
 **Si pierdes la credencial no hay recuperación**, salvo con otra cuenta de administrador del mismo almacén o con una copia de seguridad cuya credencial conozcas: no existe ninguna clave de recuperación.
 
@@ -178,7 +179,12 @@ dos: la credencial del administrador y la de la cuenta nueva.
 Códigos de salida: `0` correcto · `1` error general · `2` contenedor alterado, malformado o no
 soportado · `3` autenticación fallida o bloqueada · `4` ninguna identidad propia es destinataria
 · `5` se exigió firma de confianza y no la hay · `6` el rol de la cuenta no permite la operación
-· `7` la información de revocación está obsoleta y la política lo rechaza.
+· `7` la información de revocación está obsoleta y la política lo rechaza · `8` el software del
+medio portable está alterado, incompleto o bloqueado · `9` paquete de instalación rechazado
+(firma, integridad o versión).
+
+`--key-file <archivo>` (o `CRYPTON_KEY_FILE`) aporta el archivo de clave de las cuentas que lo
+exigen.
 
 ## 8 bis. Diagnóstico
 
@@ -224,8 +230,9 @@ Pestañas:
 * **Identidades**: crear identidades propias, exportar documentos públicos, importar contactos y
   revocaciones, revocar identidades propias o contactos (pide escribir el nombre para
   confirmar) y eliminar contactos.
-* **Claves y copias**: cambiar la credencial de tu cuenta y, si eres administrador, guardar una
-  copia y comprobarla. La restauración, por ahora, con la CLI.
+* **Claves y copias**: cambiar la credencial de tu cuenta, crear, sustituir o retirar su
+  archivo de clave y, si eres administrador, guardar una copia y comprobarla. La restauración,
+  por ahora, con la CLI.
 * **Administración**: estado de la revocación y aplicar listas; para el administrador, además,
   antigüedad máxima y acción, autoridades, emitir la lista de la instalación y gestionar
   cuentas (crear, desbloquear, eliminar); y el diagnóstico. Si la información de revocación
@@ -239,3 +246,92 @@ se descartan la credencial y los resultados mostrados.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,
 que CRYPTON no puede borrar. Úsala solo en equipos de confianza (ver el modelo de amenazas).
+
+## 11. CRYPTON Portable (medio USB)
+
+Un medio CRYPTON es una carpeta, normalmente en una memoria USB, con el software de cada
+plataforma, tus datos y la información para comprobar que el software no se ha alterado
+(ADR-0014, [especificación](../specs/portable-v1.md)):
+
+```
+CRYPTON/
+  CRYPTON.portable        bin/windows-x86_64/   bin/linux-x86_64/   docs/
+  manifest/               keystore/   identities/   containers/   recovery/
+```
+
+> Un USB no es una caja fuerte: se puede copiar o alterar. Lo que protege tus claves es tu
+> credencial y, si lo activas, tu archivo de clave. Ninguno de los dos está en el medio.
+
+### Usarlo
+
+Ejecuta `bin/<tu plataforma>/crypton` (o `crypton-desktop`) desde el medio. No hay nada que
+instalar.
+* El perfil es `portable` y los datos se guardan en `keystore/` del medio. En el equipo
+  anfitrión no se escribe nada: ni configuración ni temporales.
+* Funciona sin conexión.
+* Antes de nada, el programa comprueba el software del medio:
+  * firma del manifiesto;
+  * resumen de cada archivo;
+  * versión;
+  * archivos inesperados.
+* Si algo está alterado, no abre tus claves: la CLI sale con el código 8 y la app muestra qué
+  falla y ofrece repararlo.
+
+### Segundo factor: archivo de clave
+
+```powershell
+crypton credential key-file create E:\otro-usb\ana.key     # fuera del medio
+crypton --key-file E:\otro-usb\ana.key list               # desde ahora, siempre con él
+crypton --key-file E:\otro-usb\ana.key credential key-file remove
+```
+
+* Con el archivo de clave, quien se lleve el medio y haya visto tu credencial sigue sin poder
+  abrir tu cuenta.
+* Guárdalo en otro dispositivo y haz una copia: **si lo pierdes, la cuenta no se abre**.
+  Recupera el acceso con otra cuenta de administrador o con una copia de seguridad anterior
+  (ver el [manual de recuperación](recuperacion.md)).
+* CRYPTON se niega a crearlo dentro del medio.
+* En la app de escritorio, se crea en *Claves y copias* y se elige al desbloquear.
+
+### Comprobar, actualizar y reparar el software
+
+```powershell
+crypton medium verify                                    # el medio desde el que se ejecuta
+crypton medium verify --root F:\CRYPTON --pubkey <clave>  # otro medio, desde una copia de confianza
+crypton medium install --from paquete\CRYPTON --to F:\CRYPTON   # instalar o actualizar (CU-13)
+crypton medium repair                                    # reinstalar desde recovery/ (CU-12)
+```
+
+* `install` solo acepta paquetes firmados con la clave de publicación y de versión posterior a la
+  instalada. Nunca acepta versiones bloqueadas por una publicación posterior. Si rechaza el
+  paquete (código 9), el medio no cambia.
+* Antes de confirmar, se muestra qué se sustituye y qué no se toca: `keystore/`, `identities/`,
+  `containers/` y `recovery/`.
+* `repair` reinstala la versión instalada desde su copia firmada en `recovery/`, sin conexión.
+
+**Si sospechas que alguien ha alterado el medio**, no te fíes de su propio programa: un programa
+alterado puede mentir sobre sí mismo. Compruébalo desde otra copia de confianza con
+`medium verify --root`.
+
+### Publicar un medio (mantenimiento)
+
+```powershell
+cargo run -p crypton-release -- keygen -o D:\offline\release.key     # una vez; guárdala fuera de línea
+./scripts/package-portable.ps1 -Key D:\offline\release.key -Out dist\CRYPTON
+```
+
+El script compila con la clave pública incluida, arma `bin/windows-x86_64/` y `docs/`, y firma
+el manifiesto. En Linux: `scripts/package-portable.sh`.
+
+Para un medio con varias plataformas, usa `crypton-release package` con un `--bin` por cada una.
+Para retirar versiones vulnerables, sube `--min-version`.
+
+### Rastros en el equipo anfitrión
+
+CRYPTON no escribe nada fuera del medio, pero no controla lo que hace el sistema operativo:
+* el archivo de paginación y los volcados de memoria;
+* las cachés del explorador de archivos y la lista de archivos recientes;
+* el registro de dispositivos USB;
+* el antivirus.
+
+Usa el medio solo en equipos autorizados (ver el [modelo de amenazas](../threat-model/README.md)).

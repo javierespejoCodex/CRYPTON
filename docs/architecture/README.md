@@ -1,10 +1,11 @@
-# Arquitectura de CRYPTON 0.1
+# Arquitectura de CRYPTON 0.1 (etapa 2)
 
 ## Capas
 
 ```
-apps/crypton-cli ─────┐
-apps/crypton-desktop ─┴──▶ crypton-api ──▶ crypton-core
+apps/crypton-cli ─────┐                ┌──▶ crypton-update (medio portable: manifiesto,
+apps/crypton-desktop ─┴──▶ crypton-api ─┤      instalación, anti-rollback) ──▶ crypto, platform
+                                         └──▶ crypton-core
                                          │
           ┌──────────┬───────────┬───────┼──────────┬─────────────┐
           ▼          ▼           ▼       ▼          ▼             ▼
@@ -36,9 +37,11 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-keystore | types, crypto, storage, identity |
 | crypton-auth | types, crypto, keystore |
 | crypton-core | types, format, keystore, auth, identity, storage, **platform** (ver ADR-0002) |
-| crypton-api | core |
+| crypton-api | core, platform, update (expone `portable::*`, ADR-0014) |
+| crypton-update | types, crypto, platform |
 | crypton-cli / crypton-desktop | api |
 | crypton-guardian (futuro) | types, update, platform — **nunca** keystore ni core |
+| crypton-release (herramienta) | types, update — firma manifiestos; no se distribuye |
 
 ## Aplicación de escritorio
 
@@ -81,6 +84,10 @@ autenticarse contra el almacén, con la misma política de intentos que la CLI.
 | `auth-state.json` | contador de intentos y fin de bloqueo de cada cuenta | no |
 | `events.log` | eventos JSONL: hora, operación, resultado, huella corta | no |
 
+Una cuenta puede exigir además un **archivo de clave** (`"factor": "keyfile"`, ADR-0014): su
+clave pasa a ser HKDF-SHA-256(Argon2id(credencial), archivo). El archivo se guarda fuera del
+medio y el almacén no contiene nada de él.
+
 Un `keystore.json` v0 (una sola credencial) se lee tal cual: su credencial pasa a ser la cuenta
 `admin` y su clave derivada actúa como KEK. Se escribe en v1 en el siguiente cambio.
 
@@ -89,8 +96,27 @@ credencial de la cuenta ──Argon2id──▶ clave de cuenta ──AEAD(aad =
 KEK del almacén ──AEAD(aad = huella)──▶ claves privadas de cada identidad
 ```
 
-Ubicación: `--home`, `CRYPTON_HOME`, o por perfil (`%APPDATA%\CRYPTON`, `~/.local/share/crypton`,
-o `crypton-data/` junto al ejecutable en el perfil portable).
+Ubicación: `--home`, `CRYPTON_HOME`, o por perfil (`%APPDATA%\CRYPTON`, `~/.local/share/crypton`;
+en el perfil portable, `keystore/` del medio o, fuera de un medio, `crypton-data/` junto al
+ejecutable).
+
+## Medio portable (etapa 2)
+
+Un medio es una carpeta con `CRYPTON.portable` en la raíz (ADR-0014,
+`docs/specs/portable-v1.md`). El software (`bin/`, `docs/`) figura en `manifest/manifest.json`,
+firmado con la clave de publicación; los datos (`keystore/`, `identities/`, `containers/`) no
+los toca ninguna instalación; `recovery/` guarda la copia firmada de la versión instalada.
+
+```text
+arranque ─▶ ¿CRYPTON.portable a ≤ 3 niveles? ──no──▶ instalación local (perfil desktop)
+                 │ sí
+                 ▼
+   verify: firma (clave incluida al compilar) · SHA-256 de cada archivo · versión ≥ mínima
+           · programa en curso listado · archivos inesperados (aviso)
+                 │ problema                         │ correcto
+                 ▼                                  ▼
+   solo `medium verify|repair` e `info` (8)    perfil portable, datos en keystore/ del medio
+```
 
 ## Decisiones
 
