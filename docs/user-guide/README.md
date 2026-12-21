@@ -212,8 +212,9 @@ crypton-desktop --home D:\datos --profile portable
 Usa el mismo directorio de datos que la CLI. Al abrirla:
 
 * **Sin almacén**: crea uno eligiendo perfil y credencial (cuenta `admin`).
-* **Con almacén**: pide la credencial para desbloquear la sesión y, si hay varias cuentas, con
-  cuál entras. La barra superior muestra la cuenta y su rol.
+* **Con almacén**: muestra la cuenta (la primera es `admin`; no es el nombre de tu
+  identidad) y pide su credencial. Si hay varias cuentas, eliges con cuál entras. La barra
+  superior muestra la cuenta y su rol.
 
 La interfaz sigue la especificación de `docs/ui/README.md`: una barra lateral con secciones,
 una cabecera con el estado de la sesión y de la integridad del software, y un pie con el último

@@ -61,10 +61,11 @@ impl CryptonApp {
                         None => theme::badge(ui, Level::Info, "Sin diagnosticar"),
                     }
                     ui.label(
-                        RichText::new(self.home.display().to_string())
+                        RichText::new("Claves selladas con tu credencial")
                             .small()
                             .color(theme::MUTED),
-                    );
+                    )
+                    .on_hover_text(self.home.display().to_string());
                     ui.end_row();
 
                     ui.label("Revocación");
@@ -103,7 +104,7 @@ impl CryptonApp {
                     ui.end_row();
                 });
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         // --- Diagnóstico
         theme::card(ui, "Diagnóstico del almacén", |ui| {
@@ -120,7 +121,7 @@ impl CryptonApp {
                 }
             }
             if let Some(d) = &self.diagnostic {
-                ui.add_space(6.0);
+                ui.add_space(3.0);
                 theme::kv_grid(ui, "guardian-diag", |ui| {
                     theme::kv(
                         ui,
@@ -164,7 +165,7 @@ impl CryptonApp {
                 }
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         // --- Recomendaciones (reglas fijas)
         let recs = self.recommendations();
@@ -180,7 +181,7 @@ impl CryptonApp {
                 theme::notice(ui, *lvl, text.clone());
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         // --- Alertas
         theme::card(ui, "Alertas de esta sesión", |ui| {
@@ -194,7 +195,7 @@ impl CryptonApp {
                 });
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         // --- Recuperación controlada
         theme::card(ui, "Recuperación controlada", |ui| {

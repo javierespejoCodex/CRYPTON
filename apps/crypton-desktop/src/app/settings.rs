@@ -18,19 +18,19 @@ impl CryptonApp {
             "Preferencias, seguridad de tu cuenta y, si eres administrador, cuentas, copias y revocación.",
         );
         self.preferences_card(ui);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         self.credential_card(ui);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         self.key_file_card(ui);
         if self.is_admin() {
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             self.backup_card(ui);
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             self.accounts_card(ui);
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             self.revocation_card(ui);
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         self.about_card(ui);
     }
 
@@ -51,7 +51,7 @@ impl CryptonApp {
                         self.profile.map(|p| p.name()).unwrap_or("—")
                     ),
                 );
-                theme::kv(ui, "Almacén", self.home.display().to_string());
+                theme::kv(ui, "Carpeta de datos", self.home.display().to_string());
                 theme::kv(ui, "Bloqueo por inactividad", "5 minutos");
             });
             ui.add_space(4.0);
@@ -159,7 +159,7 @@ impl CryptonApp {
             {
                 self.open_dialog(Target::Backup, true);
             }
-            ui.add_space(6.0);
+            ui.add_space(3.0);
             ui.label("Comprobar una copia sin restaurarla:");
             theme::password_field(
                 ui,
@@ -257,7 +257,7 @@ impl CryptonApp {
                 self.submit(ui.ctx(), job);
             }
 
-            ui.add_space(6.0);
+            ui.add_space(3.0);
             ui.label(RichText::new("Nueva cuenta").strong());
             ui.horizontal(|ui| {
                 ui.add(

@@ -74,16 +74,17 @@ pub fn apply(ctx: &egui::Context) {
         use egui::FontFamily::{Monospace, Proportional};
         use egui::FontId;
         style.text_styles = [
-            (TextStyle::Heading, FontId::new(20.0, Proportional)),
-            (TextStyle::Body, FontId::new(14.0, Proportional)),
-            (TextStyle::Button, FontId::new(14.0, Proportional)),
-            (TextStyle::Small, FontId::new(11.5, Proportional)),
-            (TextStyle::Monospace, FontId::new(13.0, Monospace)),
+            (TextStyle::Heading, FontId::new(17.0, Proportional)),
+            (TextStyle::Body, FontId::new(13.0, Proportional)),
+            (TextStyle::Button, FontId::new(13.0, Proportional)),
+            (TextStyle::Small, FontId::new(11.0, Proportional)),
+            (TextStyle::Monospace, FontId::new(12.0, Monospace)),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        style.spacing.button_padding = egui::vec2(12.0, 5.0);
-        style.spacing.interact_size.y = 26.0;
+        // Compacta: que quepa en una ventana pequeña sin perder legibilidad.
+        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        style.spacing.button_padding = egui::vec2(8.0, 3.0);
+        style.spacing.interact_size.y = 22.0;
         style.animation_time = 0.0; // sin animaciones decorativas
 
         let v = &mut style.visuals;
@@ -130,9 +131,9 @@ pub fn apply(ctx: &egui::Context) {
 pub fn screen_title(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.label(RichText::new(title).heading().color(NAVY).strong());
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).color(MUTED));
+        ui.label(RichText::new(subtitle).small().color(MUTED));
     }
-    ui.add_space(8.0);
+    ui.add_space(4.0);
 }
 
 /// Panel delimitado con título.
@@ -141,9 +142,10 @@ pub fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(WHITE)
         .stroke(Stroke::new(1.0, GREY))
         .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(12))
+        .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 3.0;
             if !title.is_empty() {
                 ui.label(
                     RichText::new(title.to_uppercase())
@@ -151,7 +153,7 @@ pub fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
                         .strong()
                         .color(NAVY),
                 );
-                ui.add_space(4.0);
+                ui.add_space(1.0);
             }
             add(ui)
         })
@@ -164,7 +166,7 @@ pub fn notice(ui: &mut Ui, level: Level, text: impl Into<String>) {
         .fill(level.background())
         .stroke(Stroke::new(1.0, level.color()))
         .corner_radius(CornerRadius::same(3))
-        .inner_margin(Margin::symmetric(10, 6))
+        .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -202,7 +204,7 @@ pub fn kv(ui: &mut Ui, key: &str, value: impl Into<RichText>) {
 pub fn kv_grid(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     egui::Grid::new(id)
         .num_columns(2)
-        .spacing([16.0, 6.0])
+        .spacing([12.0, 3.0])
         .show(ui, add);
 }
 
@@ -244,7 +246,7 @@ pub fn stepper(ui: &mut Ui, steps: &[&str], current: usize) {
             }
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(3.0);
 }
 
 /// Campo de credencial oculto.
@@ -253,7 +255,7 @@ pub fn password_field(ui: &mut Ui, value: &mut String, hint: &str) -> egui::Resp
         egui::TextEdit::singleline(value)
             .password(true)
             .hint_text(hint)
-            .desired_width(320.0),
+            .desired_width(260.0),
     )
 }
 

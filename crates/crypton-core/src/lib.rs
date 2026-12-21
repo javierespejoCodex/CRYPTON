@@ -414,7 +414,7 @@ impl Crypton {
     /// Inicio de sesión: autentica la cuenta en uso (sin comprobar ninguna
     /// operación concreta) y devuelve su resumen.
     pub fn authenticate(&self, credential: &Credential) -> Result<AccountSummary> {
-        let access = self.authorize(credential, Operation::ChangeOwnCredential)?;
+        let access = self.authorize(credential, Operation::Login)?;
         self.account_summary(&access.account)
     }
 

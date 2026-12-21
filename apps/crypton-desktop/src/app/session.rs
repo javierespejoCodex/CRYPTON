@@ -10,19 +10,19 @@ use crate::theme::{self, Level};
 use crate::worker::Job;
 
 /// Ancho de la tarjeta central de las pantallas de acceso.
-const ACCESS_WIDTH: f32 = 460.0;
+const ACCESS_WIDTH: f32 = 400.0;
 
 impl CryptonApp {
     pub(super) fn init_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(30.0);
+            ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
             theme::card(ui, "Primer uso", |ui| {
                 ui.label(RichText::new("Crear el almacén de claves").heading().color(theme::NAVY));
                 theme::kv_grid(ui, "init-kv", |ui| {
                     theme::kv(ui, "Directorio de datos", self.home.display().to_string());
                 });
-                ui.add_space(6.0);
+                ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     ui.label("Perfil de ejecución:");
                     for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
@@ -33,7 +33,7 @@ impl CryptonApp {
                     ui,
                     "El perfil fija el coste de Argon2id y el tamaño de bloque (provisional, D-09/D-10).",
                 );
-                ui.add_space(6.0);
+                ui.add_space(3.0);
                 theme::password_field(
                     ui,
                     &mut self.cred_input,
@@ -71,18 +71,20 @@ impl CryptonApp {
 
     pub(super) fn unlock_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(40.0);
+            ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
             theme::card(ui, "Sesión bloqueada", |ui| {
-                ui.label(RichText::new("Autenticación").heading().color(theme::NAVY));
-                theme::hint(ui, &format!("Almacén: {}", self.home.display()));
-                ui.add_space(8.0);
+                ui.label(RichText::new("Iniciar sesión").heading().color(theme::NAVY));
+                ui.add_space(2.0);
                 if self.safe_error {
                     theme::notice(
                         ui,
                         Level::Error,
                         "La sesión se bloqueó porque su credencial dejó de ser válida. Vuelve a autenticarte.",
                     );
+                }
+                if let Some(e) = &self.login_error {
+                    theme::notice(ui, Level::Error, e.clone());
                 }
                 if let SessionState::Blocked { until } = self.session.state() {
                     let left = until.saturating_sub(now_unix());
@@ -117,6 +119,18 @@ impl CryptonApp {
                     });
                 } else {
                     self.login_account = None;
+                    // Con una sola cuenta también se muestra con cuál se entra:
+                    // la cuenta («admin») no es el nombre de la identidad.
+                    if let Some(a) = self.accounts.first() {
+                        ui.horizontal(|ui| {
+                            ui.label("Cuenta:");
+                            ui.label(
+                                RichText::new(format!("{} ({})", a.name, a.role))
+                                    .strong()
+                                    .color(theme::NAVY),
+                            );
+                        });
+                    }
                 }
                 // Segundo factor (D-03 A): solo si la cuenta elegida lo exige.
                 let chosen = match &self.login_account {
@@ -140,13 +154,18 @@ impl CryptonApp {
                         }
                     });
                 }
-                let resp = theme::password_field(ui, &mut self.cred_input, "Credencial");
+                let resp =
+                    theme::password_field(ui, &mut self.cred_input, "Contraseña de la cuenta");
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let can = !self.cred_input.is_empty()
                     && self.idle()
                     && (!several || self.login_account.is_some())
                     && (!needs_key_file || self.login_key_file.is_some());
-                ui.add_space(4.0);
+                theme::hint(
+                    ui,
+                    "Es la credencial de la cuenta, no el nombre de tu identidad. Tras 3 fallos hay que esperar unos segundos.",
+                );
+                ui.add_space(2.0);
                 if (ui.add_enabled(can, theme::primary("Desbloquear")).clicked() || enter) && can {
                     let credential = Credential::new(std::mem::take(&mut self.cred_input));
                     let account = self.login_account.clone();
@@ -194,7 +213,7 @@ impl CryptonApp {
             }
             ui.label("Tus datos (keystore/, identities/, containers/) no se han tocado.");
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         theme::card(ui, "Recuperación controlada", |ui| {
             let key = portable::embedded_release_key();
             let rec = portable::recovery_package(&r.root);

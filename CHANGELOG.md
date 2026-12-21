@@ -10,6 +10,12 @@
   diferenciados (bloqueada, autenticando, activa, ejecutando operación, error seguro);
   mensajes de error breves que dicen qué no se ha escrito; atajos de teclado (Ctrl+1…8,
   Ctrl+L, Esc), arrastrar archivos y tamaño de texto ajustable. Sin cambios en el núcleo.
+- **Interfaz más compacta**: ventana inicial de 900 × 620, textos y márgenes menores, Inicio
+  con un solo panel de estado (una fila por componente). La pantalla de acceso muestra la
+  cuenta con la que se entra y el motivo del fallo; la ruta del almacén queda solo en
+  Configuración › Acerca de.
+- El registro de eventos anota el inicio de sesión como `session.login` (antes aparecía como
+  `credential.change`).
 - Licencia de uso reservado para el proyecto personal de aprendizaje (`LICENSE`): todos los derechos
   reservados; declarada en todos los paquetes (`license-file`) e incluida en el medio portable.
 - **Etapa 2, CRYPTON USB Portable** (ADR-0014, aceptado; `docs/specs/portable-v1.md`, `docs/etapas/etapa-2.md`):

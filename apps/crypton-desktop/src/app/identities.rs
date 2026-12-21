@@ -28,7 +28,7 @@ impl CryptonApp {
                 Level::Info,
                 "Solo consulta: aprovisionar, rotar o revocar identidades e importar contactos corresponde al administrador.",
             );
-            ui.add_space(6.0);
+            ui.add_space(3.0);
         }
 
         // --- Identidad activa
@@ -65,7 +65,7 @@ impl CryptonApp {
                 );
             }
             if admin {
-                ui.add_space(6.0);
+                ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     ui.label("Aprovisionar identidad propia:");
                     ui.add(
@@ -85,7 +85,7 @@ impl CryptonApp {
                 });
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         // --- Importaciones
         ui.horizontal(|ui| {
@@ -105,7 +105,7 @@ impl CryptonApp {
                 self.open_dialog(Target::ImportRevocation, false);
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         let mut action: Option<(Target, bool)> = None;
         let mut remove: Option<Fingerprint> = None;
@@ -234,7 +234,7 @@ impl CryptonApp {
                         }
                     });
             });
-            ui.add_space(8.0);
+            ui.add_space(4.0);
         }
         if let Some((t, save)) = action {
             self.open_dialog(t, save);

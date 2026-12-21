@@ -23,7 +23,7 @@ impl CryptonApp {
         theme::stepper(ui, &dec_step::NAMES, self.dec.step);
         if let Some(e) = self.dec.error.clone() {
             theme::notice(ui, Level::Error, e);
-            ui.add_space(6.0);
+            ui.add_space(3.0);
         }
         match self.dec.step {
             dec_step::SELECT | dec_step::VERIFY => self.dec_select_and_verify(ui),
@@ -73,7 +73,7 @@ impl CryptonApp {
         let Some(input) = input else {
             return;
         };
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         let report = self.inspection_of(Some(&input)).cloned();
         let mut can_verify = false;
         theme::card(
@@ -125,7 +125,7 @@ impl CryptonApp {
                 }
             },
         );
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -175,7 +175,7 @@ impl CryptonApp {
         for w in &v.warnings {
             theme::notice(ui, Level::Warn, w.clone());
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         theme::card(ui, "Paso 3 · Destino", |ui| {
             theme::kv_grid(ui, "dec-dest", |ui| {
                 theme::kv(ui, "Contenido", logic::human_bytes(v.plaintext_len));
@@ -199,7 +199,7 @@ impl CryptonApp {
                 "El contenido en claro quedará en este equipo: guárdalo solo en un lugar de confianza.",
             );
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.button("Atrás").clicked() {
                 self.dec.verified = None;
@@ -235,7 +235,7 @@ impl CryptonApp {
             return;
         };
         theme::notice(ui, Level::Ok, "Contenedor verificado y descifrado.");
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         theme::card(ui, "Paso 5 · Resultado", |ui| {
             theme::kv_grid(ui, "dec-result", |ui| {
                 theme::kv(
@@ -270,7 +270,7 @@ impl CryptonApp {
                 theme::notice(ui, Level::Warn, w.clone());
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         if ui
             .add(theme::primary("Descifrar otro contenedor"))
             .clicked()

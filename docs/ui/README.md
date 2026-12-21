@@ -42,9 +42,15 @@ Colores funcionales, siempre con **símbolo y texto** (no dependen solo del colo
 | Error, bloqueo o crítico | ✖ | rojo `#B71C1C` |
 | Información | ℹ | azul `#1F5FA8` |
 
-Tipografía: la sans-serif de egui (Ubuntu-Light / Noto) a 14 px; títulos a 20 px; huellas y
-rutas en monoespaciada. Bordes de 1 px y esquinas de 3–4 px, espaciado uniforme. El tamaño del
-texto se puede ampliar en Configuración (100 %, 115 %, 130 %).
+Tipografía: la sans-serif de egui (Ubuntu-Light / Noto) a 13 px; títulos a 17 px; huellas y
+rutas en monoespaciada. Bordes de 1 px y esquinas de 3–4 px. Diseño compacto: ventana inicial de
+900 × 620 (mínimo 680 × 440), barra lateral de 150 px y pocos paneles por pantalla, para que
+CRYPTON ocupe poco junto a otras ventanas. El tamaño del texto se puede ampliar en
+Configuración (100 %, 115 %, 130 %).
+
+La ruta del almacén solo se muestra en Configuración › Acerca de; la pantalla de acceso
+muestra la cuenta con la que se entra (la cuenta, p. ej. `admin`, no es el nombre de la
+identidad).
 
 ## 3. Navegación
 
@@ -82,12 +88,12 @@ Sesión activa:
 
 ## 5. Descripción por pantalla
 
-**Inicio.** Accesos directos «Cifrar un archivo» y «Descifrar un contenedor». Tarjetas
-separadas: *Sistema* (SO y arquitectura, perfil, local o medio portable, última
-comprobación), *Integridad del software* (íntegro y firmado / íntegro sin firma comprobada /
-no íntegro / instalación local sin manifiesto), *Sesión autenticada* (estado, cuenta, rol,
-segundo factor), *Identidad activa* (nombre, huella, confianza) y *Servicios* (disponibilidad
-de cada sección y frescura de la revocación).
+**Inicio.** Accesos directos «Cifrar un archivo» y «Descifrar un contenedor». Un panel
+*Estado* con una fila por componente, cada una con su propio indicador: *Sesión* (estado,
+cuenta, rol, segundo factor), *Identidad activa* (nombre, huella, confianza), *Software*
+(íntegro y firmado / íntegro sin firma comprobada / no íntegro / instalación local sin
+manifiesto), *Revocación* (frescura) y *Sistema* (SO y arquitectura, perfil, última
+comprobación). Debajo, *Servicios*: disponibilidad de cada sección.
 
 **Cifrar.** Asistente de cinco pasos (§ 6).
 

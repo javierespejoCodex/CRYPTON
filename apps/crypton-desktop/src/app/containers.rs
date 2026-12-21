@@ -47,7 +47,7 @@ impl CryptonApp {
             }
             theme::hint(ui, "También puedes arrastrar un .crp a esta ventana.");
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
 
         if let Some(dir) = &medium {
             let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -77,7 +77,7 @@ impl CryptonApp {
                     });
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(4.0);
         }
 
         let Some(path) = self.cont.path.clone() else {
@@ -92,7 +92,7 @@ impl CryptonApp {
         };
         if let Some(e) = self.cont.error.clone() {
             theme::notice(ui, Level::Error, e);
-            ui.add_space(6.0);
+            ui.add_space(3.0);
         }
         let report = self.inspection_of(Some(&path)).cloned();
         let mut openable = false;
@@ -129,7 +129,7 @@ impl CryptonApp {
                         );
                         theme::kv(ui, "Cabecera", format!("{} bytes", r.info.header_len));
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(3.0);
                     ui.label(RichText::new("Destinatarios").strong());
                     egui::Grid::new("cont-recipients")
                         .striped(true)
@@ -155,7 +155,7 @@ impl CryptonApp {
                 }
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         let mut verify_clicked = false;
         theme::card(ui, "Integridad", |ui| {
             match &self.cont.verify {
@@ -189,7 +189,7 @@ impl CryptonApp {
                 );
             }
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if matches!(report, Some(Ok(_))) {
                 if ui

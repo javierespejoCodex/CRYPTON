@@ -114,7 +114,7 @@ impl CryptonApp {
                     ui.label("Ningún archivo seleccionado.");
                 }
             }
-            ui.add_space(6.0);
+            ui.add_space(3.0);
             ui.horizontal(|ui| {
                 let label = if self.enc.input.is_some() {
                     "Cambiar archivo…"
@@ -130,7 +130,7 @@ impl CryptonApp {
                 );
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         if ui
             .add_enabled(
                 self.enc.input.is_some(),
@@ -218,11 +218,11 @@ impl CryptonApp {
         }
         let selected: Vec<Fingerprint> = self.enc.selected.iter().copied().collect();
         let check = logic::check_recipients(&self.identities, &selected);
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         for w in &check.warnings {
             theme::notice(ui, Level::Warn, w.clone());
         }
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         ui.horizontal(|ui| {
             if ui.button("Atrás").clicked() {
                 self.enc.step = enc_step::FILE;
@@ -254,7 +254,7 @@ impl CryptonApp {
             .collect();
         if let Some(e) = self.enc.error.clone() {
             theme::notice(ui, Level::Error, e);
-            ui.add_space(6.0);
+            ui.add_space(3.0);
         }
         theme::card(ui, "Paso 3 · Revisión de la operación", |ui| {
             theme::kv_grid(ui, "enc-review", |ui| {
@@ -326,7 +326,7 @@ impl CryptonApp {
                 "Sobrescribir el destino si ya existe",
             );
         });
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         let needs_ack = !check.warnings.is_empty();
         if needs_ack {
             for w in &check.warnings {
@@ -337,7 +337,7 @@ impl CryptonApp {
                 "He revisado los avisos y quiero continuar",
             );
         }
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         let account = self.me.as_ref().map(|m| m.name.clone()).unwrap_or_default();
         theme::hint(
             ui,
@@ -387,7 +387,7 @@ impl CryptonApp {
             Level::Ok,
             "Archivo cifrado. El contenedor se escribió completo.",
         );
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         let own_recipient = r.recipients.iter().any(|i| i.local);
         let output = r.output.clone();
         theme::card(ui, "Paso 5 · Resultado", |ui| {
@@ -434,7 +434,7 @@ impl CryptonApp {
                 theme::notice(ui, Level::Warn, w.clone());
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         match &self.enc.verify {
             Some((lvl, text)) => theme::notice(ui, *lvl, text.clone()),
             None if own_recipient => theme::hint(
@@ -446,7 +446,7 @@ impl CryptonApp {
                 "No te incluiste como destinatario: solo los destinatarios pueden verificar el contenedor.",
             ),
         }
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         ui.horizontal(|ui| {
             if own_recipient
                 && self.enc.verify.is_none()

@@ -23,6 +23,8 @@ pub enum Operation {
     ManageAccounts,
     ChangeOwnCredential,
     Diagnose,
+    /// Inicio de sesión: solo comprueba la credencial (cualquier rol).
+    Login,
 }
 
 impl Operation {
@@ -45,6 +47,7 @@ impl Operation {
             Operation::ManageAccounts => "gestionar cuentas",
             Operation::ChangeOwnCredential => "cambiar su credencial",
             Operation::Diagnose => "ejecutar el diagnóstico",
+            Operation::Login => "iniciar sesión",
         }
     }
 
@@ -67,6 +70,7 @@ impl Operation {
             Operation::ManageAccounts => "account.manage",
             Operation::ChangeOwnCredential => "credential.change",
             Operation::Diagnose => "diagnose",
+            Operation::Login => "session.login",
         }
     }
 }
@@ -80,7 +84,7 @@ impl Operation {
 pub fn permits(role: Role, op: Operation) -> bool {
     use Operation::*;
     match op {
-        ChangeOwnCredential => true,
+        ChangeOwnCredential | Login => true,
         Encrypt | Decrypt | Verify => matches!(role, Role::User | Role::Admin),
         Diagnose => matches!(role, Role::Operator | Role::Admin),
         CreateIdentity
@@ -386,6 +390,7 @@ mod tests {
             ManageAccounts,
             ChangeOwnCredential,
             Diagnose,
+            Login,
         ];
         for op in all {
             // El administrador hereda todo lo del usuario.
@@ -394,7 +399,10 @@ mod tests {
             }
             // El operador nunca usa claves de datos ni gestiona confianza.
             if permits(Role::Operator, op) {
-                assert!(matches!(op, Diagnose | ChangeOwnCredential), "{op:?}");
+                assert!(
+                    matches!(op, Diagnose | ChangeOwnCredential | Login),
+                    "{op:?}"
+                );
             }
         }
         assert!(!permits(Role::User, Backup));
