@@ -104,5 +104,5 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **R07 (actualización maliciosa) y R10 (fallo de recuperación):** tratados con el manifiesto
   firmado, el anti-*rollback* y la reparación desde `recovery/` (ST-04, ST-05, ST-11, ST-12).
 * **R13 (rastros):** tratado dentro de lo que controla CRYPTON (tabla anterior).
-* **Pendiente:** medición forense de rastros en el anfitrión y empaquetado de Linux y ARM64 en
-  CI (ADR-0014).
+* **Pendiente:** medición forense de rastros en el anfitrión (ADR-0014). El empaquetado del
+  medio para Windows x86-64, Linux x86-64 y Linux ARM64 ya se arma, firma y verifica en el CI.

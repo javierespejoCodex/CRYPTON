@@ -47,7 +47,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 
 Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de
 cobertura, parte post-cuántica (D-02) y token de autorización separado (alternativa B de D-03).
-Etapas 3–8 según el plan maestro; estado de la etapa 2 y su puerta: [docs/etapas](docs/etapas/etapa-2.md).
+Etapas 3–8 según el plan maestro. Estado de objetivos y etapas frente a la memoria: [docs/etapas/estado-general.md](docs/etapas/estado-general.md); detalle de la etapa 2 y su puerta: [docs/etapas/etapa-2.md](docs/etapas/etapa-2.md).
 
 ## Compilar y probar
 
