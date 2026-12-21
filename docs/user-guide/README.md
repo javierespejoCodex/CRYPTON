@@ -215,33 +215,39 @@ Usa el mismo directorio de datos que la CLI. Al abrirla:
 * **Con almacén**: pide la credencial para desbloquear la sesión y, si hay varias cuentas, con
   cuál entras. La barra superior muestra la cuenta y su rol.
 
-Las pestañas y los botones dependen del rol: el usuario no ve las acciones de administración y
-el operador solo ve *Claves y copias* (su credencial) y *Administración* (diagnóstico).
+La interfaz sigue la especificación de `docs/ui/README.md`: una barra lateral con secciones,
+una cabecera con el estado de la sesión y de la integridad del software, y un pie con el último
+mensaje y el aviso de prototipo. Las secciones que tu rol no puede usar no aparecen (el operador
+solo ve Inicio, Contenedores, Guardian y Configuración).
 
-Pestañas:
+* **Inicio**: estado del sistema, de la sesión, de la identidad activa, de la integridad del
+  software y de cada servicio, cada uno por separado; accesos directos a cifrar y descifrar.
+* **Cifrar**: asistente en cinco pasos: archivo (nombre, tamaño y ubicación; se puede
+  arrastrar), destinatarios (con estado de confianza, buscador y aviso de nombres repetidos),
+  revisión (archivo, destinatarios, identidad emisora, formato y destino), *Autorizar y
+  cifrar*, y resultado. El éxito solo se muestra cuando el contenedor está escrito completo;
+  desde el resultado puedes verificarlo si eres destinatario.
+* **Descifrar**: contenedor → estructura, versión y destinatario → *Verificar autenticidad* →
+  destino → *Autorizar y descifrar* → resultado. Si algo falla no se escribe ningún archivo
+  en claro.
+* **Contenedores**: metadatos públicos (versión, algoritmo, tamaño, destinatarios), verificación
+  de integridad sin escribir nada, exportar una copia y, en un medio portable, ver e importar
+  contenedores de `containers/`.
+* **Identidades**: identidad activa (la que firma por defecto), aprovisionar identidades
+  propias, importar contactos y revocaciones, exportar el documento público, **Renovar…**
+  (rotación), **Certificado…** (revocación anticipada) y **Revocar…** (pide escribir el
+  nombre). La clave privada nunca se muestra.
+* **Comunicaciones**: fase 3 del plan; solo informa, no tiene funciones activas.
+* **Guardian**: estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
+  fijas, no IA), alertas de la sesión y recuperación controlada (reparar el software del medio,
+  aplicar listas de revocación).
+* **Configuración**: tamaño del texto, credencial, archivo de clave y, para el administrador,
+  copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
-* **Cifrar**: elige el archivo, marca los destinatarios y elige si firmar (por defecto, con tu
-  primera identidad activa). Antes de cifrar se muestra un resumen
-  para confirmar. Avisa si no te incluyes (no podrías abrir el contenedor) o si hay identidades
-  con el mismo nombre.
-* **Descifrar**: al elegir un contenedor muestra sus metadatos públicos y si puedes abrirlo.
-  Al verificar o descifrar indica la autoría (en verde si la firma es de confianza).
-  *Verificar* comprueba todo sin escribir; *Descifrar* solo escribe el archivo si todo es auténtico.
-* **Identidades**: crear identidades propias, exportar documentos públicos, importar contactos y
-  revocaciones, revocar identidades propias o contactos (pide escribir el nombre para
-  confirmar) y eliminar contactos.
-* **Claves y copias**: cambiar la credencial de tu cuenta, crear, sustituir o retirar su
-  archivo de clave y, si eres administrador, guardar una copia y comprobarla. La restauración,
-  por ahora, con la CLI.
-* **Administración**: estado de la revocación y aplicar listas; para el administrador, además,
-  antigüedad máxima y acción, autoridades, emitir la lista de la instalación y gestionar
-  cuentas (crear, desbloquear, eliminar); y el diagnóstico. Si la información de revocación
-  está obsoleta, la pestaña *Cifrar* lo avisa.
-* En *Identidades*, para cada identidad propia activa: **Rotar…** (pide un nombre y una carpeta
-  donde guardar los archivos para tus contactos) y **Certificado…** (revocación anticipada).
-  La lista muestra qué identidad sustituyó a cuál y si una identidad nueva está avalada.
+Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
+un diálogo de confirmación y **Tab** recorre los controles.
 
-La sesión se bloquea con el botón **Bloquear** o tras **5 minutos sin actividad**. Al bloquearse
+La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**. Al bloquearse
 se descartan la credencial y los resultados mostrados.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,

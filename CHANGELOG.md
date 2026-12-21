@@ -3,6 +3,13 @@
 ## [Sin publicar]
 
 ### Añadido
+- **Nueva interfaz de escritorio** según la especificación de UI/UX (`docs/ui/README.md`):
+  paleta institucional y colores funcionales con símbolo y texto; barra lateral con Inicio,
+  Cifrar, Descifrar, Contenedores, Identidades, Comunicaciones (fase 3, sin funciones),
+  Guardian y Configuración; asistentes de cifrado y descifrado por pasos; estados de sesión
+  diferenciados (bloqueada, autenticando, activa, ejecutando operación, error seguro);
+  mensajes de error breves que dicen qué no se ha escrito; atajos de teclado (Ctrl+1…8,
+  Ctrl+L, Esc), arrastrar archivos y tamaño de texto ajustable. Sin cambios en el núcleo.
 - Licencia de uso reservado para el proyecto personal de aprendizaje (`LICENSE`): todos los derechos
   reservados; declarada en todos los paquetes (`license-file`) e incluida en el medio portable.
 - **Etapa 2, CRYPTON USB Portable** (ADR-0014, aceptado; `docs/specs/portable-v1.md`, `docs/etapas/etapa-2.md`):
@@ -16,7 +23,7 @@
   - `crypton medium verify|install|repair` (CU-12, CU-13, CU-14); paquete rechazado: código 9.
   - Segundo factor por archivo de clave fuera del medio (alternativa A de D-03):
     `crypton credential key-file create|remove` y `--key-file` (`CRYPTON_KEY_FILE`); en la app,
-    en «Claves y copias» y al desbloquear.
+    en «Configuración» y al desbloquear.
   - Herramienta `crypton-release` (clave de publicación, empaquetado y firma) y scripts
     `scripts/package-portable.ps1` y `.sh`.
   - Pruebas ST-04, ST-05, ST-11, ST-12, robo simulado con segundo factor y rastros en el

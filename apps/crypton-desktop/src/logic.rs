@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crypton_api::{Fingerprint, IdentitySummary, InspectReport};
+use crypton_api::{ContainerInfo, Error, Fingerprint, IdentitySummary, InspectReport, Role};
 
 /// Bloqueo automático por inactividad (CU-08, evento `after(T_inactividad)`).
 pub const INACTIVITY_TIMEOUT_SECS: u64 = 5 * 60;
@@ -77,6 +77,183 @@ pub fn check_recipients(all: &[IdentitySummary], selected: &[Fingerprint]) -> Re
         }
     }
     c
+}
+
+// ---------------------------------------------------------------- navegación
+
+/// Secciones de la barra lateral (especificación de interfaz, § 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Home,
+    Encrypt,
+    Decrypt,
+    Containers,
+    Identities,
+    Communications,
+    Guardian,
+    Settings,
+}
+
+impl Section {
+    pub const ALL: [Section; 8] = [
+        Section::Home,
+        Section::Encrypt,
+        Section::Decrypt,
+        Section::Containers,
+        Section::Identities,
+        Section::Communications,
+        Section::Guardian,
+        Section::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Home => "Inicio",
+            Section::Encrypt => "Cifrar",
+            Section::Decrypt => "Descifrar",
+            Section::Containers => "Contenedores",
+            Section::Identities => "Identidades",
+            Section::Communications => "Comunicaciones",
+            Section::Guardian => "Guardian",
+            Section::Settings => "Configuración",
+        }
+    }
+
+    /// Atajo de teclado: Ctrl + número.
+    pub fn number(self) -> usize {
+        Section::ALL.iter().position(|s| *s == self).unwrap_or(0) + 1
+    }
+}
+
+/// Disponibilidad de una sección para un rol (ADR-0013). La interfaz solo
+/// la usa para no ofrecer lo que el núcleo rechazaría; el núcleo vuelve a
+/// comprobar cada operación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    /// Se puede consultar, pero no modificar.
+    ReadOnly,
+    /// El rol no puede usarla.
+    NotForRole,
+    /// Pertenece a una fase futura del plan: no se simula.
+    Future(&'static str),
+}
+
+pub fn availability(section: Section, role: Role) -> Availability {
+    match section {
+        Section::Communications => Availability::Future("Fase 3"),
+        Section::Encrypt | Section::Decrypt if !role.has_key_access() => Availability::NotForRole,
+        Section::Identities => match role {
+            Role::Admin => Availability::Available,
+            Role::User => Availability::ReadOnly,
+            _ => Availability::NotForRole,
+        },
+        _ => Availability::Available,
+    }
+}
+
+// ---------------------------------------------------------------- mensajes
+
+/// Operación en la que se produjo un error (cambia lo que se garantiza).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Encrypt,
+    Decrypt,
+    Verify,
+    Other,
+}
+
+/// Mensaje breve y orientado a la acción (especificación § 11). Nunca incluye
+/// secretos: parte de los mensajes tipados del núcleo, que ya no los llevan.
+pub fn friendly_error(op: Op, e: &Error) -> String {
+    let base = match e {
+        Error::AuthenticationFailed => "Credencial incorrecta.".to_owned(),
+        Error::Locked { retry_after_secs } => format!(
+            "Acceso bloqueado temporalmente por intentos fallidos. Espera {retry_after_secs} s."
+        ),
+        Error::SessionLocked => "Sesión bloqueada. Vuelve a autenticarte.".to_owned(),
+        Error::NotRecipient => {
+            "Ninguna identidad propia activa puede abrir este contenedor.".to_owned()
+        }
+        Error::IntegrityFailure | Error::Malformed(_) => {
+            "No se ha podido verificar la integridad del contenedor: está alterado, truncado o dañado."
+                .to_owned()
+        }
+        Error::UnsupportedVersion { major, minor } => {
+            format!("La versión del contenedor (CRP {major}.{minor}) no es compatible.")
+        }
+        Error::UnsupportedSuite(_) => {
+            "El contenedor usa un algoritmo que esta versión no admite.".to_owned()
+        }
+        Error::UntrustedSignature(why) => format!("Autoría no garantizada: {why}."),
+        Error::Forbidden {
+            account,
+            role,
+            operation,
+        } => format!("Operación no autorizada: la cuenta «{account}» ({role}) no puede {operation}."),
+        Error::StaleRevocationList(why) => {
+            format!("La información de revocación está obsoleta: {why}.")
+        }
+        Error::IdentityRevoked(who) => format!("La identidad {who} está revocada."),
+        Error::OutputExists(_) => {
+            "El archivo de destino ya existe. Marca «Sobrescribir» o elige otro nombre.".to_owned()
+        }
+        other => {
+            let mut s = other.to_string();
+            if let Some(first) = s.get(..1) {
+                let up = first.to_uppercase();
+                s.replace_range(..1, &up);
+            }
+            if !s.ends_with('.') {
+                s.push('.');
+            }
+            s
+        }
+    };
+    match op {
+        Op::Encrypt => format!(
+            "{base} El archivo original no se ha modificado y no se ha escrito ningún contenedor."
+        ),
+        Op::Decrypt => format!("{base} No se ha escrito ningún archivo en claro."),
+        Op::Verify | Op::Other => base,
+    }
+}
+
+/// Versión de formato de un contenedor, legible.
+pub fn crp_version_text(info: &ContainerInfo) -> String {
+    format!(
+        "CRP {}.{} ({})",
+        info.version.0,
+        info.version.1,
+        if info.signed {
+            "con firma"
+        } else {
+            "sin firma"
+        }
+    )
+}
+
+/// Versión de formato que tendrá un contenedor nuevo.
+pub fn crp_output_version(signed: bool) -> &'static str {
+    if signed {
+        "CRP 0.2 (con firma del remitente)"
+    } else {
+        "CRP 0.1 (sin firma)"
+    }
+}
+
+/// ¿Hay otra identidad con el mismo nombre (sin distinguir mayúsculas ni
+/// espacios)? Ayuda a no confundir destinatarios (especificación § 6).
+pub fn has_namesake(all: &[IdentitySummary], who: &IdentitySummary) -> bool {
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let n = norm(&who.name);
+    all.iter()
+        .any(|o| o.fingerprint != who.fingerprint && norm(&o.name) == n)
 }
 
 /// ¿Alguna identidad propia activa figura entre los destinatarios?
@@ -182,6 +359,58 @@ mod tests {
             seconds_to_autolock(100, 100 + INACTIVITY_TIMEOUT_SECS + 5),
             0
         );
+    }
+
+    #[test]
+    fn sections_by_role() {
+        use Availability::*;
+        for s in Section::ALL {
+            assert_eq!(Section::ALL[s.number() - 1], s);
+        }
+        assert_eq!(
+            availability(Section::Communications, Role::Admin),
+            Future("Fase 3")
+        );
+        assert_eq!(availability(Section::Encrypt, Role::Operator), NotForRole);
+        assert_eq!(availability(Section::Encrypt, Role::User), Available);
+        assert_eq!(availability(Section::Identities, Role::User), ReadOnly);
+        assert_eq!(
+            availability(Section::Identities, Role::Operator),
+            NotForRole
+        );
+        assert_eq!(availability(Section::Guardian, Role::Operator), Available);
+        assert_eq!(availability(Section::Containers, Role::Operator), Available);
+    }
+
+    #[test]
+    fn error_messages() {
+        let m = friendly_error(Op::Decrypt, &Error::IntegrityFailure);
+        assert!(
+            m.contains("integridad") && m.contains("ningún archivo en claro"),
+            "{m}"
+        );
+        let m = friendly_error(Op::Encrypt, &Error::AuthenticationFailed);
+        assert!(
+            m.starts_with("Credencial incorrecta.") && m.contains("original no se ha modificado")
+        );
+        let m = friendly_error(
+            Op::Verify,
+            &Error::UnsupportedVersion { major: 9, minor: 1 },
+        );
+        assert_eq!(m, "La versión del contenedor (CRP 9.1) no es compatible.");
+        let m = friendly_error(Op::Other, &Error::Policy("algo pasó".into()));
+        assert!(m.starts_with('O') && m.ends_with('.'), "{m}");
+    }
+
+    #[test]
+    fn namesakes() {
+        let all = vec![
+            id(1, "Luis  Pérez", false, true),
+            id(2, "luis pérez", false, true),
+            id(3, "Ana", true, true),
+        ];
+        assert!(has_namesake(&all, &all[0]));
+        assert!(!has_namesake(&all, &all[2]));
     }
 
     #[test]

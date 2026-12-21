@@ -1,0 +1,229 @@
+# CRYPTON — Especificación de la interfaz de usuario (UI/UX)
+
+Estado: **implementada en `apps/crypton-desktop`** (etapa 2). Este documento recoge el escrito de
+diseño del autor, adaptado a lo que el código hace hoy. Cada apartado separa lo **actual** de lo
+**futuro**; nada futuro aparece en la interfaz como si funcionara.
+
+Código: `apps/crypton-desktop/src/theme.rs` (identidad visual y componentes),
+`src/app.rs` (estado, barra lateral, cabecera, pie, teclado, arrastrar archivos),
+`src/app/*.rs` (una sección por archivo) y `src/logic.rs` (reglas comprobables sin ventana).
+
+---
+
+## 1. Principios de diseño
+
+1. **Herramienta de ingeniería sobria.** Sin estética «hacker», sin escudos ni candados
+   luminosos y sin animaciones decorativas (las animaciones de egui están desactivadas).
+2. **No prometer más de lo comprobado.** No hay un indicador único de «sistema seguro». Cada
+   componente (sistema, sesión, identidad, integridad, servicios) tiene su propio estado.
+3. **Sin funciones inventadas.** Lo que no existe (Comunicaciones, asistente con IA) se
+   rotula como futuro y no tiene botones operativos.
+4. **Prototipo de aprendizaje.** El pie lo recuerda siempre: no es un producto certificado ni
+   homologado.
+5. **La interfaz no decide la seguridad.** Solo evita errores del usuario (RNF-14); el núcleo
+   vuelve a autorizar y verificar cada operación.
+
+## 2. Paleta y tipografía
+
+| Uso | Color | Hex |
+| --- | --- | --- |
+| Barra lateral, títulos | Azul marino | `#14284B` |
+| Acción principal, sección activa | Verde azulado | `#1B8A8F` |
+| Fondo | Blanco cálido | `#F4F5F2` |
+| Bordes, separadores | Gris neutro | `#D9DEE5` |
+| Texto | Gris oscuro | `#303844` |
+
+Colores funcionales, siempre con **símbolo y texto** (no dependen solo del color):
+
+| Significado | Símbolo | Color |
+| --- | --- | --- |
+| Completado o verificado | ✔ | verde `#2E7D32` |
+| Aviso | ⚠ | ámbar `#A86200` |
+| Error, bloqueo o crítico | ✖ | rojo `#B71C1C` |
+| Información | ℹ | azul `#1F5FA8` |
+
+Tipografía: la sans-serif de egui (Ubuntu-Light / Noto) a 14 px; títulos a 20 px; huellas y
+rutas en monoespaciada. Bordes de 1 px y esquinas de 3–4 px, espaciado uniforme. El tamaño del
+texto se puede ampliar en Configuración (100 %, 115 %, 130 %).
+
+## 3. Navegación
+
+Barra lateral fija a la izquierda (azul marino) con las secciones numeradas; la activa en
+verde azulado. Cabecera con: nombre y versión, **estado de la sesión**, cuenta y rol,
+**integridad del software**, perfil, cuenta atrás del bloqueo automático y el botón
+**Bloquear sesión**. Pie con la operación en curso, el último mensaje (el historial al pasar
+el ratón) y el aviso de prototipo y de plataforma no declarada.
+
+Las secciones que el rol no puede usar **no se muestran** (ADR-0013):
+
+| Sección | Usuario | Administrador | Operador |
+| --- | --- | --- | --- |
+| Inicio | ✔ | ✔ | ✔ |
+| Cifrar / Descifrar | ✔ | ✔ | — |
+| Contenedores | ✔ | ✔ | ✔ (solo metadatos) |
+| Identidades | consulta | ✔ | — |
+| Comunicaciones | fase 3 | fase 3 | fase 3 |
+| Guardian | ✔ | ✔ | ✔ |
+| Configuración | ✔ | ✔ + cuentas, copias, revocación | ✔ |
+
+(Regla probada en `logic::tests::sections_by_role`.)
+
+## 4. Mapa de pantallas
+
+```
+Sin almacén ──► Crear almacén ──► (sesión activa) ──► Identidades
+Con almacén ──► Sesión bloqueada ──► Autenticando ──► Inicio
+Software del medio no íntegro ──► Pantalla de bloqueo + reparación
+Sesión activa:
+  1 Inicio  2 Cifrar  3 Descifrar  4 Contenedores  5 Identidades
+  6 Comunicaciones  7 Guardian  8 Configuración
+  Diálogos: Revocar, Renovar identidad, Reparar software, selector de archivos
+```
+
+## 5. Descripción por pantalla
+
+**Inicio.** Accesos directos «Cifrar un archivo» y «Descifrar un contenedor». Tarjetas
+separadas: *Sistema* (SO y arquitectura, perfil, local o medio portable, última
+comprobación), *Integridad del software* (íntegro y firmado / íntegro sin firma comprobada /
+no íntegro / instalación local sin manifiesto), *Sesión autenticada* (estado, cuenta, rol,
+segundo factor), *Identidad activa* (nombre, huella, confianza) y *Servicios* (disponibilidad
+de cada sección y frescura de la revocación).
+
+**Cifrar.** Asistente de cinco pasos (§ 6).
+
+**Descifrar.** Asistente de cinco pasos (§ 7).
+
+**Contenedores.** Abrir un `.crp` (o arrastrarlo) muestra solo **metadatos públicos**: formato
+y versión, compatibilidad, algoritmo, tamaño, bloque, cabecera y referencias de destinatarios
+(con su nombre si se conocen). Integridad: *Verificar integridad* (sin escribir nada; solo si
+eres destinatario). *Exportar copia…* copia el contenedor tal cual. En un medio portable lista
+`containers/` e *Importar al medio…* copia uno allí. Las copias comprueban antes la estructura
+CRP y nunca sobrescriben.
+
+**Identidades.** Separa conceptos: la *credencial* abre la cuenta; una *identidad* es un par de
+claves con nombre; la *clave pública* se comparte (*Exportar pública…*); la *clave privada*
+nunca se muestra; la *confianza* es el estado (activa, revocada, sustituida, avalada). Elegir
+la *identidad activa* (la que firma por defecto). Administrador: aprovisionar, importar
+contactos, *Renovar…* (rotación, CU-15), *Certificado…*, *Revocar…* y eliminar contactos.
+Las huellas completas se muestran y los nombres repetidos se marcan.
+
+**Comunicaciones.** Solo informa de que es la fase 3 y de lo que incluirá. Sin botones.
+
+**Guardian.** *Estado de los componentes* (software, sesión, almacén, revocación,
+plataforma); *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones* generadas por
+**reglas fijas** (se indica que no son IA); *Alertas de esta sesión*; *Recuperación
+controlada*: reparar el software del medio desde su copia firmada (verifica la firma antes,
+con confirmación), aplicar listas de revocación, ir a copias de seguridad.
+
+**Configuración.** Preferencias (tamaño del texto, perfil, almacén, bloqueo, atajos);
+credencial; archivo de clave (segundo factor); para el administrador: copias de seguridad
+(guardar y comprobar), cuentas y roles, revocación (antigüedad, acción, autoridades, emitir
+lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
+
+## 6. Flujo de cifrado
+
+1. **Archivo**: seleccionar o arrastrar; se muestran nombre, tamaño y ubicación; se puede
+   cambiar. No se cifra nada todavía.
+2. **Destinatarios**: lista con tipo, huella corta y confianza; las revocadas no se pueden
+   marcar; buscador por nombre o huella; aviso de nombres repetidos. Errores (ninguno, alguno
+   revocado) impiden seguir; avisos (no te incluyes, nombres repetidos) se muestran.
+3. **Revisión**: archivo, destinatarios, identidad emisora (o sin firma, explicando qué
+   implica), formato de salida (CRP 0.1 / 0.2) y destino; sobrescribir es explícito. Si hay
+   avisos, hay que marcar «He revisado los avisos».
+4. **Autorizar y cifrar**: usa la sesión activa; el núcleo comprueba credencial y rol. Se
+   indica que no se puede cancelar a mitad y que no queda contenedor parcial (la API escribe
+   en un temporal y renombra al final; no expone cancelación).
+5. **Resultado**: solo cuando el contenedor está escrito completo: ruta, tamaños, bloques,
+   destinatarios, firma, SHA-256 y avisos; *Verificar el contenedor* si eres destinatario.
+
+## 7. Flujo de descifrado
+
+1. **Contenedor**: seleccionar o arrastrar.
+2. **Verificación**: se leen estructura y versión (metadatos públicos) y se identifica si una
+   identidad propia activa es destinataria («Identidad no autorizada» si no). *Verificar
+   autenticidad* comprueba todo el contenedor y la firma sin escribir nada.
+3. **Destino**: autoría verificada y avisos; elegir dónde guardar.
+4. **Descifrar**: *Autorizar y descifrar*; el núcleo verifica cada bloque.
+5. **Resultado**: archivo, tamaño, identidad receptora y autoría.
+
+Si algo falla en cualquier paso, el mensaje dice **«No se ha escrito ningún archivo en
+claro»**: el núcleo nunca entrega texto en claro sin verificar (RNF-05).
+
+## 8. Estados de sesión
+
+| Estado | Cuándo | Qué se ve |
+| --- | --- | --- |
+| Bloqueada | Al abrir, al pulsar *Bloquear sesión* / Ctrl+L, tras 5 min sin actividad | Solo la pantalla de autenticación |
+| Autenticando | Mientras se comprueba la credencial | Indicador de progreso |
+| Activa | Credencial válida | Barra lateral y secciones del rol |
+| Ejecutando operación | Hay una operación en curso | Indicador en cabecera y pie; acciones deshabilitadas |
+| Bloqueo temporal | Demasiados intentos fallidos | Cuenta atrás |
+| Error seguro | La credencial de la sesión deja de valer durante una operación | Sesión bloqueada con explicación |
+
+Al bloquear se borran credenciales escritas, resultados, verificaciones, metadatos
+inspeccionados, diagnósticos y diálogos abiertos; las rutas elegidas se conservan.
+
+## 9. Mensajes, errores y confirmaciones
+
+Mensajes breves y orientados a la acción (`logic::friendly_error`, probado en
+`logic::tests::error_messages`). Ejemplos:
+
+* «Archivo cifrado. El contenedor se escribió completo.»
+* «No se ha podido verificar la integridad del contenedor: está alterado, truncado o dañado.
+  No se ha escrito ningún archivo en claro.»
+* «Identidad no autorizada: ninguna identidad propia activa figura entre los destinatarios.»
+* «Sesión bloqueada.»
+* «La versión del contenedor (CRP x.y) no es compatible.»
+* «Credencial incorrecta. El archivo original no se ha modificado y no se ha escrito ningún
+  contenedor.»
+
+Confirmaciones: revocar exige escribir el nombre; renovar y reparar abren un diálogo con lo
+que va a pasar; eliminar una cuenta exige doble clic; sobrescribir se marca explícitamente.
+
+## 10. Componentes reutilizables (`theme.rs`)
+
+`screen_title`, `card` (panel con título), `notice` (caja de estado con símbolo), `badge`
+(etiqueta corta de estado), `kv` / `kv_grid` (filas etiqueta–valor), `primary` y `danger`
+(botones), `stepper` (pasos del asistente), `password_field`, `hint`, `path_label`. Las
+pantallas solo combinan estos componentes; la futura interfaz *Portable* puede reutilizarlos
+porque no dependen del estado de la aplicación.
+
+## 11. Accesibilidad
+
+* Estados con símbolo y texto, no solo color; contraste de texto oscuro sobre fondo claro.
+* Teclado: Ctrl+1…Ctrl+8 (secciones), Ctrl+L (bloquear), Esc (cerrar diálogo), Tab y
+  Mayús+Tab (recorrer controles), Intro y Espacio (activar); Intro desbloquea.
+* Tamaño de texto ampliable; textos de ayuda al pasar el ratón; jerarquía estable (las
+  secciones no cambian de sitio).
+* egui expone el árbol de accesibilidad (AccessKit) a los lectores de pantalla.
+
+## 12. Actual frente a futuro
+
+| Elemento | Estado |
+| --- | --- |
+| Inicio, Cifrar, Descifrar, Contenedores, Identidades, Guardian, Configuración | Actual |
+| Arrastrar archivos, atajos, tamaño de texto | Actual |
+| Cancelar una operación a mitad | Futuro: la API no lo expone |
+| Restaurar copia desde la interfaz | Futuro: hoy con la CLI (`crypton restore`) |
+| Comunicaciones | Futuro (fase 3) |
+| Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
+| Interfaz Portable separada | Futuro: hoy la misma app detecta el medio |
+| Tema oscuro | No previsto |
+
+## 13. Arquitectura de la interfaz
+
+```
+crypton-desktop
+ ├─ theme.rs     identidad visual y componentes (sin estado)
+ ├─ logic.rs     reglas de presentación comprobables (secciones por rol, mensajes, avisos)
+ ├─ app.rs       estado, armazón, teclado, arrastrar, despacho de resultados
+ ├─ app/*.rs     una sección por archivo
+ └─ worker.rs    hilo que llama a crypton-api (Job → Outcome)
+        │
+        ▼
+   crypton-api  (única dependencia de CRYPTON; regla comprobada en
+                 crates/crypton-testkit/tests/architecture.rs)
+```
+
+La interfaz no contiene criptografía ni toca claves: recoge datos, lanza trabajos al hilo y
+muestra resultados (RF-19).

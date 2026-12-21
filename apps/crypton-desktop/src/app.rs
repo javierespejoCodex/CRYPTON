@@ -1,37 +1,37 @@
-//! Vista de la aplicación de escritorio.
+//! Vista de la aplicación de escritorio (especificación de interfaz,
+//! `docs/ui/README.md`).
 //!
 //! La interfaz solo recoge datos, llama a la API mediante el trabajador y
-//! muestra resultados (RF-19): no contiene lógica criptográfica.
+//! muestra resultados (RF-19): no contiene lógica criptográfica ni maneja
+//! claves. Este módulo guarda el estado y dibuja el armazón (barra lateral,
+//! cabecera y pie); cada sección está en su submódulo.
+
+mod containers;
+mod decrypt;
+mod dialogs;
+mod encrypt;
+mod guardian;
+mod home;
+mod identities;
+mod session;
+mod settings;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crypton_api::portable::{self, InstallMode, MediumReport, SignatureCheck, Startup};
+use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
-    now_unix, AccountSummary, Credential, DiagnosticReport, Error, Fingerprint, IdentitySummary,
-    InspectReport, PlatformInfo, Profile, RevocationFreshness, RevocationReason, RevocationStatus,
-    Role, Session, SessionState, SignatureStatus, StaleAction, TrustState, DAY_SECS,
-    MIN_CREDENTIAL_LEN,
+    now_unix, AccountSummary, Credential, DecryptReport, DiagnosticReport, EncryptReport,
+    Fingerprint, IdentitySummary, InspectReport, PlatformInfo, Profile, RevocationReason,
+    RevocationStatus, Role, Session, SessionState, StaleAction, VerifyReport,
 };
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
 
-use crate::logic::{self, INACTIVITY_TIMEOUT_SECS};
+use crate::logic::{self, Availability, Op, Section, INACTIVITY_TIMEOUT_SECS};
+use crate::theme::{self, Level};
 use crate::worker::{Done, Job, Outcome, Worker};
-
-const WARN: Color32 = Color32::from_rgb(0xB0, 0x6A, 0x00);
-const ERR: Color32 = Color32::from_rgb(0xC0, 0x30, 0x30);
-const OK: Color32 = Color32::from_rgb(0x1E, 0x8C, 0x4E);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Encrypt,
-    Decrypt,
-    Identities,
-    Backup,
-    Admin,
-}
 
 /// Para qué se abrió el diálogo de archivos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,9 @@ enum Target {
     EncryptOutput,
     DecryptInput,
     DecryptOutput,
+    InspectContainer,
+    ImportToMedium,
+    ExportContainer,
     ImportContact,
     ImportRevocation,
     Export(Fingerprint),
@@ -56,35 +59,74 @@ enum Target {
     NewKeyFile,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Level {
-    Info,
-    Ok,
-    Warn,
-    Error,
+/// Pasos del asistente de cifrado (especificación § 6).
+mod enc_step {
+    pub const FILE: usize = 0;
+    pub const RECIPIENTS: usize = 1;
+    pub const REVIEW: usize = 2;
+    pub const RUNNING: usize = 3;
+    pub const RESULT: usize = 4;
+    pub const NAMES: [&str; 5] = [
+        "Archivo",
+        "Destinatarios",
+        "Revisión",
+        "Autorizar y cifrar",
+        "Resultado",
+    ];
+}
+
+/// Pasos del asistente de descifrado (especificación § 7).
+mod dec_step {
+    pub const SELECT: usize = 0;
+    pub const VERIFY: usize = 1;
+    pub const DESTINATION: usize = 2;
+    pub const RUNNING: usize = 3;
+    pub const RESULT: usize = 4;
+    pub const NAMES: [&str; 5] = [
+        "Contenedor",
+        "Verificación",
+        "Destino",
+        "Descifrar",
+        "Resultado",
+    ];
 }
 
 #[derive(Debug, Default)]
 struct EncryptForm {
+    step: usize,
     input: Option<PathBuf>,
+    input_size: Option<u64>,
     output: Option<PathBuf>,
     selected: BTreeSet<Fingerprint>,
+    filter: String,
     /// Identidad propia con la que firmar (CU-02); `None`: sin firma.
     sign_as: Option<Fingerprint>,
-    /// La firma se propone por defecto una sola vez; luego manda el usuario.
+    /// La firma toma la identidad activa una sola vez; luego manda el usuario.
     sign_defaulted: bool,
     overwrite: bool,
-    confirming: bool,
-    result: Option<String>,
+    /// Confirmación explícita de los avisos de la revisión.
+    ack_warnings: bool,
+    result: Option<EncryptReport>,
+    verify: Option<(Level, String)>,
+    error: Option<String>,
 }
 
 #[derive(Debug, Default)]
 struct DecryptForm {
+    step: usize,
     input: Option<PathBuf>,
     output: Option<PathBuf>,
     overwrite: bool,
-    inspect: Option<InspectReport>,
-    result: Option<(Level, String)>,
+    verified: Option<VerifyReport>,
+    result: Option<DecryptReport>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct ContainersForm {
+    path: Option<PathBuf>,
+    verify: Option<(Level, String)>,
+    error: Option<String>,
 }
 
 #[derive(Debug)]
@@ -94,7 +136,7 @@ struct RotateDialog {
     new_name: String,
 }
 
-/// Formulario de cambio de credencial y de comprobación de copias.
+/// Formularios de credencial, archivo de clave y copias.
 #[derive(Default)]
 struct KeysForm {
     current: String,
@@ -130,7 +172,7 @@ struct RevokeDialog {
     confirm_text: String,
 }
 
-/// Formulario de la pestaña Administración.
+/// Formularios de cuentas y política de revocación.
 struct AdminForm {
     new_name: String,
     new_role: Role,
@@ -178,6 +220,8 @@ pub struct CryptonApp {
     profile: Option<Profile>,
     init_profile: Profile,
     session: Session<Credential>,
+    /// La última sesión terminó por un fallo de autorización (estado seguro).
+    safe_error: bool,
     identities: Vec<IdentitySummary>,
     accounts: Vec<AccountSummary>,
     revocation: Option<RevocationStatus>,
@@ -185,23 +229,36 @@ pub struct CryptonApp {
     login_account: Option<String>,
     /// Archivo de clave elegido para desbloquear (segundo factor).
     login_key_file: Option<PathBuf>,
-    /// Comprobación del medio portable al arrancar (SC-02).
+    /// Comprobación del medio portable (SC-02).
     startup: Startup,
+    /// Última comprobación del sistema (integridad o diagnóstico).
+    last_check: Option<(u64, &'static str)>,
     /// Cuenta de la sesión activa y su rol.
     me: Option<AccountSummary>,
-    tab: Tab,
+    /// Identidad propia que firma por defecto («identidad activa»).
+    active_identity: Option<Fingerprint>,
+    section: Section,
+    /// Sección que lanzó la operación en curso (para mostrar su resultado).
+    origin: Option<Section>,
+    /// Metadatos públicos del último contenedor inspeccionado.
+    inspect: Option<(PathBuf, Result<InspectReport, String>)>,
+    pending_inspect: Option<PathBuf>,
 
     cred_input: String,
     cred_confirm: String,
     new_identity_name: String,
     enc: EncryptForm,
     dec: DecryptForm,
+    cont: ContainersForm,
     revoke: Option<RevokeDialog>,
     rotate: Option<RotateDialog>,
+    confirm_repair: bool,
     pending_rotate_name: String,
     keys: KeysForm,
     admin: AdminForm,
     diagnostic: Option<DiagnosticReport>,
+    zoom: f32,
+    theme_applied: bool,
 
     dialog: FileDialog,
     target: Option<Target>,
@@ -220,6 +277,8 @@ impl CryptonApp {
     pub fn new(home: PathBuf, init_profile: Profile, startup: Startup) -> Self {
         let (worker, open_error) = Worker::new(&home);
         let (has_keystore, identities, profile, view) = worker.snapshot();
+        let last_check = (!matches!(startup, Startup::NotPortable))
+            .then(|| (now_unix(), "integridad del software al arrancar"));
         let mut app = Self {
             home,
             platform: PlatformInfo::detect(),
@@ -228,25 +287,35 @@ impl CryptonApp {
             profile,
             init_profile,
             session: Session::new(INACTIVITY_TIMEOUT_SECS),
+            safe_error: false,
             identities,
             accounts: view.accounts,
             revocation: view.revocation,
             login_account: None,
             login_key_file: None,
             startup,
+            last_check,
             me: None,
-            tab: Tab::Encrypt,
+            active_identity: None,
+            section: Section::Home,
+            origin: None,
+            inspect: None,
+            pending_inspect: None,
             cred_input: String::new(),
             cred_confirm: String::new(),
             new_identity_name: String::new(),
             enc: EncryptForm::default(),
             dec: DecryptForm::default(),
+            cont: ContainersForm::default(),
             revoke: None,
             rotate: None,
+            confirm_repair: false,
             pending_rotate_name: String::new(),
             keys: KeysForm::default(),
             admin: AdminForm::default(),
             diagnostic: None,
+            zoom: 1.0,
+            theme_applied: false,
             dialog: FileDialog::new()
                 .labels(spanish_labels())
                 .id(egui::Id::unique("crypton-file-dialog")),
@@ -257,25 +326,11 @@ impl CryptonApp {
             app.push(Level::Error, format!("No se pudo abrir el almacén: {e}"));
         }
         if let Startup::Intact(r) = &app.startup {
-            let (level, msg) = match &r.signature {
-                SignatureCheck::Verified { key_id } => (
-                    Level::Ok,
-                    format!("Software del medio comprobado: íntegro y firmado (clave {key_id})."),
-                ),
-                _ => (
+            if !matches!(r.signature, SignatureCheck::Verified { .. }) {
+                app.push(
                     Level::Warn,
-                    "Software del medio íntegro, pero esta compilación no incluye la clave de publicación: su autenticidad no se ha comprobado.".to_owned(),
-                ),
-            };
-            let warnings: Vec<String> = r
-                .warnings
-                .iter()
-                .filter(|w| !w.contains("clave de publicación"))
-                .cloned()
-                .collect();
-            app.push(level, msg);
-            for w in warnings {
-                app.push(Level::Warn, w);
+                    "Software del medio íntegro, pero esta compilación no incluye la clave de publicación: su autenticidad no se ha comprobado.",
+                );
             }
         }
         app
@@ -284,13 +339,17 @@ impl CryptonApp {
     fn push(&mut self, level: Level, msg: impl Into<String>) {
         self.messages.push((level, msg.into()));
         let n = self.messages.len();
-        if n > 6 {
-            self.messages.drain(..n - 6);
+        if n > 8 {
+            self.messages.drain(..n - 8);
         }
     }
 
     fn active(&self) -> bool {
         matches!(self.session.state(), SessionState::Active { .. })
+    }
+
+    fn idle(&self) -> bool {
+        self.worker.busy().is_none()
     }
 
     fn role(&self) -> Option<Role> {
@@ -306,8 +365,31 @@ impl CryptonApp {
         self.role().is_some_and(Role::has_key_access)
     }
 
+    fn availability(&self, s: Section) -> Availability {
+        match self.role() {
+            Some(r) => logic::availability(s, r),
+            None => Availability::NotForRole,
+        }
+    }
+
     fn revocation_warning(&self) -> Option<String> {
         self.revocation.as_ref()?.warning(now_unix())
+    }
+
+    /// Identidades propias activas.
+    fn own_active(&self) -> Vec<&IdentitySummary> {
+        self.identities
+            .iter()
+            .filter(|i| i.local && i.trust.is_active())
+            .collect()
+    }
+
+    /// Identidad activa vigente: la elegida o, si no, la primera propia activa.
+    fn current_identity(&self) -> Option<&IdentitySummary> {
+        let own = self.own_active();
+        self.active_identity
+            .and_then(|fp| own.iter().find(|i| i.fingerprint == fp).copied())
+            .or_else(|| own.first().copied())
     }
 
     /// Credencial de la sesión activa, registrando actividad. `None` si la
@@ -321,6 +403,15 @@ impl CryptonApp {
         self.worker.submit(job, move || ctx.request_repaint());
     }
 
+    /// Lanza una operación cuyo resultado muestra la sección `from`.
+    fn submit_from(&mut self, ctx: &egui::Context, from: Section, job: Job) {
+        if let Job::Inspect { input } = &job {
+            self.pending_inspect = Some(input.clone());
+        }
+        self.origin = Some(from);
+        self.submit(ctx, job);
+    }
+
     fn open_dialog(&mut self, target: Target, save: bool) {
         self.target = Some(target);
         if save {
@@ -331,32 +422,42 @@ impl CryptonApp {
     }
 
     /// Al bloquear se descarta todo lo que pueda revelar contenido o
-    /// credenciales; las rutas elegidas se conservan.
+    /// credenciales (especificación § 8); las rutas elegidas se conservan.
     fn on_locked(&mut self, why: &str) {
         self.session.lock();
         clear(&mut self.cred_input);
         clear(&mut self.cred_confirm);
-        self.enc.confirming = false;
         self.enc.result = None;
-        self.dec.inspect = None;
+        self.enc.verify = None;
+        if self.enc.step > enc_step::REVIEW {
+            self.enc.step = enc_step::REVIEW;
+        }
+        self.dec.verified = None;
         self.dec.result = None;
+        if self.dec.step > dec_step::VERIFY {
+            self.dec.step = dec_step::SELECT;
+        }
+        self.inspect = None;
+        self.cont.verify = None;
         self.revoke = None;
         self.rotate = None;
+        self.confirm_repair = false;
         self.keys.clear();
         self.admin.clear();
         self.diagnostic = None;
         self.push(Level::Info, why);
     }
 
-    /// Tras autenticarse, la pestaña inicial depende del rol.
+    /// Tras autenticarse, la sección inicial es Inicio.
     fn start_session(&mut self, credential: Credential, me: AccountSummary, now: u64) {
         self.session.on_authenticated(credential, now);
-        let keys = me.role.has_key_access();
+        self.safe_error = false;
         self.me = Some(me);
-        if !keys {
-            self.tab = Tab::Admin;
-        } else if self.tab == Tab::Admin && !self.is_admin() {
-            self.tab = Tab::Encrypt;
+        if !matches!(
+            self.availability(self.section),
+            Availability::Available | Availability::ReadOnly
+        ) {
+            self.section = Section::Home;
         }
     }
 
@@ -367,14 +468,15 @@ impl CryptonApp {
         self.identities = done.identities;
         self.accounts = done.view.accounts;
         self.revocation = done.view.revocation;
+        let origin = self.origin.take();
         match done.result {
             Ok(Outcome::Initialized(c, me)) => {
                 self.start_session(c, me, now);
                 self.push(
                     Level::Ok,
-                    "Almacén creado. Crea ahora tu identidad en la pestaña Identidades.",
+                    "Almacén creado. Aprovisiona ahora tu identidad en Identidades.",
                 );
-                self.tab = Tab::Identities;
+                self.section = Section::Identities;
             }
             Ok(Outcome::CredentialChanged(c)) => {
                 // La sesión sigue activa, ahora con la credencial nueva.
@@ -389,13 +491,13 @@ impl CryptonApp {
                 if let Some(me) = self.me.as_mut() {
                     me.key_file = path.is_some();
                 }
-                self.keys.factor_credential.clear();
+                clear(&mut self.keys.factor_credential);
                 match path {
                     Some(p) => {
                         self.push(
                             Level::Ok,
                             format!(
-                                "Tu cuenta exige desde ahora el archivo de clave {}. Guárdalo fuera del medio y haz una copia. Las copias de seguridad anteriores no lo exigen: haz una nueva.",
+                                "Tu cuenta exige desde ahora el archivo de clave {}. Guárdalo fuera del medio y haz una copia; las copias de seguridad anteriores no lo exigen.",
                                 p.display()
                             ),
                         );
@@ -405,7 +507,7 @@ impl CryptonApp {
                 }
             }
             Ok(Outcome::Unlocked(c, me)) => {
-                let m = format!("Sesión desbloqueada: «{}» ({}).", me.name, me.role);
+                let m = format!("Sesión iniciada: «{}» ({}).", me.name, me.role);
                 self.start_session(c, me, now);
                 self.push(Level::Ok, m);
             }
@@ -417,8 +519,9 @@ impl CryptonApp {
                 };
                 self.push(
                     level,
-                    format!("Diagnóstico: {} problemas.", r.findings.len()),
+                    format!("Diagnóstico completado: {} hallazgos.", r.findings.len()),
                 );
+                self.last_check = Some((now, "diagnóstico del almacén"));
                 self.diagnostic = Some(r);
             }
             Ok(Outcome::Message(m)) => {
@@ -426,96 +529,153 @@ impl CryptonApp {
                 self.push(Level::Ok, m);
             }
             Ok(Outcome::Encrypted(r)) => {
-                let to: Vec<String> = r.recipients.iter().map(|i| i.name.clone()).collect();
-                let signed = match &r.signed_by {
-                    Some(i) => format!("{} ({})", i.name, i.fingerprint.display_short()),
-                    None => "sin firma".into(),
-                };
-                self.enc.result = Some(format!(
-                    "Contenedor: {}\nHuella SHA-256: {}\n{} → {} en {} bloques\nDestinatarios: {}\nFirma: {signed}{}",
-                    r.output.display(),
-                    r.container_sha256,
-                    logic::human_bytes(r.plaintext_len),
-                    logic::human_bytes(r.container_len),
-                    r.blocks,
-                    to.join(", "),
-                    warnings_text(&r.warnings)
-                ));
-                self.push(Level::Ok, format!("Cifrado: {}", r.output.display()));
+                self.push(
+                    Level::Ok,
+                    format!("Archivo cifrado: {}", r.output.display()),
+                );
                 for w in &r.warnings {
-                    self.push(Level::Warn, format!("Aviso: {w}"));
+                    self.push(Level::Warn, w.clone());
                 }
+                self.enc.result = Some(r);
+                self.enc.error = None;
+                self.enc.step = enc_step::RESULT;
             }
             Ok(Outcome::Decrypted(r)) => {
-                let m = format!(
-                    "Verificado y descifrado en {} ({}, como «{}»).\nAutoría: {}.{}",
-                    r.output.display(),
-                    logic::human_bytes(r.plaintext_len),
-                    r.recipient.name,
-                    r.signature.describe(),
-                    warnings_text(&r.warnings)
-                );
-                let level = warn_if(signature_level(&r.signature), &r.warnings);
-                self.dec.result = Some((level, m.clone()));
-                self.push(level, m);
+                self.push(Level::Ok, "Contenedor verificado y descifrado.");
+                self.dec.result = Some(r);
+                self.dec.error = None;
+                self.dec.step = dec_step::RESULT;
             }
             Ok(Outcome::Verified(r)) => {
-                let m = format!(
-                    "Contenedor íntegro: {}, {} bloques, para «{}».\nAutoría: {}.{}",
-                    logic::human_bytes(r.plaintext_len),
-                    r.blocks,
+                let level = warn_if(signature_level(&r.signature), &r.warnings);
+                let text = format!(
+                    "Contenedor íntegro y auténtico, destinado a «{}». Autoría: {}.{}",
                     r.recipient.name,
                     r.signature.describe(),
                     warnings_text(&r.warnings)
                 );
-                let level = warn_if(signature_level(&r.signature), &r.warnings);
-                self.dec.result = Some((level, m.clone()));
-                self.push(level, m);
+                match origin {
+                    Some(Section::Decrypt) => {
+                        self.dec.error = None;
+                        self.dec.verified = Some(r);
+                        self.dec.step = dec_step::DESTINATION;
+                    }
+                    Some(Section::Encrypt) => self.enc.verify = Some((level, text)),
+                    _ => self.cont.verify = Some((level, text)),
+                }
+                self.push(level, "Contenedor verificado.");
             }
-            Ok(Outcome::Inspected(r)) => self.dec.inspect = Some(r),
+            Ok(Outcome::Inspected(r)) => {
+                if let Some(p) = self.pending_inspect.take() {
+                    self.inspect = Some((p, Ok(r)));
+                }
+            }
             Err(e) => {
                 if done.was_unlock {
                     self.session.on_auth_failed(&e, now);
                 } else if e.is_authentication() {
                     // La credencial de la sesión ya no sirve: estado seguro.
                     self.session.critical_failure();
+                    self.safe_error = true;
                 }
-                if e.is_integrity()
-                    || matches!(
-                        e,
-                        Error::NotRecipient
-                            | Error::UntrustedSignature(_)
-                            | Error::StaleRevocationList(_)
-                    )
-                {
-                    self.dec.result = Some((Level::Error, e.to_string()));
+                let op = match (origin, self.dec.step) {
+                    (Some(Section::Encrypt), _) if self.enc.step == enc_step::RUNNING => {
+                        Op::Encrypt
+                    }
+                    (Some(Section::Decrypt), s) if s == dec_step::RUNNING => Op::Decrypt,
+                    (Some(_), _) => Op::Verify,
+                    (None, _) => Op::Other,
+                };
+                let msg = logic::friendly_error(op, &e);
+                if let Some(p) = self.pending_inspect.take() {
+                    self.inspect = Some((p, Err(msg.clone())));
                 }
-                self.push(Level::Error, e.to_string());
+                match origin {
+                    Some(Section::Encrypt) => {
+                        if self.enc.step == enc_step::RUNNING {
+                            self.enc.step = enc_step::REVIEW;
+                            self.enc.error = Some(msg.clone());
+                        } else {
+                            self.enc.verify = Some((Level::Error, msg.clone()));
+                        }
+                    }
+                    Some(Section::Decrypt) => {
+                        if self.dec.step == dec_step::RUNNING {
+                            self.dec.step = dec_step::DESTINATION;
+                        }
+                        self.dec.error = Some(msg.clone());
+                    }
+                    Some(Section::Containers) => self.cont.error = Some(msg.clone()),
+                    _ => {}
+                }
+                self.push(Level::Error, msg);
             }
         }
     }
 
-    // ---------------------------------------------------------------- vistas
+    // ---------------------------------------------------------------- armazón
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
+    /// Estado de la sesión, diferenciado (especificación § 8).
+    fn session_status(&self) -> (Level, String) {
+        let busy = self.worker.busy();
+        match self.session.state() {
+            SessionState::Blocked { until } => (
+                Level::Error,
+                format!("Bloqueo temporal ({} s)", until.saturating_sub(now_unix())),
+            ),
+            _ if busy.is_some() && !self.active() => (Level::Info, "Autenticando…".into()),
+            SessionState::Active { .. } if busy.is_some() => {
+                (Level::Info, "Ejecutando operación".into())
+            }
+            SessionState::Active { .. } => (Level::Ok, "Activa".into()),
+            _ if self.safe_error => (Level::Error, "Error seguro: bloqueada".into()),
+            _ => (Level::Info, "Bloqueada".into()),
+        }
+    }
+
+    /// Estado de integridad del software, sin prometer más de lo comprobado.
+    fn integrity_status(&self) -> (Level, &'static str) {
+        match &self.startup {
+            Startup::NotPortable => (Level::Info, "Instalación local (sin manifiesto)"),
+            Startup::Intact(r) if matches!(r.signature, SignatureCheck::Verified { .. }) => {
+                (Level::Ok, "Íntegro y firmado")
+            }
+            Startup::Intact(_) => (Level::Warn, "Íntegro, firma sin comprobar"),
+            Startup::Blocked(_) => (Level::Error, "No íntegro"),
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading(RichText::new("CRYPTON").strong());
-            ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).weak());
-            if let Some(p) = self.profile {
-                ui.label(RichText::new(format!("perfil {p}")).weak());
-            }
-            if !matches!(self.startup, Startup::NotPortable) {
-                ui.label(RichText::new("medio portable").weak())
-                    .on_hover_text(self.home.display().to_string());
-            }
+            ui.label(
+                RichText::new("CRYPTON")
+                    .size(18.0)
+                    .strong()
+                    .color(theme::NAVY),
+            );
+            ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
+            ui.separator();
+            let (lvl, text) = self.session_status();
+            ui.label(RichText::new("Sesión").color(theme::MUTED));
+            theme::badge(ui, lvl, &text);
             if let (Some(me), true) = (&self.me, self.active()) {
-                ui.label(RichText::new(format!("cuenta «{}» ({})", me.name, me.role)).weak());
+                ui.label(RichText::new(format!("{} · {}", me.name, me.role)).color(theme::INK));
+            }
+            ui.separator();
+            let (lvl, text) = self.integrity_status();
+            ui.label(RichText::new("Software").color(theme::MUTED));
+            theme::badge(ui, lvl, text);
+            if let Some(p) = self.profile.or(Some(self.init_profile)) {
+                ui.separator();
+                ui.label(RichText::new(format!("Perfil {}", p.name())).color(theme::MUTED));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
                     if ui
-                        .button("🔒 Bloquear")
-                        .on_hover_text("Bloquea la sesión (CU-08)")
+                        .add(theme::primary("Bloquear sesión"))
+                        .on_hover_text(
+                            "Ctrl+L. Oculta la información y exige autenticarse de nuevo (CU-08)",
+                        )
                         .clicked()
                     {
                         self.on_locked("Sesión bloqueada.");
@@ -527,1331 +687,200 @@ impl CryptonApp {
                                 left / 60,
                                 left % 60
                             ))
-                            .weak(),
+                            .color(theme::MUTED),
                         );
                     }
                 }
             });
         });
-        // SC-04: advertencia permanente de equipo no confiable.
-        egui::Frame::new()
-            .fill(Color32::from_rgb(0xFF, 0xF3, 0xD6))
-            .inner_margin(6.0)
-            .corner_radius(4.0)
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(
-                        "⚠ Prototipo de investigación, no certificado. Úsalo solo en equipos de confianza: \
-                         un equipo comprometido puede capturar tu credencial y el contenido en claro.",
-                    )
-                    .color(Color32::from_rgb(0x6B, 0x45, 0x00)),
-                );
-                if !self.platform.declared {
-                    ui.label(
-                        RichText::new(format!(
-                            "Plataforma {} / {} no declarada: sin garantías.",
-                            self.platform.os, self.platform.arch
-                        ))
-                        .color(ERR),
-                    );
-                }
-            });
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(2.0);
-        if let Some(label) = self.worker.busy() {
-            ui.horizontal(|ui| {
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            if let Some(label) = self.worker.busy() {
                 ui.spinner();
                 ui.label(label);
-            });
-        }
-        for (level, msg) in self.messages.iter().rev().take(3) {
-            ui.label(RichText::new(msg).color(color(*level)));
-        }
+                ui.separator();
+            }
+            match self.messages.last() {
+                Some((level, msg)) => {
+                    ui.label(RichText::new(level.symbol()).color(level.color()).strong());
+                    ui.add(egui::Label::new(RichText::new(msg).color(theme::INK)).truncate())
+                        .on_hover_text(
+                            self.messages
+                                .iter()
+                                .rev()
+                                .map(|(l, m)| format!("{} {m}", l.symbol()))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
+                }
+                None => {
+                    ui.label(RichText::new("Sin mensajes").color(theme::MUTED));
+                }
+            }
+        });
+        // SC-04: aviso permanente; no se presenta como producto certificado.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(
+                    "⚠ Prototipo de aprendizaje, no certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro.",
+                )
+                .small()
+                .color(theme::WARN),
+            );
+            if !self.platform.declared {
+                ui.label(
+                    RichText::new(format!(
+                        "Plataforma {} / {} no declarada: sin garantías.",
+                        self.platform.os, self.platform.arch
+                    ))
+                    .small()
+                    .color(theme::ERR),
+                );
+            }
+        });
         ui.add_space(2.0);
     }
 
-    fn init_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Crear almacén de claves");
-        ui.label(format!("Directorio de datos: {}", self.home.display()));
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Perfil:");
-            for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
-                ui.radio_value(&mut self.init_profile, p, p.name());
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(10.0);
+        for s in Section::ALL {
+            let avail = self.availability(s);
+            if avail == Availability::NotForRole {
+                continue;
             }
-        });
-        ui.label(
-            RichText::new("El perfil fija el coste de Argon2id y el tamaño de bloque (provisional, D-09/D-10).")
-                .weak(),
-        );
-        ui.add_space(8.0);
-        password_field(
-            ui,
-            &mut self.cred_input,
-            &format!("Nueva credencial (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
-        );
-        password_field(ui, &mut self.cred_confirm, "Repite la credencial");
-        let long_enough = self.cred_input.chars().count() >= MIN_CREDENTIAL_LEN;
-        let same = self.cred_input == self.cred_confirm;
-        if !self.cred_confirm.is_empty() && !same {
-            ui.colored_label(ERR, "Las credenciales no coinciden.");
-        }
-        ui.label(
-            RichText::new("Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, no hay forma de recuperar las claves.")
-                .color(WARN),
-        );
-        let enabled = long_enough && same && self.worker.busy().is_none();
-        if ui
-            .add_enabled(enabled, egui::Button::new("Crear almacén"))
-            .clicked()
-        {
-            let credential = Credential::new(std::mem::take(&mut self.cred_input));
-            clear(&mut self.cred_confirm);
-            let job = Job::Init {
-                home: self.home.clone(),
-                profile: self.init_profile,
-                credential,
+            let selected = self.section == s;
+            let (fg, note) = match avail {
+                Availability::Future(phase) => (theme::GREY.gamma_multiply(0.7), Some(phase)),
+                _ if selected => (theme::WHITE, None),
+                _ => (theme::GREY, None),
             };
-            self.submit(ui.ctx(), job);
-        }
-    }
-
-    fn unlock_screen(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(40.0);
-        ui.vertical_centered(|ui| {
-            ui.heading("🔒 Sesión bloqueada");
-            ui.label(format!("Almacén: {}", self.home.display()));
-            ui.add_space(12.0);
-            if let SessionState::Blocked { until } = self.session.state() {
-                let left = until.saturating_sub(now_unix());
-                ui.colored_label(
-                    ERR,
-                    format!("Demasiados intentos fallidos. Espera {left} s."),
-                );
-                return;
+            let mut text = RichText::new(format!("{}  {}", s.number(), s.label()))
+                .size(15.0)
+                .color(fg);
+            if selected {
+                text = text.strong();
             }
-            // Con varias cuentas hay que elegir con cuál se entra (CU-07).
-            let several = self.accounts.len() > 1;
-            if several {
-                let shown = self
-                    .login_account
-                    .clone()
-                    .unwrap_or_else(|| "Elige tu cuenta".into());
-                egui::ComboBox::from_id_salt("login-account")
-                    .selected_text(shown)
-                    .width(260.0)
-                    .show_ui(ui, |ui| {
-                        for a in &self.accounts {
-                            ui.selectable_value(
-                                &mut self.login_account,
-                                Some(a.name.clone()),
-                                format!("{} ({})", a.name, a.role),
-                            );
-                        }
-                    });
-            } else {
-                self.login_account = None;
-            }
-            // Segundo factor (D-03 A): solo si la cuenta elegida lo exige.
-            let chosen = match &self.login_account {
-                Some(n) => self.accounts.iter().find(|a| &a.name == n),
-                None if !several => self.accounts.first(),
-                None => None,
-            };
-            let needs_key_file = chosen.is_some_and(|a| a.key_file);
-            if needs_key_file {
-                ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
-                    let shown = self
-                        .login_key_file
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "sin elegir".into());
-                    ui.label(format!("Archivo de clave: {shown}"));
-                    if ui.button("Elegir…").clicked() {
-                        self.target = Some(Target::LoginKeyFile);
-                        self.dialog.pick_file();
-                    }
-                });
-            }
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.cred_input)
-                    .password(true)
-                    .hint_text("Credencial")
-                    .desired_width(260.0),
-            );
-            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let can = !self.cred_input.is_empty()
-                && self.worker.busy().is_none()
-                && (!several || self.login_account.is_some())
-                && (!needs_key_file || self.login_key_file.is_some());
-            if (ui
-                .add_enabled(can, egui::Button::new("Desbloquear"))
-                .clicked()
-                || enter)
-                && can
-            {
-                let credential = Credential::new(std::mem::take(&mut self.cred_input));
-                let account = self.login_account.clone();
-                let key_file = if needs_key_file {
-                    self.login_key_file.clone()
+            let button = egui::Button::new(text)
+                .fill(if selected {
+                    theme::TEAL
                 } else {
-                    None
-                };
-                self.submit(
-                    ui.ctx(),
-                    Job::Unlock {
-                        account,
-                        credential,
-                        key_file,
-                    },
-                );
-            }
-        });
-    }
-
-    fn encrypt_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Cifrar un archivo");
-        if let Some(w) = self.revocation_warning() {
-            let reject = self
-                .revocation
-                .as_ref()
-                .is_some_and(|r| r.on_stale == StaleAction::Reject);
-            ui.colored_label(
-                if reject { ERR } else { WARN },
-                format!(
-                    "⚠ {w}{}",
-                    if reject {
-                        " La política rechaza cifrar a contactos hasta entonces."
-                    } else {
-                        ""
-                    }
-                ),
-            );
-        }
-        ui.add_space(6.0);
-        if path_row(ui, "Archivo", self.enc.input.clone().as_ref(), "Elegir…") {
-            self.target = Some(Target::EncryptInput);
-            self.dialog.pick_file();
-        }
-        ui.add_space(6.0);
-        ui.label(RichText::new("Destinatarios").strong());
-        if self.identities.is_empty() {
-            ui.label(
-                "No hay identidades: crea la tuya o importa contactos en la pestaña Identidades.",
-            );
-        }
-        egui::Grid::new("recipients")
-            .striped(true)
-            .num_columns(4)
-            .show(ui, |ui| {
-                for id in &self.identities {
-                    let mut on = self.enc.selected.contains(&id.fingerprint);
-                    let enabled = id.trust.is_active();
-                    if ui
-                        .add_enabled(enabled, egui::Checkbox::new(&mut on, &id.name))
-                        .changed()
-                    {
-                        self.enc.confirming = false;
-                        if on {
-                            self.enc.selected.insert(id.fingerprint);
-                        } else {
-                            self.enc.selected.remove(&id.fingerprint);
-                        }
-                    }
-                    ui.label(if id.local { "propia" } else { "contacto" });
-                    ui.label(RichText::new(id.fingerprint.display_short()).monospace());
-                    ui.label(trust_text(&id.trust));
-                    ui.end_row();
-                }
-            });
-        // Quitar de la selección identidades que ya no existen o fueron revocadas.
-        let valid: BTreeSet<Fingerprint> = self
-            .identities
-            .iter()
-            .filter(|i| i.trust.is_active())
-            .map(|i| i.fingerprint)
-            .collect();
-        self.enc.selected.retain(|f| valid.contains(f));
-
-        // Firma (CU-02): por defecto, la primera identidad propia activa.
-        let signers: Vec<(Fingerprint, String)> = self
-            .identities
-            .iter()
-            .filter(|i| i.local && i.trust.is_active())
-            .map(|i| {
-                (
-                    i.fingerprint,
-                    format!("{} ({})", i.name, i.fingerprint.display_short()),
-                )
-            })
-            .collect();
-        if !self.enc.sign_defaulted && !signers.is_empty() {
-            self.enc.sign_as = Some(signers[0].0);
-            self.enc.sign_defaulted = true;
-        }
-        if let Some(fp) = self.enc.sign_as {
-            if !signers.iter().any(|(f, _)| *f == fp) {
-                self.enc.sign_as = None;
-            }
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Firmar como:");
-            let current = self
-                .enc
-                .sign_as
-                .and_then(|fp| signers.iter().find(|(f, _)| *f == fp))
-                .map(|(_, n)| n.clone())
-                .unwrap_or_else(|| "sin firma".into());
-            let before = self.enc.sign_as;
-            egui::ComboBox::from_id_salt("sign-as")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.enc.sign_as, None, "sin firma");
-                    for (fp, name) in &signers {
-                        ui.selectable_value(&mut self.enc.sign_as, Some(*fp), name);
-                    }
-                });
-            if self.enc.sign_as != before {
-                self.enc.confirming = false;
-            }
-        });
-        ui.label(
-            RichText::new(if self.enc.sign_as.is_some() {
-                "Los destinatarios podrán comprobar que lo enviaste tú. Solo ellos ven quién firma."
-            } else {
-                "Sin firma, los destinatarios no pueden saber quién creó el contenedor."
-            })
-            .small()
-            .weak(),
-        );
-
-        ui.add_space(6.0);
-        let out = self.enc.output.clone();
-        if path_row(ui, "Guardar como", out.as_ref(), "Cambiar…") {
-            self.target = Some(Target::EncryptOutput);
-            self.dialog.save_file();
-        }
-        ui.checkbox(&mut self.enc.overwrite, "Sobrescribir si ya existe");
-
-        let selected: Vec<Fingerprint> = self.enc.selected.iter().copied().collect();
-        let check = logic::check_recipients(&self.identities, &selected);
-        for e in &check.errors {
-            ui.colored_label(ERR, e);
-        }
-        for w in &check.warnings {
-            ui.colored_label(WARN, w);
-        }
-
-        let ready = self.enc.input.is_some()
-            && self.enc.output.is_some()
-            && check.can_encrypt()
-            && self.worker.busy().is_none();
-        ui.add_space(6.0);
-        if !self.enc.confirming {
-            if ui
-                .add_enabled(ready, egui::Button::new("Cifrar…"))
-                .clicked()
-            {
-                self.enc.confirming = true;
-                self.enc.result = None;
-            }
-        } else {
-            // RNF-14: resumen explícito antes de cifrar.
-            let names: Vec<String> = self
-                .identities
-                .iter()
-                .filter(|i| self.enc.selected.contains(&i.fingerprint))
-                .map(|i| format!("{} ({})", i.name, i.fingerprint.display_short()))
-                .collect();
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(RichText::new("Confirma la operación").strong());
-                if let Some(i) = &self.enc.input {
-                    ui.label(format!("Archivo: {}", i.display()));
-                }
-                ui.label(format!("Para: {}", names.join(", ")));
-                let signer = self
-                    .enc
-                    .sign_as
-                    .and_then(|fp| self.identities.iter().find(|i| i.fingerprint == fp))
-                    .map(|i| format!("{} ({})", i.name, i.fingerprint.display_short()))
-                    .unwrap_or_else(|| "sin firma".into());
-                ui.label(format!("Firma: {signer}"));
-                if let Some(o) = &self.enc.output {
-                    ui.label(format!("Salida: {}", o.display()));
-                }
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(ready, egui::Button::new("Confirmar y cifrar"))
-                        .clicked()
-                    {
-                        self.enc.confirming = false;
-                        if let (Some(credential), Some(input), Some(output)) = (
-                            self.session_credential(),
-                            self.enc.input.clone(),
-                            self.enc.output.clone(),
-                        ) {
-                            let job = Job::Encrypt {
-                                credential,
-                                input,
-                                output,
-                                recipients: selected.clone(),
-                                sign_as: self.enc.sign_as,
-                                overwrite: self.enc.overwrite,
-                            };
-                            self.submit(ui.ctx(), job);
-                        }
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        self.enc.confirming = false;
-                    }
-                });
-            });
-        }
-        if let Some(r) = &self.enc.result {
-            ui.add_space(6.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.colored_label(OK, "✔ Contenedor creado");
-                ui.add(egui::Label::new(RichText::new(r).monospace()).selectable(true));
-            });
-        }
-    }
-
-    fn decrypt_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Abrir un contenedor");
-        ui.add_space(6.0);
-        if path_row(ui, "Contenedor", self.dec.input.clone().as_ref(), "Elegir…") {
-            self.target = Some(Target::DecryptInput);
-            self.dialog.pick_file();
-        }
-
-        if let Some(r) = &self.dec.inspect {
-            ui.add_space(6.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(RichText::new("Metadatos públicos").strong());
-                ui.label(format!(
-                    "CRP {}.{} · {} · bloque {} · {}",
-                    r.info.version.0,
-                    r.info.version.1,
-                    r.info.suite_name.unwrap_or("suite desconocida"),
-                    logic::human_bytes(r.info.block_size as u64),
-                    logic::human_bytes(r.container_len),
-                ));
-                ui.label(if r.info.signed {
-                    "Firmado: el remitente solo se muestra al descifrar o verificar."
-                } else {
-                    "Sin firma."
-                });
-                ui.label(format!("Destinatarios: {}", r.recipients.len()));
-                for (key_ref, id) in &r.recipients {
-                    let who = match id {
-                        Some(i) => format!(
-                            "{} ({}, {})",
-                            i.name,
-                            if i.local { "propia" } else { "contacto" },
-                            i.trust
-                        ),
-                        None => "desconocido".into(),
-                    };
-                    ui.label(RichText::new(format!("  {}…  {who}", &key_ref[..16])).monospace());
-                }
-                match logic::openable_by_me(r) {
-                    Some(me) => ui.colored_label(OK, format!("Puedes abrirlo como «{}».", me.name)),
-                    None => ui.colored_label(
-                        ERR,
-                        "Ninguna identidad propia activa figura como destinataria.",
-                    ),
-                };
-                ui.label(
-                    RichText::new("La autenticidad solo se garantiza al verificar o descifrar.")
-                        .weak(),
-                );
-            });
-        }
-
-        ui.add_space(6.0);
-        let out = self.dec.output.clone();
-        if path_row(ui, "Guardar como", out.as_ref(), "Cambiar…") {
-            self.target = Some(Target::DecryptOutput);
-            self.dialog.save_file();
-        }
-        ui.checkbox(&mut self.dec.overwrite, "Sobrescribir si ya existe");
-
-        let idle = self.worker.busy().is_none();
-        ui.horizontal(|ui| {
-            let has_input = self.dec.input.is_some();
-            if ui
-                .add_enabled(has_input && idle, egui::Button::new("Verificar"))
-                .on_hover_text("Comprueba todo el contenedor sin escribir nada (CU-04)")
-                .clicked()
-            {
-                if let (Some(credential), Some(input)) =
-                    (self.session_credential(), self.dec.input.clone())
-                {
-                    self.dec.result = None;
-                    self.submit(ui.ctx(), Job::Verify { credential, input });
-                }
-            }
-            if ui
-                .add_enabled(
-                    has_input && self.dec.output.is_some() && idle,
-                    egui::Button::new("Descifrar"),
-                )
-                .on_hover_text("El archivo solo aparece si todo el contenedor es auténtico (CU-03)")
-                .clicked()
-            {
-                if let (Some(credential), Some(input), Some(output)) = (
-                    self.session_credential(),
-                    self.dec.input.clone(),
-                    self.dec.output.clone(),
-                ) {
-                    self.dec.result = None;
-                    let job = Job::Decrypt {
-                        credential,
-                        input,
-                        output,
-                        overwrite: self.dec.overwrite,
-                    };
-                    self.submit(ui.ctx(), job);
-                }
-            }
-        });
-        if let Some((level, msg)) = &self.dec.result {
-            ui.colored_label(color(*level), msg);
-        }
-    }
-
-    fn identities_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Identidades");
-        ui.add_space(6.0);
-        let admin = self.is_admin();
-        if !admin {
-            ui.label(
-                RichText::new(
-                    "Aprovisionar, revocar o rotar identidades e importar contactos es tarea del administrador.",
-                )
-                .weak(),
-            );
-        }
-        ui.add_enabled_ui(admin, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Nueva identidad propia:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_identity_name)
-                        .hint_text("Nombre")
-                        .desired_width(200.0),
-                );
-                let name = self.new_identity_name.trim().to_owned();
-                if ui
-                    .add_enabled(
-                        !name.is_empty() && self.worker.busy().is_none(),
-                        egui::Button::new("Crear"),
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(egui::Stroke::NONE)
+                .min_size(egui::vec2(ui.available_width(), 32.0));
+            let resp = ui.add(button).on_hover_text(match avail {
+                Availability::Future(phase) => {
+                    format!(
+                        "{phase} del plan: todavía no disponible. Ctrl+{}",
+                        s.number()
                     )
-                    .clicked()
-                {
-                    if let Some(credential) = self.session_credential() {
-                        self.submit(ui.ctx(), Job::CreateIdentity { credential, name });
-                    }
                 }
+                Availability::ReadOnly => format!("Solo consulta para tu rol. Ctrl+{}", s.number()),
+                _ => format!("Ctrl+{}", s.number()),
             });
-            if ui
-                .button("Importar contacto…")
-                .on_hover_text("Documento público (.cid.json) de otra persona")
-                .clicked()
-            {
-                self.open_dialog(Target::ImportContact, false);
-            }
-        });
-        if ui
-            .button("Importar revocación…")
-            .on_hover_text("Registro firmado por la identidad revocada; no exige autenticación")
-            .clicked()
-        {
-            self.open_dialog(Target::ImportRevocation, false);
-        }
-        ui.add_space(8.0);
-
-        let mut action: Option<(Target, bool)> = None;
-        let mut remove: Option<Fingerprint> = None;
-        let mut revoke: Option<RevokeDialog> = None;
-        let mut rotate: Option<RotateDialog> = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("identities")
-                .striped(true)
-                .num_columns(5)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.strong("Tipo");
-                    ui.strong("Nombre");
-                    ui.strong("Huella");
-                    ui.strong("Estado");
-                    ui.strong("");
-                    ui.end_row();
-                    for id in &self.identities {
-                        ui.label(if id.local { "propia" } else { "contacto" });
-                        ui.label(&id.name);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(id.fingerprint.to_hex()).monospace().small(),
-                            )
-                            .selectable(true),
-                        );
-                        ui.vertical(|ui| {
-                            ui.label(trust_text(&id.trust));
-                            if let Some(by) = &id.revoked_by {
-                                ui.label(RichText::new(revoked_by_text(by)).small().weak());
-                            }
-                            if let Some(next) = id.successor {
-                                ui.label(
-                                    RichText::new(format!("→ sustituida por {}", next.display_short()))
-                                        .small()
-                                        .weak(),
-                                );
-                            }
-                            if let Some(prev) = id.predecessor {
-                                ui.label(
-                                    RichText::new(format!("← sucesora de {} (avalada)", prev.display_short()))
-                                        .small()
-                                        .color(OK),
-                                );
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            if ui.small_button("Exportar…").clicked() {
-                                action = Some((Target::Export(id.fingerprint), true));
-                            }
-                            if admin
-                                && id.trust.is_active()
-                                && ui
-                                    .small_button("Revocar…")
-                                    .on_hover_text(if id.local {
-                                        "Revoca tu identidad con un registro firmado"
-                                    } else {
-                                        "Revoca el contacto por decisión del administrador"
-                                    })
-                                    .clicked()
-                            {
-                                revoke = Some(RevokeDialog {
-                                    fingerprint: id.fingerprint,
-                                    name: id.name.clone(),
-                                    local: id.local,
-                                    reason: RevocationReason::Compromised,
-                                    confirm_text: String::new(),
-                                });
-                            }
-                            if admin && id.local && id.trust.is_active() {
-                                if ui
-                                    .small_button("Rotar…")
-                                    .on_hover_text("Sustituirla por una identidad nueva (CU-15)")
-                                    .clicked()
-                                {
-                                    rotate = Some(RotateDialog {
-                                        fingerprint: id.fingerprint,
-                                        old_name: id.name.clone(),
-                                        new_name: id.name.clone(),
-                                    });
-                                }
-                                if ui
-                                    .small_button("Certificado…")
-                                    .on_hover_text(
-                                        "Certificado de revocación anticipado para guardar fuera del equipo",
-                                    )
-                                    .clicked()
-                                {
-                                    action = Some((Target::RevocationCert(id.fingerprint), true));
-                                }
-                            }
-                            if admin && !id.local && ui.small_button("Eliminar").clicked() {
-                                remove = Some(id.fingerprint);
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
-        });
-        if let Some((t, save)) = action {
-            self.open_dialog(t, save);
-        }
-        if let Some(fingerprint) = remove {
-            if let Some(credential) = self.session_credential() {
-                self.submit(
-                    ui.ctx(),
-                    Job::RemoveContact {
-                        credential,
-                        fingerprint,
-                    },
+            if let Some(phase) = note {
+                ui.label(
+                    RichText::new(format!("     {phase} · no disponible"))
+                        .small()
+                        .color(theme::GREY.gamma_multiply(0.6)),
                 );
             }
-        }
-        if revoke.is_some() {
-            self.revoke = revoke;
-        }
-        if rotate.is_some() {
-            self.rotate = rotate;
+            if resp.clicked() {
+                self.section = s;
+            }
         }
     }
 
-    fn backup_tab(&mut self, ui: &mut egui::Ui) {
-        let idle = self.worker.busy().is_none();
-        ui.heading("Credencial");
-        ui.label(format!(
-            "Cambia la credencial de tu cuenta «{}». Las demás cuentas, tus identidades y tus datos no cambian.",
-            self.me.as_ref().map(|m| m.name.as_str()).unwrap_or("?")
-        ));
-        password_field(ui, &mut self.keys.current, "Credencial actual");
-        password_field(
-            ui,
-            &mut self.keys.new,
-            &format!("Credencial nueva (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
-        );
-        password_field(ui, &mut self.keys.confirm, "Repite la credencial nueva");
-        let long_enough = self.keys.new.chars().count() >= MIN_CREDENTIAL_LEN;
-        let same = self.keys.new == self.keys.confirm;
-        if !self.keys.confirm.is_empty() && !same {
-            ui.colored_label(ERR, "Las credenciales nuevas no coinciden.");
-        }
-        let ready = idle && !self.keys.current.is_empty() && long_enough && same;
-        if ui
-            .add_enabled(ready, egui::Button::new("Cambiar credencial"))
-            .clicked()
-        {
-            let job = Job::ChangeCredential {
-                current: Credential::new(std::mem::take(&mut self.keys.current)),
-                new: Credential::new(std::mem::take(&mut self.keys.new)),
-            };
-            clear(&mut self.keys.confirm);
-            self.submit(ui.ctx(), job);
-        }
-        self.key_file_section(ui);
-        if !self.is_admin() {
+    /// Atajos de teclado (especificación § 12).
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if !self.active() {
             return;
         }
-        ui.add_space(16.0);
-        ui.separator();
-        ui.heading("Copia de seguridad");
-        ui.label(
-            "Guarda en un archivo el almacén completo: identidades, contactos y claves privadas. \
-             Las claves siguen selladas con tu credencial, así que la copia no sirve sin ella; \
-             guárdala igualmente en un lugar seguro y separado de la credencial.",
-        );
-        ui.add_space(8.0);
-        if ui
-            .add_enabled(
-                self.worker.busy().is_none(),
-                egui::Button::new("Guardar copia…"),
-            )
-            .clicked()
-        {
-            self.open_dialog(Target::Backup, true);
+        let lock = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
+        if ctx.input_mut(|i| i.consume_shortcut(&lock)) {
+            self.on_locked("Sesión bloqueada.");
+            return;
         }
-        ui.add_space(8.0);
-        ui.label("Comprobar una copia sin restaurarla:");
-        password_field(
-            ui,
-            &mut self.keys.backup_credential,
-            "Credencial de la copia (vacío: la actual)",
-        );
-        if ui
-            .add_enabled(idle, egui::Button::new("Comprobar copia…"))
-            .on_hover_text(
-                "Verifica que la copia se abre y que todas las claves se pueden desellar",
-            )
-            .clicked()
-        {
-            self.open_dialog(Target::VerifyBackup, false);
-        }
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new(
-                "Para restaurar una copia usa la CLI: crypton --home <carpeta> restore <copia>",
-            )
-            .weak(),
-        );
-    }
-
-    fn rotate_window(&mut self, ctx: &egui::Context) {
-        let Some(r) = &mut self.rotate else { return };
-        let mut close = false;
-        let mut confirm = false;
-        egui::Window::new("Rotar identidad")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(format!(
-                    "Se creará una identidad nueva y «{}» ({}) quedará sustituida.",
-                    r.old_name,
-                    r.fingerprint.display_short()
-                ));
-                ui.label(
-                    "La anterior seguirá descifrando lo que ya se te cifró, pero nadie podrá \
-                     cifrarle contenedores nuevos.",
-                );
-                ui.horizontal(|ui| {
-                    ui.label("Nombre de la nueva:");
-                    ui.text_edit_singleline(&mut r.new_name);
-                });
-                ui.label(
-                    RichText::new(
-                        "Después elige una carpeta: se guardarán allí el documento público nuevo y \
-                         el registro de revocación firmado, para enviarlos a tus contactos.",
-                    )
-                    .weak(),
-                );
-                ui.horizontal(|ui| {
-                    let ok = !r.new_name.trim().is_empty();
-                    if ui
-                        .add_enabled(ok, egui::Button::new("Elegir carpeta y rotar…"))
-                        .clicked()
-                    {
-                        confirm = true;
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if confirm {
-            let fp = r.fingerprint;
-            self.pending_rotate_name = r.new_name.trim().to_owned();
-            self.rotate = None;
-            self.target = Some(Target::RotateDir(fp));
-            self.dialog.pick_directory();
-        } else if close {
-            self.rotate = None;
-        }
-    }
-
-    fn revoke_window(&mut self, ctx: &egui::Context) {
-        let Some(r) = &mut self.revoke else { return };
-        let mut close = false;
-        let mut confirm = false;
-        let title = if r.local {
-            "Revocar identidad"
-        } else {
-            "Revocar contacto"
-        };
-        egui::Window::new(title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(format!("Identidad: «{}» ({})", r.name, r.fingerprint.display_short()));
-                ui.colored_label(
-                    ERR,
-                    if r.local {
-                        "La revocación es irreversible: la identidad dejará de poder cifrar y descifrar."
-                    } else {
-                        "La revocación es irreversible: no podrás cifrarle ni confiar en su firma. Para que otras instalaciones la apliquen, emite después una lista de revocación."
-                    },
-                );
-                let reasons: &[RevocationReason] = if r.local {
-                    &[RevocationReason::Compromised, RevocationReason::Superseded, RevocationReason::Retired]
-                } else {
-                    &[RevocationReason::Compromised, RevocationReason::Retired]
-                };
-                egui::ComboBox::from_label("Motivo")
-                    .selected_text(r.reason.to_string())
-                    .show_ui(ui, |ui| {
-                        for reason in reasons {
-                            ui.selectable_value(&mut r.reason, *reason, reason.to_string());
-                        }
-                    });
-                ui.label(format!("Escribe «{}» para confirmar:", r.name));
-                ui.text_edit_singleline(&mut r.confirm_text);
-                ui.horizontal(|ui| {
-                    let ok = r.confirm_text == r.name;
-                    let label = if r.local { "Revocar y guardar registro…" } else { "Revocar contacto" };
-                    if ui.add_enabled(ok, egui::Button::new(label)).clicked() {
-                        confirm = true;
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if confirm {
-            let (fp, reason, local) = (r.fingerprint, r.reason, r.local);
-            self.revoke = None;
-            if local {
-                self.open_dialog(Target::RevokeRecord(fp, reason), true);
-            } else if let Some(credential) = self.session_credential() {
-                self.submit(
-                    ctx,
-                    Job::RevokeContact {
-                        credential,
-                        fingerprint: fp,
-                        reason,
-                    },
-                );
-            }
-        } else if close {
-            self.revoke = None;
-        }
-    }
-
-    /// Pestaña Administración: revocación (ST-14), cuentas y diagnóstico.
-    fn admin_tab(&mut self, ui: &mut egui::Ui) {
-        let idle = self.worker.busy().is_none();
-        let admin = self.is_admin();
-
-        ui.heading("Revocación");
-        if let Some(st) = self.revocation.clone() {
-            let (level, text) = freshness_text(&st);
-            ui.colored_label(color(level), text);
-            ui.label(format!(
-                "Antigüedad máxima: {} días{} · si se supera: {}",
-                st.max_age_secs / DAY_SECS,
-                if st.max_age_from_profile {
-                    " (la del perfil)"
-                } else {
-                    ""
-                },
-                st.on_stale
-            ));
-            let mut remove: Option<Fingerprint> = None;
-            egui::Grid::new("authorities")
-                .striped(true)
-                .num_columns(3)
-                .show(ui, |ui| {
-                    for a in &st.authorities {
-                        let name = a
-                            .identity
-                            .as_ref()
-                            .map(|i| format!("{} [{}]", i.name, i.trust))
-                            .unwrap_or_else(|| "(desconocida)".into());
-                        ui.label(format!("{name} {}", a.fingerprint.display_short()));
-                        ui.label(match (a.last_sequence, a.last_issued_unix) {
-                            (Some(s), Some(t)) => format!(
-                                "lista n.º {s}, hace {} días",
-                                now_unix().saturating_sub(t) / DAY_SECS
-                            ),
-                            _ => "sin listas aplicadas".into(),
-                        });
-                        if admin && ui.small_button("Quitar").clicked() {
-                            remove = Some(a.fingerprint);
-                        }
-                        ui.end_row();
-                    }
-                });
-            if let (Some(fingerprint), Some(credential)) = (remove, self.session_credential()) {
-                self.submit(
-                    ui.ctx(),
-                    Job::RemoveAuthority {
-                        credential,
-                        fingerprint,
-                    },
-                );
-            }
-        }
-        if ui
-            .add_enabled(idle, egui::Button::new("Aplicar lista de revocación…"))
-            .on_hover_text("Lista firmada por una autoridad; no exige autenticación")
-            .clicked()
-        {
-            self.open_dialog(Target::ImportList, false);
-        }
-
-        if admin {
-            ui.add_space(8.0);
-            // Política.
-            ui.horizontal(|ui| {
-                ui.label("Antigüedad máxima (días):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.admin.max_age_days)
-                        .hint_text("p. ej. 7")
-                        .desired_width(60.0),
-                );
-                let days = self.admin.max_age_days.trim().parse::<u64>().ok();
-                if ui
-                    .add_enabled(
-                        idle && days.is_some_and(|d| d > 0),
-                        egui::Button::new("Fijar"),
-                    )
-                    .clicked()
-                {
-                    if let Some(credential) = self.session_credential() {
-                        self.submit(
-                            ui.ctx(),
-                            Job::SetRevocationPolicy {
-                                credential,
-                                max_age_days: Some(days),
-                                on_stale: None,
-                            },
-                        );
-                    }
-                }
-                if ui
-                    .add_enabled(idle, egui::Button::new("Usar la del perfil"))
-                    .clicked()
-                {
-                    if let Some(credential) = self.session_credential() {
-                        self.submit(
-                            ui.ctx(),
-                            Job::SetRevocationPolicy {
-                                credential,
-                                max_age_days: Some(None),
-                                on_stale: None,
-                            },
-                        );
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Si se supera:");
-                let current = self.revocation.as_ref().map(|r| r.on_stale);
-                for action in [StaleAction::Warn, StaleAction::Reject] {
-                    if ui
-                        .add_enabled(
-                            idle && current != Some(action),
-                            egui::Button::new(action.to_string()),
-                        )
-                        .clicked()
-                    {
-                        self.admin.on_stale = Some(action);
-                    }
-                }
-            });
-            if let Some(on_stale) = self.admin.on_stale.take() {
-                if let Some(credential) = self.session_credential() {
-                    self.submit(
-                        ui.ctx(),
-                        Job::SetRevocationPolicy {
-                            credential,
-                            max_age_days: None,
-                            on_stale: Some(on_stale),
-                        },
-                    );
-                }
-            }
-
-            // Autoridades: cualquier identidad activa que aún no lo sea.
-            let current: Vec<Fingerprint> = self
-                .revocation
-                .as_ref()
-                .map(|r| r.authorities.iter().map(|a| a.fingerprint).collect())
-                .unwrap_or_default();
-            let candidates: Vec<(Fingerprint, String)> = self
-                .identities
-                .iter()
-                .filter(|i| i.trust.is_active() && !current.contains(&i.fingerprint))
-                .map(|i| {
-                    (
-                        i.fingerprint,
-                        format!("{} ({})", i.name, i.fingerprint.display_short()),
-                    )
-                })
-                .collect();
-            ui.horizontal(|ui| {
-                ui.label("Nueva autoridad:");
-                pick_identity(ui, "authority-pick", &mut self.admin.authority, &candidates);
-                if ui
-                    .add_enabled(
-                        idle && self.admin.authority.is_some(),
-                        egui::Button::new("Confiar"),
-                    )
-                    .clicked()
-                {
-                    if let (Some(fingerprint), Some(credential)) =
-                        (self.admin.authority.take(), self.session_credential())
-                    {
-                        self.submit(
-                            ui.ctx(),
-                            Job::AddAuthority {
-                                credential,
-                                fingerprint,
-                            },
-                        );
-                    }
-                }
-            });
-
-            // Emitir la lista de esta instalación.
-            let issuers: Vec<(Fingerprint, String)> = self
-                .identities
-                .iter()
-                .filter(|i| i.local && i.trust.is_active())
-                .map(|i| {
-                    (
-                        i.fingerprint,
-                        format!("{} ({})", i.name, i.fingerprint.display_short()),
-                    )
-                })
-                .collect();
-            ui.horizontal(|ui| {
-                ui.label("Emitir lista firmada por:");
-                pick_identity(ui, "issuer-pick", &mut self.admin.issuer, &issuers);
-                if ui
-                    .add_enabled(
-                        idle && self.admin.issuer.is_some(),
-                        egui::Button::new("Emitir lista…"),
-                    )
-                    .on_hover_text(
-                        "Incluye todas las identidades revocadas como compromised o retired que conoce esta instalación",
-                    )
-                    .clicked()
-                {
-                    if let Some(fp) = self.admin.issuer {
-                        self.open_dialog(Target::IssueList(fp), true);
-                    }
-                }
-            });
-
-            ui.add_space(16.0);
-            ui.separator();
-            self.accounts_section(ui, idle);
-        }
-
-        ui.add_space(16.0);
-        ui.separator();
-        ui.heading("Diagnóstico");
-        ui.label(
-            RichText::new(
-                "Revisa el almacén sin desellar ninguna clave: cuentas bloqueadas, revocación, temporales y eventos recientes.",
-            )
-            .weak(),
-        );
-        if ui
-            .add_enabled(idle, egui::Button::new("Ejecutar diagnóstico"))
-            .clicked()
-        {
-            if let Some(credential) = self.session_credential() {
-                self.submit(ui.ctx(), Job::Diagnose { credential });
-            }
-        }
-        if let Some(d) = &self.diagnostic {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(format!(
-                    "{} · perfil {} · {}",
-                    d.home.display(),
-                    d.profile,
-                    d.keystore_format
-                ));
-                ui.label(format!(
-                    "Identidades propias: {} ({} activas) · contactos: {} ({} activos) · cuentas: {}",
-                    d.identities_total,
-                    d.identities_active,
-                    d.contacts_total,
-                    d.contacts_active,
-                    d.accounts.len()
-                ));
-                ui.label(format!(
-                    "Registro: {} eventos · temporales sin borrar: {}",
-                    d.event_log_entries, d.leftover_temp_files
-                ));
-                if d.findings.is_empty() {
-                    ui.colored_label(OK, "✔ Sin problemas detectados.");
-                }
-                for f in &d.findings {
-                    ui.colored_label(WARN, format!("⚠ {f}"));
-                }
-                if !d.recent_events.is_empty() {
-                    ui.label(RichText::new("Últimos eventos").strong());
-                    for e in &d.recent_events {
-                        ui.label(RichText::new(e).monospace().small());
-                    }
-                }
-            });
-        }
-    }
-
-    fn accounts_section(&mut self, ui: &mut egui::Ui, idle: bool) {
-        ui.heading("Cuentas");
-        ui.label(
-            RichText::new(
-                "Cada cuenta tiene su credencial y un rol: usuario (cifra y descifra), \
-                 administrador (además identidades, contactos, copias y cuentas) u \
-                 operador (solo diagnóstico, sin acceso a claves).",
-            )
-            .weak(),
-        );
-        let me = self.me.as_ref().map(|m| m.name.clone()).unwrap_or_default();
-        let now = now_unix();
-        let mut remove: Option<String> = None;
-        let mut unblock: Option<String> = None;
-        egui::Grid::new("accounts")
-            .striped(true)
-            .num_columns(4)
-            .show(ui, |ui| {
-                for a in &self.accounts {
-                    ui.label(&a.name);
-                    ui.label(a.role.to_string());
-                    match a.locked_until_unix {
-                        Some(t) => {
-                            ui.colored_label(ERR, format!("bloqueada {} s", t.saturating_sub(now)));
-                        }
-                        None => {
-                            ui.label("activa");
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        if a.locked_until_unix.is_some() && ui.small_button("Desbloquear").clicked()
-                        {
-                            unblock = Some(a.name.clone());
-                        }
-                        if a.name != me && ui.small_button("Eliminar").clicked() {
-                            remove = Some(a.name.clone());
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
-        if let Some(credential) = (remove.is_some() || unblock.is_some())
-            .then(|| self.session_credential())
-            .flatten()
-        {
-            let job = match (remove, unblock) {
-                (Some(name), _) => Job::RemoveAccount { credential, name },
-                (None, Some(name)) => Job::UnblockAccount { credential, name },
-                (None, None) => unreachable!(),
-            };
-            self.submit(ui.ctx(), job);
-        }
-
-        ui.add_space(6.0);
-        ui.label(RichText::new("Nueva cuenta").strong());
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.admin.new_name)
-                    .hint_text("nombre (letras, cifras, . _ -)")
-                    .desired_width(200.0),
-            );
-            for r in Role::ALL {
-                ui.radio_value(&mut self.admin.new_role, r, r.to_string());
-            }
-        });
-        password_field(
-            ui,
-            &mut self.admin.new_credential,
-            &format!("Credencial de la cuenta (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
-        );
-        password_field(ui, &mut self.admin.new_confirm, "Repítela");
-        let same = self.admin.new_credential == self.admin.new_confirm;
-        if !self.admin.new_confirm.is_empty() && !same {
-            ui.colored_label(ERR, "Las credenciales no coinciden.");
-        }
-        let ready = idle
-            && !self.admin.new_name.trim().is_empty()
-            && self.admin.new_credential.chars().count() >= MIN_CREDENTIAL_LEN
-            && same;
-        if ui
-            .add_enabled(ready, egui::Button::new("Crear cuenta"))
-            .clicked()
-        {
-            if let Some(credential) = self.session_credential() {
-                let job = Job::AddAccount {
-                    credential,
-                    name: self.admin.new_name.trim().to_owned(),
-                    role: self.admin.new_role,
-                    new: Credential::new(std::mem::take(&mut self.admin.new_credential)),
-                };
-                clear(&mut self.admin.new_confirm);
-                self.admin.new_name.clear();
-                self.submit(ui.ctx(), job);
-            }
-        }
-    }
-
-    /// Segundo factor de la cuenta en uso (alternativa A de D-03).
-    fn key_file_section(&mut self, ui: &mut egui::Ui) {
-        let idle = self.worker.busy().is_none();
-        let has = self.me.as_ref().is_some_and(|m| m.key_file);
-        ui.add_space(16.0);
-        ui.separator();
-        ui.heading("Archivo de clave (segundo factor)");
-        if has {
-            ui.label(
-                "Tu cuenta exige un archivo de clave además de la credencial. Sin él no se abre, \
-                 ni siquiera con la credencial.",
-            );
-        } else {
-            ui.label(
-                "Un archivo de clave guardado fuera de este medio (otro USB, el móvil…) hace que \
-                 quien se lleve el medio y conozca tu credencial siga sin poder abrir tu cuenta. \
-                 Si lo pierdes, la cuenta no se abre: guarda una copia.",
-            );
-        }
-        password_field(ui, &mut self.keys.factor_credential, "Credencial actual");
-        let ready = idle && !self.keys.factor_credential.is_empty();
-        ui.horizontal(|ui| {
-            let label = if has {
-                "Sustituir por uno nuevo…"
-            } else {
-                "Crear archivo de clave…"
-            };
-            if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
-                self.open_dialog(Target::NewKeyFile, true);
-            }
-            if has
-                && ui
-                    .add_enabled(ready, egui::Button::new("Dejar de exigirlo"))
-                    .clicked()
+        let keys = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+        ];
+        for (k, s) in keys.into_iter().zip(Section::ALL) {
+            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, k)))
+                && self.availability(s) != Availability::NotForRole
             {
-                let credential = Credential::new(std::mem::take(&mut self.keys.factor_credential));
-                self.submit(
-                    ui.ctx(),
-                    Job::SetKeyFile {
-                        credential,
-                        output: None,
-                    },
-                );
+                self.section = s;
             }
-        });
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.revoke = None;
+            self.rotate = None;
+            self.confirm_repair = false;
+        }
     }
 
-    /// Pantalla cuando el software del medio no está íntegro (ST-04): no se
-    /// opera; se ofrece reparar desde la copia firmada del medio.
-    fn blocked_screen(&mut self, ui: &mut egui::Ui, r: &MediumReport) {
-        ui.add_space(30.0);
-        ui.heading(RichText::new("⛔ El software de este medio no es íntegro").color(ERR));
-        ui.label(format!("Medio: {}", r.root.display()));
-        ui.add_space(8.0);
-        for p in &r.problems {
-            ui.colored_label(ERR, format!("• {p}"));
+    /// Archivos arrastrados a la ventana: van a la sección visible.
+    fn dropped_file(&mut self, ctx: &egui::Context) {
+        let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
+        else {
+            return;
+        };
+        if !self.active() || !path.is_file() {
+            return;
         }
-        for w in &r.warnings {
-            ui.colored_label(WARN, format!("• {w}"));
-        }
-        ui.add_space(12.0);
-        ui.label(
-            "CRYPTON no abre tus claves con un programa que puede estar alterado. Tus datos \
-             (keystore/, identities/, containers/) no se han tocado.",
-        );
-        let key = portable::embedded_release_key();
-        let rec = portable::recovery_package(&r.root);
-        match (key, rec) {
-            (Some(key), Some(rec)) => {
-                ui.label(format!(
-                    "Se puede reinstalar el software desde la copia firmada {}.",
-                    rec.display()
-                ));
-                if ui.button("Reparar el software").clicked() {
-                    match portable::install(&rec, &r.root, &key, InstallMode::Repair) {
-                        Ok(rep) => {
-                            self.push(
-                                Level::Ok,
-                                format!(
-                                    "Software reinstalado (versión {}). Cierra y vuelve a abrir CRYPTON.",
-                                    rep.installed
-                                ),
-                            );
-                            self.startup = Startup::Intact(rep.after);
-                        }
-                        Err(e) => self.push(Level::Error, format!("No se pudo reparar: {e}")),
-                    }
-                }
+        match self.section {
+            Section::Encrypt if self.enc.step <= enc_step::REVIEW => self.set_encrypt_input(path),
+            Section::Decrypt if self.dec.step != dec_step::RUNNING => {
+                self.set_decrypt_input(ctx, path)
             }
-            _ => {
-                ui.label(
-                    "Repáralo desde una copia de confianza de CRYPTON: \
-                     crypton medium repair --root <medio> --pubkey <clave de publicación>, \
-                     o instala de nuevo un paquete firmado con crypton medium install.",
-                );
-            }
+            Section::Containers => self.inspect_container(ctx, path),
+            _ => self.push(
+                Level::Info,
+                "Para usar un archivo arrastrado, abre Cifrar, Descifrar o Contenedores.",
+            ),
         }
+    }
+
+    fn set_encrypt_input(&mut self, path: PathBuf) {
+        self.enc.input_size = std::fs::metadata(&path).ok().map(|m| m.len());
+        self.enc.output = Some(logic::default_encrypt_output(&path));
+        self.enc.input = Some(path);
+        self.enc.result = None;
+        self.enc.verify = None;
+        self.enc.error = None;
+        self.enc.step = enc_step::FILE;
+    }
+
+    fn set_decrypt_input(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.dec.output = Some(logic::default_decrypt_output(&path));
+        self.dec.verified = None;
+        self.dec.result = None;
+        self.dec.error = None;
+        self.dec.step = dec_step::SELECT;
+        self.dec.input = Some(path.clone());
+        self.submit_from(ctx, Section::Decrypt, Job::Inspect { input: path });
+    }
+
+    fn inspect_container(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.cont.path = Some(path.clone());
+        self.cont.verify = None;
+        self.cont.error = None;
+        self.submit_from(ctx, Section::Containers, Job::Inspect { input: path });
+    }
+
+    /// Inspección vigente para `path`, si la hay.
+    fn inspection_of(&self, path: Option<&PathBuf>) -> Option<&Result<InspectReport, String>> {
+        let (p, r) = self.inspect.as_ref()?;
+        (Some(p) == path).then_some(r)
     }
 
     fn handle_picked(&mut self, ctx: &egui::Context, path: PathBuf) {
@@ -1861,8 +890,8 @@ impl CryptonApp {
         match target {
             Target::LoginKeyFile => self.login_key_file = Some(path),
             Target::NewKeyFile => {
-                if let Some(root) = portable::portable_root() {
-                    if portable::is_inside(&root, &path) {
+                if let Some(root) = crypton_api::portable::portable_root() {
+                    if crypton_api::portable::is_inside(&root, &path) {
                         self.push(
                             Level::Error,
                             "El archivo de clave no puede guardarse dentro del medio: elige otro dispositivo.",
@@ -1879,27 +908,34 @@ impl CryptonApp {
                     },
                 );
             }
-            Target::EncryptInput => {
-                self.enc.output = Some(logic::default_encrypt_output(&path));
-                self.enc.input = Some(path);
-                self.enc.result = None;
-                self.enc.confirming = false;
-            }
+            Target::EncryptInput => self.set_encrypt_input(path),
             Target::EncryptOutput => {
                 // El diálogo ya pidió confirmación si el archivo existía.
                 self.enc.overwrite = path.exists();
                 self.enc.output = Some(path);
             }
-            Target::DecryptInput => {
-                self.dec.output = Some(logic::default_decrypt_output(&path));
-                self.dec.inspect = None;
-                self.dec.result = None;
-                self.dec.input = Some(path.clone());
-                self.submit(ctx, Job::Inspect { input: path });
-            }
+            Target::DecryptInput => self.set_decrypt_input(ctx, path),
             Target::DecryptOutput => {
                 self.dec.overwrite = path.exists();
                 self.dec.output = Some(path);
+            }
+            Target::InspectContainer => self.inspect_container(ctx, path),
+            Target::ImportToMedium => {
+                if let Some(dir) = containers::medium_containers_dir() {
+                    let name = path.file_name().map(PathBuf::from).unwrap_or_default();
+                    self.submit(
+                        ctx,
+                        Job::CopyFile {
+                            from: path,
+                            to: dir.join(name),
+                        },
+                    );
+                }
+            }
+            Target::ExportContainer => {
+                if let Some(from) = self.cont.path.clone() {
+                    self.submit(ctx, Job::CopyFile { from, to: path });
+                }
             }
             Target::ImportContact => {
                 if let Some(credential) = self.session_credential() {
@@ -2001,6 +1037,11 @@ impl CryptonApp {
 impl eframe::App for CryptonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if !self.theme_applied {
+            theme::apply(&ctx);
+            self.theme_applied = true;
+        }
+        ctx.set_zoom_factor(self.zoom);
         let now = now_unix();
 
         // Eventos de la máquina de estados de sesión.
@@ -2015,58 +1056,92 @@ impl eframe::App for CryptonApp {
         while let Some(done) = self.worker.poll() {
             self.handle(done);
         }
+        if was_active && !self.active() && self.safe_error {
+            self.on_locked("Sesión bloqueada: la credencial de la sesión dejó de ser válida.");
+        }
+        self.shortcuts(&ctx);
+        self.dropped_file(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
 
-        egui::Panel::top("top").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.top_bar(ui);
-            ui.add_space(4.0);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::CentralPanel::default().show(ui, |ui| {
-            if let Startup::Blocked(r) = &self.startup {
-                let r = r.clone();
-                self.blocked_screen(ui, &r);
-            } else if !self.has_keystore {
-                self.init_screen(ui);
-            } else if !self.active() {
-                self.unlock_screen(ui);
-            } else {
-                // Pestañas según el rol de la cuenta (ADR-0013); el núcleo
-                // vuelve a comprobar cada operación.
-                let keys = self.has_keys();
-                let admin_tab = matches!(self.role(), Some(Role::Admin | Role::Operator));
-                if (!keys && matches!(self.tab, Tab::Encrypt | Tab::Decrypt | Tab::Identities))
-                    || (!admin_tab && self.tab == Tab::Admin)
-                {
-                    self.tab = if keys { Tab::Encrypt } else { Tab::Backup };
+        egui::Panel::top("header")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::WHITE)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .stroke(egui::Stroke::new(1.0, theme::GREY)),
+            )
+            .show(ui, |ui| self.header(ui));
+        egui::Panel::bottom("footer")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::WHITE)
+                    .inner_margin(egui::Margin::symmetric(12, 4))
+                    .stroke(egui::Stroke::new(1.0, theme::GREY)),
+            )
+            .show(ui, |ui| self.footer(ui));
+
+        let blocked = matches!(self.startup, Startup::Blocked(_));
+        if self.active() && !blocked {
+            egui::Panel::left("nav")
+                .resizable(false)
+                .exact_size(200.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::NAVY)
+                        .inner_margin(egui::Margin::symmetric(8, 4)),
+                )
+                .show(ui, |ui| self.sidebar(ui));
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::PAPER)
+                    .inner_margin(egui::Margin::symmetric(24, 16)),
+            )
+            .show(ui, |ui| {
+                if let Startup::Blocked(r) = &self.startup {
+                    let r = r.clone();
+                    self.blocked_screen(ui, &r);
+                } else if !self.has_keystore {
+                    self.init_screen(ui);
+                } else if !self.active() {
+                    self.unlock_screen(ui);
+                } else {
+                    if matches!(self.availability(self.section), Availability::NotForRole) {
+                        self.section = Section::Home;
+                    }
+                    let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+                    if hovering {
+                        theme::notice(
+                            ui,
+                            Level::Info,
+                            "Suelta el archivo para usarlo en esta sección.",
+                        );
+                    }
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_max_width(980.0);
+                            match self.section {
+                                Section::Home => self.home_screen(ui),
+                                Section::Encrypt => self.encrypt_screen(ui),
+                                Section::Decrypt => self.decrypt_screen(ui),
+                                Section::Containers => self.containers_screen(ui),
+                                Section::Identities => self.identities_screen(ui),
+                                Section::Communications => self.communications_screen(ui),
+                                Section::Guardian => self.guardian_screen(ui),
+                                Section::Settings => self.settings_screen(ui),
+                            }
+                        });
                 }
-                ui.horizontal(|ui| {
-                    if keys {
-                        ui.selectable_value(&mut self.tab, Tab::Encrypt, "Cifrar");
-                        ui.selectable_value(&mut self.tab, Tab::Decrypt, "Descifrar");
-                        ui.selectable_value(&mut self.tab, Tab::Identities, "Identidades");
-                    }
-                    ui.selectable_value(&mut self.tab, Tab::Backup, "Claves y copias");
-                    if admin_tab {
-                        ui.selectable_value(&mut self.tab, Tab::Admin, "Administración");
-                    }
-                });
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-                    Tab::Encrypt => self.encrypt_tab(ui),
-                    Tab::Decrypt => self.decrypt_tab(ui),
-                    Tab::Identities => self.identities_tab(ui),
-                    Tab::Backup => self.backup_tab(ui),
-                    Tab::Admin => self.admin_tab(ui),
-                });
-            }
-        });
+            });
 
         if self.active() {
             self.revoke_window(&ctx);
             self.rotate_window(&ctx);
         }
+        self.repair_window(&ctx);
         self.dialog.update(&ctx);
         if let Some(path) = self.dialog.take_picked() {
             if self.active() || self.target == Some(Target::LoginKeyFile) {
@@ -2098,122 +1173,65 @@ fn warn_if(level: Level, warnings: &[String]) -> Level {
     }
 }
 
-fn revoked_by_text(by: &crypton_api::RevokedBy) -> String {
-    match by {
-        crypton_api::RevokedBy::Authority { fingerprint } => {
-            format!("por la autoridad {}…", &fingerprint[..16])
-        }
-        crypton_api::RevokedBy::Admin { account } => {
-            format!("por el administrador «{account}»")
-        }
-    }
-}
-
-fn freshness_text(st: &RevocationStatus) -> (Level, String) {
-    match st.freshness {
-        RevocationFreshness::NotConfigured => (
-            Level::Info,
-            "Sin autoridades de revocación: solo cuentan los registros firmados por cada titular."
-                .into(),
-        ),
-        RevocationFreshness::Fresh { age_secs, .. } => (
-            Level::Ok,
-            format!(
-                "Al día: la última lista tiene {} días (máximo {}).",
-                age_secs / DAY_SECS,
-                st.max_age_secs / DAY_SECS
-            ),
-        ),
-        RevocationFreshness::Stale { .. } => (
-            Level::Warn,
-            st.warning(now_unix()).unwrap_or_else(|| "Obsoleta.".into()),
-        ),
-    }
-}
-
-fn signature_level(s: &SignatureStatus) -> Level {
+fn signature_level(s: &crypton_api::SignatureStatus) -> Level {
     match s {
         _ if s.is_trusted() => Level::Ok,
-        SignatureStatus::Unsigned => Level::Info,
+        crypton_api::SignatureStatus::Unsigned => Level::Info,
         _ => Level::Warn,
     }
 }
 
-fn color(level: Level) -> Color32 {
-    match level {
-        Level::Info => Color32::GRAY,
-        Level::Ok => OK,
-        Level::Warn => WARN,
-        Level::Error => ERR,
-    }
-}
-
-fn trust_text(t: &TrustState) -> RichText {
+fn trust_text(t: &crypton_api::TrustState) -> RichText {
     match t {
-        TrustState::Active => RichText::new("activa").color(OK),
-        other => RichText::new(other.to_string()).color(ERR),
+        crypton_api::TrustState::Active => RichText::new("✔ activa").color(theme::OK),
+        other => RichText::new(format!("✖ {other}")).color(theme::ERR),
     }
 }
 
-fn password_field(ui: &mut egui::Ui, value: &mut String, hint: &str) {
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .password(true)
-            .hint_text(hint)
-            .desired_width(320.0),
-    );
-}
-
-fn path_row(ui: &mut egui::Ui, label: &str, path: Option<&PathBuf>, button: &str) -> bool {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{label}:")).strong());
-        match path {
-            Some(p) => ui.add(
-                egui::Label::new(RichText::new(p.display().to_string()).monospace()).truncate(),
-            ),
-            None => ui.label(RichText::new("(ninguno)").weak()),
-        };
-        ui.button(button).clicked()
-    })
-    .inner
+fn kind_text(local: bool) -> &'static str {
+    if local {
+        "propia"
+    } else {
+        "contacto"
+    }
 }
 
 fn spanish_labels() -> FileDialogLabels {
     FileDialogLabels {
-        title_select_directory: "📁 Abrir carpeta".into(),
-        title_select_file: "📂 Abrir archivo".into(),
-        title_select_multiple: "🗐 Abrir varios".into(),
-        title_save_file: "📥 Guardar archivo".into(),
+        title_select_directory: "Abrir carpeta".into(),
+        title_select_file: "Abrir archivo".into(),
+        title_select_multiple: "Abrir varios".into(),
+        title_save_file: "Guardar archivo".into(),
         cancel: "Cancelar".into(),
         overwrite: "Sobrescribir".into(),
         reload: "⟲  Recargar".into(),
         working_directory: "↗  Abrir directorio de trabajo".into(),
-        select_all: "🗐  Seleccionar todo".into(),
+        select_all: "Seleccionar todo".into(),
         show_hidden: " Mostrar archivos ocultos".into(),
         show_system_files: " Mostrar archivos del sistema".into(),
         heading_pinned: "Fijados".into(),
         heading_places: "Lugares".into(),
         heading_devices: "Dispositivos".into(),
         heading_removable_devices: "Extraíbles".into(),
-        home_dir: "🏠  Inicio".into(),
-        desktop_dir: "🖵  Escritorio".into(),
-        documents_dir: "🗐  Documentos".into(),
-        downloads_dir: "📥  Descargas".into(),
-        audio_dir: "🎵  Música".into(),
-        pictures_dir: "🖼  Imágenes".into(),
-        videos_dir: "🎞  Vídeos".into(),
-        pin_folder: "📌 Fijar carpeta".into(),
-        unpin_folder: "✖ Quitar carpeta".into(),
-        rename_pinned_folder: "✏ Renombrar carpeta".into(),
+        home_dir: "Inicio".into(),
+        desktop_dir: "Escritorio".into(),
+        documents_dir: "Documentos".into(),
+        downloads_dir: "Descargas".into(),
+        audio_dir: "Música".into(),
+        pictures_dir: "Imágenes".into(),
+        videos_dir: "Vídeos".into(),
+        pin_folder: "Fijar carpeta".into(),
+        unpin_folder: "Quitar carpeta".into(),
+        rename_pinned_folder: "Renombrar carpeta".into(),
         selected_directory: "Carpeta seleccionada:".into(),
         selected_file: "Archivo seleccionado:".into(),
         selected_items: "Elementos seleccionados:".into(),
         file_name: "Nombre:".into(),
         file_filter_all_files: "Todos los archivos".into(),
         save_extension_any: "Cualquiera".into(),
-        open_button: "🗀  Abrir".into(),
-        save_button: "📥  Guardar".into(),
-        cancel_button: "🚫 Cancelar".into(),
+        open_button: "Abrir".into(),
+        save_button: "Guardar".into(),
+        cancel_button: "Cancelar".into(),
         overwrite_file_modal_text: "ya existe. ¿Quieres sobrescribirlo?".into(),
         err_empty_folder_name: "El nombre de la carpeta no puede estar vacío".into(),
         err_empty_file_name: "El nombre del archivo no puede estar vacío".into(),

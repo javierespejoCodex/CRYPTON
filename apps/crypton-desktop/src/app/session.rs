@@ -1,0 +1,230 @@
+//! Pantallas fuera de sesión: crear el almacén, desbloquear y software del
+//! medio no íntegro (especificación § 8).
+
+use crypton_api::portable::{self, InstallMode, MediumReport, Startup};
+use crypton_api::{now_unix, Credential, Profile, SessionState, MIN_CREDENTIAL_LEN};
+use eframe::egui::{self, RichText};
+
+use super::{clear, CryptonApp, Target};
+use crate::theme::{self, Level};
+use crate::worker::Job;
+
+/// Ancho de la tarjeta central de las pantallas de acceso.
+const ACCESS_WIDTH: f32 = 460.0;
+
+impl CryptonApp {
+    pub(super) fn init_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(30.0);
+            ui.set_max_width(ACCESS_WIDTH);
+            theme::card(ui, "Primer uso", |ui| {
+                ui.label(RichText::new("Crear el almacén de claves").heading().color(theme::NAVY));
+                theme::kv_grid(ui, "init-kv", |ui| {
+                    theme::kv(ui, "Directorio de datos", self.home.display().to_string());
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Perfil de ejecución:");
+                    for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
+                        ui.radio_value(&mut self.init_profile, p, p.name());
+                    }
+                });
+                theme::hint(
+                    ui,
+                    "El perfil fija el coste de Argon2id y el tamaño de bloque (provisional, D-09/D-10).",
+                );
+                ui.add_space(6.0);
+                theme::password_field(
+                    ui,
+                    &mut self.cred_input,
+                    &format!("Credencial nueva (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
+                );
+                theme::password_field(ui, &mut self.cred_confirm, "Repite la credencial");
+                let long_enough = self.cred_input.chars().count() >= MIN_CREDENTIAL_LEN;
+                let same = self.cred_input == self.cred_confirm;
+                if !self.cred_confirm.is_empty() && !same {
+                    theme::notice(ui, Level::Error, "Las credenciales no coinciden.");
+                }
+                theme::notice(
+                    ui,
+                    Level::Warn,
+                    "Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, las claves no se pueden recuperar.",
+                );
+                ui.add_space(4.0);
+                let enabled = long_enough && same && self.idle();
+                if ui
+                    .add_enabled(enabled, theme::primary("Crear almacén"))
+                    .clicked()
+                {
+                    let credential = Credential::new(std::mem::take(&mut self.cred_input));
+                    clear(&mut self.cred_confirm);
+                    let job = Job::Init {
+                        home: self.home.clone(),
+                        profile: self.init_profile,
+                        credential,
+                    };
+                    self.submit(ui.ctx(), job);
+                }
+            });
+        });
+    }
+
+    pub(super) fn unlock_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(40.0);
+            ui.set_max_width(ACCESS_WIDTH);
+            theme::card(ui, "Sesión bloqueada", |ui| {
+                ui.label(RichText::new("Autenticación").heading().color(theme::NAVY));
+                theme::hint(ui, &format!("Almacén: {}", self.home.display()));
+                ui.add_space(8.0);
+                if self.safe_error {
+                    theme::notice(
+                        ui,
+                        Level::Error,
+                        "La sesión se bloqueó porque su credencial dejó de ser válida. Vuelve a autenticarte.",
+                    );
+                }
+                if let SessionState::Blocked { until } = self.session.state() {
+                    let left = until.saturating_sub(now_unix());
+                    theme::notice(
+                        ui,
+                        Level::Error,
+                        format!("Demasiados intentos fallidos. Espera {left} s."),
+                    );
+                    return;
+                }
+                // Con varias cuentas hay que elegir con cuál se entra (CU-07).
+                let several = self.accounts.len() > 1;
+                if several {
+                    let shown = self
+                        .login_account
+                        .clone()
+                        .unwrap_or_else(|| "Elige tu cuenta".into());
+                    ui.horizontal(|ui| {
+                        ui.label("Cuenta:");
+                        egui::ComboBox::from_id_salt("login-account")
+                            .selected_text(shown)
+                            .width(260.0)
+                            .show_ui(ui, |ui| {
+                                for a in &self.accounts {
+                                    ui.selectable_value(
+                                        &mut self.login_account,
+                                        Some(a.name.clone()),
+                                        format!("{} ({})", a.name, a.role),
+                                    );
+                                }
+                            });
+                    });
+                } else {
+                    self.login_account = None;
+                }
+                // Segundo factor (D-03 A): solo si la cuenta elegida lo exige.
+                let chosen = match &self.login_account {
+                    Some(n) => self.accounts.iter().find(|a| &a.name == n),
+                    None if !several => self.accounts.first(),
+                    None => None,
+                };
+                let needs_key_file = chosen.is_some_and(|a| a.key_file);
+                if needs_key_file {
+                    ui.horizontal(|ui| {
+                        ui.label("Archivo de clave:");
+                        match &self.login_key_file {
+                            Some(p) => theme::path_label(ui, p),
+                            None => {
+                                ui.label(RichText::new("sin elegir").color(theme::MUTED));
+                            }
+                        }
+                        if ui.button("Elegir…").clicked() {
+                            self.target = Some(Target::LoginKeyFile);
+                            self.dialog.pick_file();
+                        }
+                    });
+                }
+                let resp = theme::password_field(ui, &mut self.cred_input, "Credencial");
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let can = !self.cred_input.is_empty()
+                    && self.idle()
+                    && (!several || self.login_account.is_some())
+                    && (!needs_key_file || self.login_key_file.is_some());
+                ui.add_space(4.0);
+                if (ui.add_enabled(can, theme::primary("Desbloquear")).clicked() || enter) && can {
+                    let credential = Credential::new(std::mem::take(&mut self.cred_input));
+                    let account = self.login_account.clone();
+                    let key_file = if needs_key_file {
+                        self.login_key_file.clone()
+                    } else {
+                        None
+                    };
+                    self.submit(
+                        ui.ctx(),
+                        Job::Unlock {
+                            account,
+                            credential,
+                            key_file,
+                        },
+                    );
+                }
+                if let Some(label) = self.worker.busy() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(label);
+                    });
+                }
+            });
+        });
+    }
+
+    /// Software del medio no íntegro (ST-04): no se opera con claves; se
+    /// ofrece reparar desde la copia firmada del medio.
+    pub(super) fn blocked_screen(&mut self, ui: &mut egui::Ui, r: &MediumReport) {
+        theme::screen_title(
+            ui,
+            "El software de este medio no es íntegro",
+            "CRYPTON no abre tus claves con un programa que puede estar alterado.",
+        );
+        theme::card(ui, "Problemas detectados", |ui| {
+            theme::kv_grid(ui, "blocked-kv", |ui| {
+                theme::kv(ui, "Medio", r.root.display().to_string());
+            });
+            for p in &r.problems {
+                theme::notice(ui, Level::Error, p.clone());
+            }
+            for w in &r.warnings {
+                theme::notice(ui, Level::Warn, w.clone());
+            }
+            ui.label("Tus datos (keystore/, identities/, containers/) no se han tocado.");
+        });
+        ui.add_space(8.0);
+        theme::card(ui, "Recuperación controlada", |ui| {
+            let key = portable::embedded_release_key();
+            let rec = portable::recovery_package(&r.root);
+            match (key, rec) {
+                (Some(key), Some(rec)) => {
+                    ui.label("Se puede reinstalar el software desde la copia firmada del medio:");
+                    theme::path_label(ui, &rec);
+                    if ui.add(theme::primary("Reparar el software")).clicked() {
+                        match portable::install(&rec, &r.root, &key, InstallMode::Repair) {
+                            Ok(rep) => {
+                                self.push(
+                                    Level::Ok,
+                                    format!(
+                                        "Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.",
+                                        rep.installed
+                                    ),
+                                );
+                                self.last_check = Some((now_unix(), "reparación del software"));
+                                self.startup = Startup::Intact(rep.after);
+                            }
+                            Err(e) => self.push(Level::Error, format!("No se pudo reparar: {e}")),
+                        }
+                    }
+                }
+                _ => {
+                    ui.label(
+                        "Repáralo desde una copia de confianza de CRYPTON: crypton medium repair --root <medio> --pubkey <clave de publicación>, o instala de nuevo un paquete firmado con crypton medium install.",
+                    );
+                }
+            }
+        });
+    }
+}

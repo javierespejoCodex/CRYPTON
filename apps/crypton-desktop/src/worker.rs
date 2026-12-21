@@ -85,6 +85,12 @@ pub enum Job {
     Inspect {
         input: PathBuf,
     },
+    /// Copia un contenedor (importar al medio o exportar) tras comprobar su
+    /// estructura. Nunca sobrescribe.
+    CopyFile {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Backup {
         credential: Credential,
         output: PathBuf,
@@ -178,6 +184,7 @@ impl Job {
             Job::Decrypt { .. } => "Verificando y descifrando…",
             Job::Verify { .. } => "Verificando…",
             Job::Inspect { .. } => "Leyendo metadatos…",
+            Job::CopyFile { .. } => "Copiando el contenedor…",
             Job::Backup { .. } => "Guardando la copia de seguridad…",
             Job::ChangeCredential { .. } => "Cambiando la credencial…",
             Job::SetKeyFile { .. } => "Cambiando el archivo de clave…",
@@ -595,6 +602,27 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             c.verify_file(&credential, &input).map(Outcome::Verified)
         }
         Job::Inspect { input } => Crypton::inspect_file(&input, Some(c)).map(Outcome::Inspected),
+        Job::CopyFile { from, to } => {
+            // Solo se copian contenedores CRP con estructura válida.
+            Crypton::inspect_file(&from, Some(c))?;
+            if to.exists() {
+                return Err(Error::OutputExists(to.display().to_string()));
+            }
+            let mut src = std::fs::File::open(&from)?;
+            let mut dst = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&to)?;
+            if let Err(e) = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all()) {
+                drop(dst);
+                let _ = std::fs::remove_file(&to);
+                return Err(e.into());
+            }
+            Ok(Outcome::Message(format!(
+                "Contenedor copiado a {}. Su contenido no se ha modificado.",
+                to.display()
+            )))
+        }
         Job::Backup { credential, output } => {
             let p = c.backup(&credential, &output, true)?;
             Ok(Outcome::Message(format!(
@@ -700,6 +728,30 @@ mod tests {
             Ok(Outcome::Inspected(r)) => assert!(crate::logic::openable_by_me(&r).is_some()),
             other => panic!("{other:?}"),
         }
+
+        // Copia de contenedores (Contenedores: importar/exportar).
+        let copy = dir.path().join("copia.crp");
+        let job = |to: &PathBuf, from: &PathBuf| Job::CopyFile {
+            from: from.clone(),
+            to: to.clone(),
+        };
+        let d = run_job(&mut w, job(&copy, &ct));
+        assert!(
+            matches!(d.result, Ok(Outcome::Message(_))),
+            "{:?}",
+            d.result
+        );
+        assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&ct).unwrap());
+        let d = run_job(&mut w, job(&copy, &ct));
+        assert!(
+            matches!(d.result, Err(Error::OutputExists(_))),
+            "nunca sobrescribe"
+        );
+        let junk = dir.path().join("no-es.crp");
+        std::fs::write(&junk, b"no es un contenedor").unwrap();
+        let d = run_job(&mut w, job(&dir.path().join("x.crp"), &junk));
+        assert!(d.result.is_err(), "solo copia contenedores válidos");
+        assert!(!dir.path().join("x.crp").exists());
 
         let d = run_job(
             &mut w,

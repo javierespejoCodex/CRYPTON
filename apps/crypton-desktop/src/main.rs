@@ -10,6 +10,7 @@
 
 mod app;
 mod logic;
+mod theme;
 mod worker;
 
 use std::path::PathBuf;
@@ -71,8 +72,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CRYPTON — prototipo, no certificado")
-            .with_inner_size([900.0, 640.0])
-            .with_min_inner_size([640.0, 480.0]),
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([860.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(
