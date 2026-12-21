@@ -173,6 +173,13 @@ fn snapshots() {
     let (home, input, ct) = fixture(dir.path());
 
     for width in [540.0, 700.0, 900.0, 1200.0] {
+        let empty = dir.path().join(format!("vacio-{width}"));
+        let first = CryptonApp::new(empty.clone(), Profile::Minimal, Startup::NotPortable);
+        let first = shot(&out, "00-primer-uso", width, first, |_, _| {});
+        let _ = shot(&out, "00-restaurar", width, first, |a, _| {
+            a.restore.active = true;
+            a.restore.backup = Some(dir.path().join("copia de seguridad del almacén.json"));
+        });
         let locked = CryptonApp::new(home.clone(), Profile::Minimal, Startup::NotPortable);
         shot(&out, "00-acceso", width, locked, |_, _| {});
 

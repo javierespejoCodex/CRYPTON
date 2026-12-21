@@ -211,7 +211,10 @@ crypton-desktop --home D:\datos --profile portable
 
 Usa el mismo directorio de datos que la CLI. Al abrirla:
 
-* **Sin almacén**: crea uno eligiendo perfil y credencial (cuenta `admin`).
+* **Sin almacén**: crea uno eligiendo perfil y credencial (cuenta `admin`), o elige
+  **Restaurar una copia**: el archivo de copia, la credencial de una cuenta de administrador de la
+  copia (y la cuenta, si tiene varias) y su archivo de clave si lo usaba. *Comprobar sin
+  restaurar* no escribe nada. Después se entra con esa misma credencial.
 * **Con almacén**: muestra la cuenta (la primera es `admin`; no es el nombre de tu
   identidad) y pide su credencial. Si hay varias cuentas, eliges con cuál entras. La barra
   superior muestra la cuenta y su rol.

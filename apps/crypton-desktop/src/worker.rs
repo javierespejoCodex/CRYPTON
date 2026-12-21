@@ -21,6 +21,14 @@ pub enum Job {
         profile: Profile,
         credential: Credential,
     },
+    /// Restaura una copia de seguridad en la carpeta de datos (sin almacén).
+    Restore {
+        home: PathBuf,
+        backup: PathBuf,
+        account: Option<String>,
+        credential: Credential,
+        key_file: Option<PathBuf>,
+    },
     Unlock {
         /// Cuenta elegida; `None`: la única que haya.
         account: Option<String>,
@@ -162,6 +170,7 @@ impl Job {
     pub fn label(&self) -> &'static str {
         match self {
             Job::Init { .. } => "Creando el almacén de claves…",
+            Job::Restore { .. } => "Restaurando la copia de seguridad…",
             Job::Unlock { .. } => "Comprobando la credencial…",
             Job::CreateIdentity { .. } => "Creando la identidad…",
             Job::ImportContact { .. } => "Importando el contacto…",
@@ -194,8 +203,18 @@ impl Job {
         }
     }
 
+    /// La operación se autoriza con la credencial de la sesión abierta.
+    pub fn uses_session_credential(&self) -> bool {
+        !matches!(
+            self,
+            Job::Init { .. } | Job::Unlock { .. } | Job::Restore { .. } | Job::VerifyBackup { .. }
+        )
+    }
+
+    /// Operaciones que autentican sin sesión abierta: un fallo cuenta como
+    /// intento de acceso fallido, no como pérdida de la sesión.
     pub fn is_unlock(&self) -> bool {
-        matches!(self, Job::Unlock { .. })
+        matches!(self, Job::Unlock { .. } | Job::Restore { .. })
     }
 }
 
@@ -203,6 +222,7 @@ impl Job {
 #[derive(Debug)]
 pub enum Outcome {
     Initialized(Credential, AccountSummary),
+    Restored(Credential, AccountSummary),
     CredentialChanged(Credential),
     Unlocked(Credential, AccountSummary),
     Diagnosed(DiagnosticReport),
@@ -218,6 +238,10 @@ pub enum Outcome {
 #[derive(Debug)]
 pub struct Done {
     pub was_unlock: bool,
+    /// La operación usaba la credencial de la sesión abierta: si falla la
+    /// autenticación, la sesión deja de ser válida. No es así al comprobar
+    /// o restaurar una copia, que usan la credencial de la copia.
+    pub session_auth: bool,
     pub result: Result<Outcome, Error>,
     /// Identidades tras la operación (para refrescar la vista).
     pub identities: Vec<IdentitySummary>,
@@ -300,6 +324,7 @@ impl Worker {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let was_unlock = job.is_unlock();
+            let session_auth = job.uses_session_credential();
             let mut slot = crypton.lock().unwrap_or_else(|p| p.into_inner());
             let result = run(job, &mut slot);
             let (identities, profile, view) = match slot.as_ref() {
@@ -309,6 +334,7 @@ impl Worker {
             drop(slot);
             let _ = tx.send(Done {
                 was_unlock,
+                session_auth,
                 result,
                 identities,
                 profile,
@@ -351,11 +377,25 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         *slot = Some(c);
         return Ok(Outcome::Initialized(credential, me));
     }
+    if let Job::Restore {
+        home,
+        backup,
+        account,
+        credential,
+        key_file,
+    } = job
+    {
+        let kf = key_file.as_deref().map(KeyFile::read).transpose()?;
+        let c = Crypton::restore(&home, &backup, account.as_deref(), &credential, kf.as_ref())?;
+        let me = c.authenticate(&credential)?;
+        *slot = Some(c);
+        return Ok(Outcome::Restored(credential, me));
+    }
     let c = slot
         .as_mut()
         .ok_or_else(|| Error::KeystoreNotFound("(sin almacén abierto)".into()))?;
     match job {
-        Job::Init { .. } => unreachable!("tratado arriba"),
+        Job::Init { .. } | Job::Restore { .. } => unreachable!("tratado arriba"),
         Job::VerifyBackup { .. } => unreachable!("tratado arriba"),
         Job::ChangeCredential { current, new } => {
             c.change_credential(&current, &new)?;
@@ -1019,5 +1059,83 @@ mod tests {
             Ok(Outcome::Diagnosed(r)) => assert_eq!(r.accounts.len(), 2),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn restore_backup_through_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home: home.clone(),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Ana".into(),
+            },
+        );
+        let backup = dir.path().join("copia.json");
+        let d = run_job(
+            &mut w,
+            Job::Backup {
+                credential: cred(),
+                output: backup.clone(),
+            },
+        );
+        assert!(d.result.is_ok(), "{:?}", d.result);
+
+        // Credencial equivocada de la copia: intento fallido, no fallo de sesión.
+        let d = run_job(
+            &mut w,
+            Job::VerifyBackup {
+                account: None,
+                credential: Credential::new("incorrecta-123".into()),
+                key_file: None,
+                path: backup.clone(),
+            },
+        );
+        assert!(!d.session_auth);
+        assert!(matches!(d.result, Err(Error::AuthenticationFailed)));
+
+        // Restaurar en otra carpeta vacía (otro equipo).
+        let other = dir.path().join("otro");
+        let (mut w2, _) = Worker::new(&other);
+        assert!(!w2.snapshot().0);
+        let restore = |credential: Credential, home: &std::path::Path| Job::Restore {
+            home: home.to_path_buf(),
+            backup: backup.clone(),
+            account: None,
+            credential,
+            key_file: None,
+        };
+        let d = run_job(
+            &mut w2,
+            restore(Credential::new("incorrecta-123".into()), &other),
+        );
+        assert!(d.was_unlock && !d.session_auth);
+        assert!(matches!(d.result, Err(Error::AuthenticationFailed)));
+        assert!(
+            !other.join("keystore.json").exists(),
+            "nada escrito si falla"
+        );
+
+        let d = run_job(&mut w2, restore(cred(), &other));
+        match &d.result {
+            Ok(Outcome::Restored(_, me)) => assert_eq!(me.role, Role::Admin),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(d.identities.len(), 1);
+        assert_eq!(d.identities[0].name, "Ana");
+
+        // Nunca sobre un almacén existente.
+        let d = run_job(&mut w, restore(cred(), &home));
+        assert!(d.result.is_err());
     }
 }

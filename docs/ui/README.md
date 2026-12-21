@@ -85,6 +85,7 @@ Las secciones que el rol no puede usar **no se muestran** (ADR-0013):
 
 ```
 Sin almacén ──► Crear almacén ──► (sesión activa) ──► Identidades
+            └─► Restaurar una copia ──► (sesión activa) ──► Inicio
 Con almacén ──► Sesión bloqueada ──► Autenticando ──► Inicio
 Software del medio no íntegro ──► Pantalla de bloqueo + reparación
 Sesión activa:
@@ -215,7 +216,7 @@ porque no dependen del estado de la aplicación.
 | Inicio, Cifrar, Descifrar, Contenedores, Identidades, Guardian, Configuración | Actual |
 | Arrastrar archivos, atajos, tamaño de texto | Actual |
 | Cancelar una operación a mitad | Futuro: la API no lo expone |
-| Restaurar copia desde la interfaz | Futuro: hoy con la CLI (`crypton restore`) |
+| Restaurar copia desde la interfaz | Actual: pantalla de primer uso, «Restaurar una copia» |
 | Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
 | Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
 | Interfaz Portable separada | Futuro: hoy la misma app detecta el medio |

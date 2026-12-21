@@ -177,7 +177,7 @@ impl CryptonApp {
             }
             theme::hint(
                 ui,
-                "Para restaurar una copia usa la CLI: crypton --home <carpeta> restore <copia>",
+                "Para restaurar una copia: abre CRYPTON en un equipo o carpeta sin almacén y elige «Restaurar una copia».",
             );
         });
     }

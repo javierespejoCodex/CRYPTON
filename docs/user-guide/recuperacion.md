@@ -62,7 +62,7 @@ descifrar lo que te enviaron a la identidad antigua.
 
 | Situación | Procedimiento |
 |---|---|
-| **Se ha perdido o roto el equipo** (tienes copia y credencial) | En el equipo nuevo: `crypton --home <carpeta> restore copia.json`. Si el equipo perdido pudo quedar en manos de terceros, cambia la credencial y rota las identidades |
+| **Se ha perdido o roto el equipo** (tienes copia y credencial) | En el equipo nuevo: abre CRYPTON y elige **Restaurar una copia** (o `crypton --home <carpeta> restore copia.json`). Si el equipo perdido pudo quedar en manos de terceros, cambia la credencial y rota las identidades |
 | **Has olvidado la credencial** (tienes copia) | La copia está sellada con la misma credencial y no sirve. Distribuye tu certificado anticipado, crea un almacén e identidades nuevas y pide que te reenvíen los datos |
 | **Robo del equipo o sospecha de compromiso** (tienes acceso) | `crypton identity revoke "Ana" --reason compromised` y distribuye el registro. Una identidad comprometida **no** descifra ni siquiera lo antiguo. Crea una identidad nueva y verifica su huella con tus contactos por otro canal: no hay aval, porque la clave antigua ya no es de fiar |
 | **Robo o pérdida sin acceso a las claves** | Distribuye el certificado de revocación anticipado. Tus contactos lo aplican con `crypton contact import-revocation`. Luego crea una identidad nueva |

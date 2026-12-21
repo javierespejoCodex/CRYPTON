@@ -75,6 +75,26 @@ impl CryptonApp {
             ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
             access_card(ui, |ui| {
+                // Primer uso: almacén nuevo o copia de seguridad existente.
+                ui.horizontal_wrapped(|ui| {
+                    for (restore, text) in [(false, "Crear almacén nuevo"), (true, "Restaurar una copia")] {
+                        if ui
+                            .selectable_label(self.restore.active == restore, text)
+                            .clicked()
+                            && self.restore.active != restore
+                        {
+                            self.restore.active = restore;
+                            clear(&mut self.cred_input);
+                            clear(&mut self.cred_confirm);
+                            self.login_error = None;
+                        }
+                    }
+                });
+                ui.separator();
+                if self.restore.active {
+                    self.restore_form(ui);
+                    return;
+                }
                 ui.label(RichText::new("Crear el almacén de claves").heading().color(theme::NAVY));
                 theme::kv_grid(ui, "init-kv", |ui| {
                     theme::kv(ui, "Carpeta de datos", self.home.display().to_string());
@@ -124,6 +144,133 @@ impl CryptonApp {
                 }
             });
         });
+    }
+
+    /// Restaurar una copia de seguridad en la carpeta de datos vacía. La
+    /// copia sigue sellada con su credencial: hace falta la de una cuenta de
+    /// administrador de la copia (y su archivo de clave, si lo tenía).
+    fn restore_form(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new("Restaurar una copia de seguridad")
+                .heading()
+                .color(theme::NAVY),
+        );
+        theme::hint(
+            ui,
+            "Recupera identidades, contactos, cuentas y configuración desde un archivo de copia hecho con «Guardar copia…».",
+        );
+        theme::kv_grid(ui, "restore-kv", |ui| {
+            theme::kv_with(ui, "Copia", |ui, _| {
+                match &self.restore.backup {
+                    Some(p) => theme::path_label(ui, p),
+                    None => {
+                        ui.label(RichText::new("sin elegir").color(theme::MUTED));
+                    }
+                }
+                if ui.button("Elegir copia…").clicked() {
+                    self.target = Some(Target::RestoreBackup);
+                    self.dialog.pick_file();
+                }
+            });
+            theme::kv(ui, "Se restaura en", self.home.display().to_string());
+        });
+        ui.add_space(3.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.restore.account)
+                .hint_text("Cuenta (vacío si la copia solo tiene una)")
+                .desired_width(260.0),
+        );
+        let resp = theme::password_field(
+            ui,
+            &mut self.cred_input,
+            "Credencial de administrador de la copia",
+        );
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Archivo de clave:");
+            match &self.restore.key_file {
+                Some(p) => {
+                    theme::path_label(ui, p);
+                    if ui.small_button("Quitar").clicked() {
+                        self.restore.key_file = None;
+                    }
+                }
+                None => {
+                    ui.label(RichText::new("ninguno").color(theme::MUTED));
+                }
+            }
+            if ui.small_button("Elegir…").clicked() {
+                self.target = Some(Target::RestoreKeyFile);
+                self.dialog.pick_file();
+            }
+        });
+        theme::hint(ui, "Solo si la cuenta de la copia usaba archivo de clave.");
+        if let Some(e) = &self.login_error {
+            theme::notice(ui, Level::Error, e.clone());
+        }
+        if let SessionState::Blocked { until } = self.session.state() {
+            let left = until.saturating_sub(now_unix());
+            theme::notice(
+                ui,
+                Level::Error,
+                format!("Demasiados intentos fallidos. Espera {left} s."),
+            );
+            return;
+        }
+        theme::notice(
+            ui,
+            Level::Info,
+            "Las claves siguen selladas con la credencial de la copia: después entrarás con esa misma credencial.",
+        );
+        let can = self.restore.backup.is_some() && !self.cred_input.is_empty() && self.idle();
+        let account = {
+            let a = self.restore.account.trim();
+            (!a.is_empty()).then(|| a.to_owned())
+        };
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(can, egui::Button::new("Comprobar sin restaurar"))
+                .on_hover_text("Abre la copia con la credencial y comprueba que todas las claves se pueden desellar. No escribe nada.")
+                .clicked()
+            {
+                if let Some(path) = self.restore.backup.clone() {
+                    self.submit(
+                        ui.ctx(),
+                        Job::VerifyBackup {
+                            account: account.clone(),
+                            credential: Credential::new(self.cred_input.clone()),
+                            key_file: self.restore.key_file.clone(),
+                            path,
+                        },
+                    );
+                }
+            }
+            if (ui.add_enabled(can, theme::primary("Restaurar")).clicked() || (enter && can))
+                && can
+            {
+                if let Some(backup) = self.restore.backup.clone() {
+                    let credential = Credential::new(std::mem::take(&mut self.cred_input));
+                    self.login_error = None;
+                    self.submit(
+                        ui.ctx(),
+                        Job::Restore {
+                            home: self.home.clone(),
+                            backup,
+                            account,
+                            credential,
+                            key_file: self.restore.key_file.clone(),
+                        },
+                    );
+                }
+            }
+        });
+        if let Some(label) = self.worker.busy() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                ui.label(label);
+            });
+        }
     }
 
     pub(super) fn unlock_screen(&mut self, ui: &mut egui::Ui) {

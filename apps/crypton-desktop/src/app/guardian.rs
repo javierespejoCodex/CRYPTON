@@ -250,7 +250,7 @@ impl CryptonApp {
             });
             theme::hint(
                 ui,
-                "Restaurar una copia del almacén sigue haciéndose con la CLI (crypton restore), con la credencial de la copia.",
+                "Para restaurar una copia del almacén, abre CRYPTON en un equipo o carpeta sin almacén y elige «Restaurar una copia» (con la credencial de la copia).",
             );
         });
     }

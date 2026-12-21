@@ -3,6 +3,8 @@
 ## [Sin publicar]
 
 ### Corregido
+- Comprobar una copia con una credencial equivocada ya no bloquea la sesión como «error seguro»:
+  solo un fallo de la credencial de la sesión la invalida.
 - Interfaz: ningún botón ni texto se sale de su panel. Las filas «etiqueta: valor» y las listas
   (identidades, destinatarios, componentes de Guardian, cuentas y autoridades) se reparten en
   varias líneas cuando no caben, en lugar de usar tablas de ancho fijo. Comprobado a 540, 700,
@@ -17,6 +19,10 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Restaurar una copia desde la aplicación**: en el primer uso (carpeta sin almacén), junto a
+  «Crear almacén nuevo». Pide la copia, la credencial de un administrador de la copia, la cuenta
+  si hay varias y el archivo de clave si lo usaba; «Comprobar sin restaurar» no escribe nada. Un
+  fallo cuenta como intento de acceso fallido y no escribe ningún archivo.
 - Prueba de capturas (`app::snapshots`, con `egui_kittest`, solo para desarrollo): genera
   imágenes de todas las pantallas a varios anchos para revisarlas. Necesita GPU, por lo que no
   corre en la integración continua.

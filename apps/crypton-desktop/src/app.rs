@@ -59,6 +59,20 @@ enum Target {
     LoginKeyFile,
     /// Dónde guardar un archivo de clave nuevo.
     NewKeyFile,
+    /// Copia de seguridad que restaurar (primer uso).
+    RestoreBackup,
+    /// Archivo de clave de la cuenta de la copia (primer uso).
+    RestoreKeyFile,
+}
+
+/// Restaurar una copia en el primer uso.
+#[derive(Debug, Default)]
+struct RestoreForm {
+    /// La pantalla de primer uso muestra «Restaurar» en lugar de «Crear».
+    active: bool,
+    backup: Option<PathBuf>,
+    account: String,
+    key_file: Option<PathBuf>,
 }
 
 /// Pasos del asistente de cifrado (especificación § 6).
@@ -254,6 +268,7 @@ pub struct CryptonApp {
     enc: EncryptForm,
     dec: DecryptForm,
     cont: ContainersForm,
+    restore: RestoreForm,
     revoke: Option<RevokeDialog>,
     rotate: Option<RotateDialog>,
     confirm_repair: bool,
@@ -312,6 +327,7 @@ impl CryptonApp {
             enc: EncryptForm::default(),
             dec: DecryptForm::default(),
             cont: ContainersForm::default(),
+            restore: RestoreForm::default(),
             revoke: None,
             rotate: None,
             confirm_repair: false,
@@ -476,6 +492,15 @@ impl CryptonApp {
         self.revocation = done.view.revocation;
         let origin = self.origin.take();
         match done.result {
+            Ok(Outcome::Restored(c, me)) => {
+                self.start_session(c, me, now);
+                self.restore = RestoreForm::default();
+                self.push(
+                    Level::Ok,
+                    "Copia restaurada: identidades, contactos y cuentas recuperados. Comprueba el estado en Guardian.",
+                );
+                self.section = Section::Home;
+            }
             Ok(Outcome::Initialized(c, me)) => {
                 self.start_session(c, me, now);
                 self.push(
@@ -579,7 +604,7 @@ impl CryptonApp {
             Err(e) => {
                 if done.was_unlock {
                     self.session.on_auth_failed(&e, now);
-                } else if e.is_authentication() {
+                } else if e.is_authentication() && done.session_auth {
                     // La credencial de la sesión ya no sirve: estado seguro.
                     self.session.critical_failure();
                     self.safe_error = true;
@@ -593,7 +618,7 @@ impl CryptonApp {
                     (None, _) => Op::Other,
                 };
                 let msg = logic::friendly_error(op, &e);
-                if done.was_unlock {
+                if done.was_unlock || !self.active() {
                     self.login_error = Some(msg.clone());
                 }
                 if let Some(p) = self.pending_inspect.take() {
@@ -925,6 +950,8 @@ impl CryptonApp {
         };
         match target {
             Target::LoginKeyFile => self.login_key_file = Some(path),
+            Target::RestoreBackup => self.restore.backup = Some(path),
+            Target::RestoreKeyFile => self.restore.key_file = Some(path),
             Target::NewKeyFile => {
                 if let Some(root) = crypton_api::portable::portable_root() {
                     if crypton_api::portable::is_inside(&root, &path) {
@@ -1179,7 +1206,11 @@ impl CryptonApp {
         self.repair_window(&ctx);
         self.dialog.update(&ctx);
         if let Some(path) = self.dialog.take_picked() {
-            if self.active() || self.target == Some(Target::LoginKeyFile) {
+            let before_session = matches!(
+                self.target,
+                Some(Target::LoginKeyFile | Target::RestoreBackup | Target::RestoreKeyFile)
+            );
+            if self.active() || before_session {
                 self.handle_picked(&ctx, path);
             }
         }
