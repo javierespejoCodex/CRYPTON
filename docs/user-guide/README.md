@@ -43,6 +43,12 @@ Genera `informe.pdf.crp`. Los destinatarios se indican por nombre o por un prefi
 (al menos 8 caracteres). Inclúyete a ti si quieres poder abrirlo después. La salida nunca
 sobrescribe un archivo existente salvo con `--force`.
 
+**Firmar** para que los destinatarios sepan que lo enviaste tú (solo ellos ven quién firma):
+
+```powershell
+crypton encrypt informe.pdf --to Luis --sign-as "Tu nombre"
+```
+
 ## 5. Inspeccionar, verificar y descifrar
 
 ```powershell
@@ -53,6 +59,16 @@ crypton decrypt informe.pdf.crp   # escribe informe.pdf solo si todo verifica
 
 Si el contenedor está alterado o truncado, el descifrado falla y **no** queda ningún archivo
 parcial.
+
+`verify` y `decrypt` muestran la **autoría**:
+
+* `✔ firmado por Ana`: firma válida de un contacto activo (o de una identidad tuya);
+* `⚠ sin firma`: no se puede saber quién lo creó;
+* `⚠ firmado por …, pero esa identidad está revocada`: la firma no garantiza la autoría;
+* `⚠ firma válida de una identidad desconocida`: importa y verifica su documento.
+
+Con `--require-signature`, solo se acepta un contenedor firmado por una identidad conocida y
+activa. Si no lo está, `decrypt` no escribe nada.
 
 ## 6. Revocar una identidad
 
@@ -95,7 +111,8 @@ Procedimientos completos y qué hacer en cada incidente: [manual de recuperació
 `credential change` lee dos líneas: la credencial actual y la nueva.
 
 Códigos de salida: `0` correcto · `1` error general · `2` contenedor alterado, malformado o no
-soportado · `3` autenticación fallida o bloqueada · `4` ninguna identidad propia es destinataria.
+soportado · `3` autenticación fallida o bloqueada · `4` ninguna identidad propia es destinataria
+· `5` se exigió firma de confianza y no la hay.
 
 ## 9. Registro de eventos
 
@@ -116,10 +133,12 @@ Usa el mismo directorio de datos que la CLI. Al abrirla:
 
 Pestañas:
 
-* **Cifrar**: elige el archivo y marca los destinatarios. Antes de cifrar se muestra un resumen
+* **Cifrar**: elige el archivo, marca los destinatarios y elige si firmar (por defecto, con tu
+  primera identidad activa). Antes de cifrar se muestra un resumen
   para confirmar. Avisa si no te incluyes (no podrías abrir el contenedor) o si hay identidades
   con el mismo nombre.
 * **Descifrar**: al elegir un contenedor muestra sus metadatos públicos y si puedes abrirlo.
+  Al verificar o descifrar indica la autoría (en verde si la firma es de confianza).
   *Verificar* comprueba todo sin escribir; *Descifrar* solo escribe el archivo si todo es auténtico.
 * **Identidades**: crear identidades propias, exportar documentos públicos, importar contactos y
   revocaciones, revocar (pide escribir el nombre para confirmar) y eliminar contactos.

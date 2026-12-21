@@ -79,7 +79,7 @@ crp-v0.1-basic.crp` (claves de prueba en `tests/interop.rs`).
 
 ## 7. Cuestiones abiertas
 
-* Firma/manifiesto opcional (CU-02): reservado un flag en una versión futura.
+* Firma opcional del remitente (CU-02): resuelta en [CRP 0.2](crp-v0.2.md).
 * Suite híbrida con ML-KEM-768 (D-02).
 * Tamaño de bloque por perfil y límites definitivos (D-10), tras mediciones.
 * La referencia de destinatario (16 B de huella) permite a un observador correlacionar

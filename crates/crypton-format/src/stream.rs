@@ -3,17 +3,24 @@
 use std::io::{Read, Write};
 
 use crypton_crypto::aead::{self, AeadKey, NONCE_LEN, TAG_LEN};
+use crypton_crypto::ed25519::{self, Ed25519Secret};
+use crypton_crypto::hash::Sha256Stream;
 use crypton_crypto::x25519::X25519Secret;
 use crypton_crypto::{hash, kdf, rng, suite_name};
 use crypton_types::{Error, Fingerprint, Result, Secret};
 use zeroize::Zeroize;
 
-use crate::header::{Header, RecipientEntry, MAX_BLOCK_SIZE, MAX_RECIPIENTS, MIN_BLOCK_SIZE};
-use crate::io::{ChunkReader, DigestWriter};
+use crate::header::{
+    Header, RecipientEntry, MAX_BLOCK_SIZE, MAX_RECIPIENTS, MIN_BLOCK_SIZE, TRAILER_LEN,
+};
+use crate::io::{ChunkReader, DigestWriter, TailReader};
 
 const INFO_WRAP: &[u8] = b"CRYPTON/CRP/v0.1/wrap";
 const INFO_HEADER: &[u8] = b"CRYPTON/CRP/v0.1/header";
 const INFO_BLOCKS: &[u8] = b"CRYPTON/CRP/v0.1/blocks";
+const INFO_SIGNER: &[u8] = b"CRYPTON/CRP/v0.2/signer";
+const INFO_TRAILER: &[u8] = b"CRYPTON/CRP/v0.2/trailer";
+const DOMAIN_SIGNATURE: &[u8] = b"CRYPTON/CRP/v0.2/signature";
 
 /// Clave pública de un destinatario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,15 +36,34 @@ pub struct DecryptionKey<'a> {
     pub secret: &'a X25519Secret,
 }
 
+/// Claves del remitente para firmar un contenedor (CU-02).
 #[derive(Debug, Clone, Copy)]
-pub struct EncryptOptions {
-    pub block_size: u32,
+pub struct Signer<'a> {
+    /// Clave pública X25519 de la identidad firmante (necesaria para que el
+    /// destinatario calcule su huella).
+    pub x25519_public: [u8; 32],
+    pub ed25519: &'a Ed25519Secret,
 }
 
-impl Default for EncryptOptions {
+/// Claves públicas del remitente de un contenedor firmado, ya verificadas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignerPublic {
+    pub x25519_public: [u8; 32],
+    pub ed25519_public: [u8; 32],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct EncryptOptions<'a> {
+    pub block_size: u32,
+    /// Si está presente, el contenedor se firma (CRP 0.2).
+    pub signer: Option<Signer<'a>>,
+}
+
+impl Default for EncryptOptions<'_> {
     fn default() -> Self {
         Self {
             block_size: 64 * 1024,
+            signer: None,
         }
     }
 }
@@ -56,6 +82,8 @@ pub struct DecryptSummary {
     pub plaintext_len: u64,
     pub blocks: u64,
     pub recipient: Fingerprint,
+    /// Remitente cuya firma se ha verificado; `None` si el contenedor no está firmado.
+    pub signer: Option<SignerPublic>,
 }
 
 /// Metadatos públicos de un contenedor (RF-05). No requieren claves.
@@ -68,6 +96,8 @@ pub struct ContainerInfo {
     pub header_len: usize,
     pub block_size: u32,
     pub recipient_refs: Vec<[u8; Fingerprint::SHORT_LEN]>,
+    /// Lleva firma. El remitente va cifrado: solo los destinatarios lo ven.
+    pub signed: bool,
 }
 
 struct ContainerKeys {
@@ -181,10 +211,26 @@ pub fn encrypt<R: Read, W: Write>(
 
     let mut header = Header::new(entries, salt, opts.block_size);
     let keys = derive_keys(cek.expose(), &salt);
+    if let Some(sg) = &opts.signer {
+        let mut pk = [0u8; 64];
+        pk[..32].copy_from_slice(&sg.x25519_public);
+        pk[32..].copy_from_slice(&sg.ed25519.public_key());
+        let key = kdf::hkdf_sha256(cek.expose(), &salt, INFO_SIGNER);
+        let sealed = aead::seal(key.expose(), &[0u8; NONCE_LEN], &[], &pk)?;
+        header.set_signer_box(
+            sealed
+                .try_into()
+                .map_err(|_| Error::Crypto("longitud del remitente cifrado"))?,
+        );
+    }
     header.mac = hash::hmac_sha256(keys.header.expose(), &header.authenticated_bytes());
 
     let mut out = DigestWriter::new(output);
-    out.write_all(&header.to_bytes())?;
+    let header_bytes = header.to_bytes();
+    out.write_all(&header_bytes)?;
+    // Resumen de todo lo que cubre la firma: cabecera completa y bloques.
+    let mut signed_content = Sha256Stream::new();
+    signed_content.update(&header_bytes);
 
     let cipher = AeadKey::new(keys.blocks.expose());
     let mut reader = ChunkReader::new(input, opts.block_size as usize);
@@ -194,11 +240,20 @@ pub fn encrypt<R: Read, W: Write>(
         let (chunk, last) = reader.next_chunk()?;
         let ct = cipher.seal(&block_nonce(index, last), &header.mac, chunk)?;
         out.write_all(&ct)?;
+        signed_content.update(&ct);
         plaintext_len += chunk.len() as u64;
         index += 1;
         if last {
             break;
         }
+    }
+    if let Some(sg) = &opts.signer {
+        let digest = signed_content.finalize();
+        let sig = sg.ed25519.sign(&[DOMAIN_SIGNATURE, &digest].concat());
+        let key = kdf::hkdf_sha256(cek.expose(), &salt, INFO_TRAILER);
+        let trailer = aead::seal(key.expose(), &[0u8; NONCE_LEN], &header.mac, &sig)?;
+        debug_assert_eq!(trailer.len(), TRAILER_LEN);
+        out.write_all(&trailer)?;
     }
     let (container_sha256, container_len) = out.finish()?;
     Ok(EncryptSummary {
@@ -240,23 +295,65 @@ pub fn decrypt<R: Read, W: Write>(
         return Err(Error::IntegrityFailure);
     }
 
+    // Remitente (solo legible por los destinatarios).
+    let signer = match &header.signer_box {
+        Some(sb) => {
+            let key = kdf::hkdf_sha256(cek.expose(), &header.salt, INFO_SIGNER);
+            let mut pk = aead::open(key.expose(), &[0u8; NONCE_LEN], &[], sb)?;
+            let parsed = SignerPublic {
+                x25519_public: pk[..32].try_into().map_err(|_| Error::IntegrityFailure)?,
+                ed25519_public: pk[32..64].try_into().map_err(|_| Error::IntegrityFailure)?,
+            };
+            pk.zeroize();
+            Some(parsed)
+        }
+        None => None,
+    };
+
+    let mut tail = TailReader::new(input, if signer.is_some() { TRAILER_LEN } else { 0 });
+    let mut signed_content = Sha256Stream::new();
+    signed_content.update(&header.to_bytes());
+
     let cipher = AeadKey::new(ck.blocks.expose());
-    let mut reader = ChunkReader::new(input, header.block_size as usize + TAG_LEN);
     let mut index: u64 = 0;
     let mut plaintext_len: u64 = 0;
-    loop {
-        let (chunk, last) = reader.next_chunk()?;
-        if chunk.len() < TAG_LEN {
+    {
+        let mut reader = ChunkReader::new(&mut tail, header.block_size as usize + TAG_LEN);
+        loop {
+            let (chunk, last) = reader.next_chunk()?;
+            if chunk.len() < TAG_LEN {
+                return Err(Error::IntegrityFailure);
+            }
+            signed_content.update(chunk);
+            let mut pt = cipher.open(&block_nonce(index, last), &header.mac, chunk)?;
+            let res = output.write_all(&pt);
+            plaintext_len += pt.len() as u64;
+            pt.zeroize();
+            res?;
+            index = index.checked_add(1).ok_or(Error::IntegrityFailure)?;
+            if last {
+                break;
+            }
+        }
+    }
+
+    // La firma se comprueba antes de dar el contenido por válido (CU-03 paso 6).
+    if let Some(sp) = &signer {
+        let trailer = tail.into_tail();
+        if trailer.len() != TRAILER_LEN {
             return Err(Error::IntegrityFailure);
         }
-        let mut pt = cipher.open(&block_nonce(index, last), &header.mac, chunk)?;
-        let res = output.write_all(&pt);
-        plaintext_len += pt.len() as u64;
-        pt.zeroize();
-        res?;
-        index = index.checked_add(1).ok_or(Error::IntegrityFailure)?;
-        if last {
-            break;
+        let key = kdf::hkdf_sha256(cek.expose(), &header.salt, INFO_TRAILER);
+        let sig: [u8; 64] = aead::open(key.expose(), &[0u8; NONCE_LEN], &header.mac, &trailer)?
+            .try_into()
+            .map_err(|_| Error::IntegrityFailure)?;
+        let digest = signed_content.finalize();
+        if !ed25519::verify(
+            &sp.ed25519_public,
+            &[DOMAIN_SIGNATURE, &digest].concat(),
+            &sig,
+        ) {
+            return Err(Error::IntegrityFailure);
         }
     }
     output.flush()?;
@@ -264,6 +361,7 @@ pub fn decrypt<R: Read, W: Write>(
         plaintext_len,
         blocks: index,
         recipient,
+        signer,
     })
 }
 
@@ -279,5 +377,6 @@ pub fn inspect<R: Read>(mut input: R) -> Result<ContainerInfo> {
         header_len: h.len(),
         block_size: h.block_size,
         recipient_refs: h.recipients.iter().map(|r| r.key_ref).collect(),
+        signed: h.is_signed(),
     })
 }

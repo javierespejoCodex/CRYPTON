@@ -26,12 +26,12 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Bloqueo por intentos con espera creciente | CU-07 | RF-07, ST-02 |
 | Copia de seguridad, comprobación sin restaurar y restauración | CU-15 | RF-16, HU-11 |
 | Cambio de credencial, rotación de identidades con sucesora firmada y certificados de revocación anticipados | CU-15 | RF-16, D-08 |
+| Firma opcional del remitente, oculta a terceros y ligada al contenedor (CRP 0.2) | CU-02 | RF-02 |
 | Registro de eventos sin secretos | — | RF-09 |
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
 
-Pendiente para siguientes iteraciones: firma opcional de contenedores (CU-02), roles
-diferenciados, antigüedad máxima de revocaciones (ST-14), interfaz C ABI, *fuzzing* continuo, parte post-cuántica (D-02).
+Pendiente para siguientes iteraciones: roles diferenciados, antigüedad máxima de revocaciones (ST-14), interfaz C ABI, *fuzzing* continuo, parte post-cuántica (D-02).
 Etapas 2–8 según el plan maestro.
 
 ## Compilar y probar

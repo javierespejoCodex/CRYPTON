@@ -206,3 +206,93 @@ fn key_lifecycle_commands() {
         "{list}"
     );
 }
+
+#[test]
+fn signed_containers() {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b) = (d.path().join("a"), d.path().join("b"));
+    let p = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+    for (h, n, c) in [(&a, "Ana", "cred-ana-123"), (&b, "Beto", "cred-beto-123")] {
+        ok(crypton(h, &["init"], Some(c)));
+        ok(crypton(h, &["identity", "create", "--name", n], Some(c)));
+        ok(crypton(
+            h,
+            &["identity", "export", n, "-o", &p(&format!("{n}.cid.json"))],
+            None,
+        ));
+    }
+    ok(crypton(
+        &a,
+        &["contact", "import", &p("Beto.cid.json")],
+        None,
+    ));
+    ok(crypton(
+        &b,
+        &["contact", "import", &p("Ana.cid.json")],
+        None,
+    ));
+    std::fs::write(p("m.txt"), "mensaje").unwrap();
+
+    let out = ok(crypton(
+        &a,
+        &[
+            "encrypt",
+            &p("m.txt"),
+            "--to",
+            "Beto",
+            "--sign-as",
+            "Ana",
+            "-o",
+            &p("s.crp"),
+        ],
+        Some("cred-ana-123"),
+    ));
+    assert!(out.contains("Firmado por: Ana"));
+    ok(crypton(
+        &a,
+        &["encrypt", &p("m.txt"), "--to", "Beto", "-o", &p("u.crp")],
+        Some("cred-ana-123"),
+    ));
+
+    let out = ok(crypton(
+        &b,
+        &["verify", &p("s.crp"), "--require-signature"],
+        Some("cred-beto-123"),
+    ));
+    assert!(out.contains("firmado por Ana"), "{out}");
+    let o = crypton(
+        &b,
+        &["verify", &p("u.crp"), "--require-signature"],
+        Some("cred-beto-123"),
+    );
+    assert_eq!(o.status.code(), Some(5));
+    let o = crypton(
+        &b,
+        &[
+            "decrypt",
+            &p("u.crp"),
+            "-o",
+            &p("u.out"),
+            "--require-signature",
+        ],
+        Some("cred-beto-123"),
+    );
+    assert_eq!(o.status.code(), Some(5));
+    assert!(!d.path().join("u.out").exists());
+    ok(crypton(
+        &b,
+        &[
+            "decrypt",
+            &p("s.crp"),
+            "-o",
+            &p("s.out"),
+            "--require-signature",
+        ],
+        Some("cred-beto-123"),
+    ));
+    let info = ok(crypton(&b, &["inspect", &p("s.crp")], None));
+    assert!(
+        info.contains("CRP 0.2") && info.contains("firmado"),
+        "{info}"
+    );
+}

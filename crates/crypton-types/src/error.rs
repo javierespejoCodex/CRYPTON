@@ -28,6 +28,10 @@ pub enum Error {
     )]
     IntegrityFailure,
 
+    /// Se exigía la firma de una identidad conocida y activa y no la hay.
+    #[error("autoría no garantizada: {0}")]
+    UntrustedSignature(String),
+
     #[error("versión de formato CRP no soportada: {major}.{minor}")]
     UnsupportedVersion { major: u8, minor: u8 },
 

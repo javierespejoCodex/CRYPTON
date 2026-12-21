@@ -42,7 +42,16 @@ fn data(len: usize) -> Vec<u8> {
 fn seal(pt: &[u8], to: &[&Party]) -> Vec<u8> {
     let mut out = vec![];
     let rs: Vec<_> = to.iter().map(|p| p.public()).collect();
-    encrypt(pt, &mut out, &rs, &EncryptOptions { block_size: BS }).unwrap();
+    encrypt(
+        pt,
+        &mut out,
+        &rs,
+        &EncryptOptions {
+            block_size: BS,
+            signer: None,
+        },
+    )
+    .unwrap();
     out
 }
 
@@ -205,19 +214,34 @@ fn inspect_reveals_only_public_metadata() {
 fn policy_checks_on_encrypt() {
     let a = Party::new(1);
     let mut out = vec![];
-    assert!(encrypt(&b"x"[..], &mut out, &[], &EncryptOptions { block_size: BS }).is_err());
+    assert!(encrypt(
+        &b"x"[..],
+        &mut out,
+        &[],
+        &EncryptOptions {
+            block_size: BS,
+            signer: None
+        }
+    )
+    .is_err());
     assert!(encrypt(
         &b"x"[..],
         &mut out,
         &[a.public(), a.public()],
-        &EncryptOptions { block_size: BS }
+        &EncryptOptions {
+            block_size: BS,
+            signer: None
+        }
     )
     .is_err());
     assert!(encrypt(
         &b"x"[..],
         &mut out,
         &[a.public()],
-        &EncryptOptions { block_size: 10 }
+        &EncryptOptions {
+            block_size: 10,
+            signer: None
+        }
     )
     .is_err());
 }

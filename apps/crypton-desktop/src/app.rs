@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use crypton_api::{
     now_unix, Credential, Error, Fingerprint, IdentitySummary, InspectReport, PlatformInfo,
-    Profile, RevocationReason, Session, SessionState, TrustState, MIN_CREDENTIAL_LEN,
+    Profile, RevocationReason, Session, SessionState, SignatureStatus, TrustState,
+    MIN_CREDENTIAL_LEN,
 };
 use eframe::egui::{self, Color32, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -50,6 +51,7 @@ enum Target {
 enum Level {
     Info,
     Ok,
+    Warn,
     Error,
 }
 
@@ -58,6 +60,10 @@ struct EncryptForm {
     input: Option<PathBuf>,
     output: Option<PathBuf>,
     selected: BTreeSet<Fingerprint>,
+    /// Identidad propia con la que firmar (CU-02); `None`: sin firma.
+    sign_as: Option<Fingerprint>,
+    /// La firma se propone por defecto una sola vez; luego manda el usuario.
+    sign_defaulted: bool,
     overwrite: bool,
     confirming: bool,
     result: Option<String>,
@@ -261,8 +267,12 @@ impl CryptonApp {
             }
             Ok(Outcome::Encrypted(r)) => {
                 let to: Vec<String> = r.recipients.iter().map(|i| i.name.clone()).collect();
+                let signed = match &r.signed_by {
+                    Some(i) => format!("{} ({})", i.name, i.fingerprint.display_short()),
+                    None => "sin firma".into(),
+                };
                 self.enc.result = Some(format!(
-                    "Contenedor: {}\nHuella SHA-256: {}\n{} → {} en {} bloques\nDestinatarios: {}",
+                    "Contenedor: {}\nHuella SHA-256: {}\n{} → {} en {} bloques\nDestinatarios: {}\nFirma: {signed}",
                     r.output.display(),
                     r.container_sha256,
                     logic::human_bytes(r.plaintext_len),
@@ -274,23 +284,27 @@ impl CryptonApp {
             }
             Ok(Outcome::Decrypted(r)) => {
                 let m = format!(
-                    "Verificado y descifrado en {} ({}, como «{}»).",
+                    "Verificado y descifrado en {} ({}, como «{}»).\nAutoría: {}.",
                     r.output.display(),
                     logic::human_bytes(r.plaintext_len),
-                    r.recipient.name
+                    r.recipient.name,
+                    r.signature.describe()
                 );
-                self.dec.result = Some((Level::Ok, m.clone()));
-                self.push(Level::Ok, m);
+                let level = signature_level(&r.signature);
+                self.dec.result = Some((level, m.clone()));
+                self.push(level, m);
             }
             Ok(Outcome::Verified(r)) => {
                 let m = format!(
-                    "Contenedor íntegro y auténtico: {}, {} bloques, para «{}».",
+                    "Contenedor íntegro: {}, {} bloques, para «{}».\nAutoría: {}.",
                     logic::human_bytes(r.plaintext_len),
                     r.blocks,
-                    r.recipient.name
+                    r.recipient.name,
+                    r.signature.describe()
                 );
-                self.dec.result = Some((Level::Ok, m.clone()));
-                self.push(Level::Ok, m);
+                let level = signature_level(&r.signature);
+                self.dec.result = Some((level, m.clone()));
+                self.push(level, m);
             }
             Ok(Outcome::Inspected(r)) => self.dec.inspect = Some(r),
             Err(e) => {
@@ -505,6 +519,59 @@ impl CryptonApp {
             .collect();
         self.enc.selected.retain(|f| valid.contains(f));
 
+        // Firma (CU-02): por defecto, la primera identidad propia activa.
+        let signers: Vec<(Fingerprint, String)> = self
+            .identities
+            .iter()
+            .filter(|i| i.local && i.trust.is_active())
+            .map(|i| {
+                (
+                    i.fingerprint,
+                    format!("{} ({})", i.name, i.fingerprint.display_short()),
+                )
+            })
+            .collect();
+        if !self.enc.sign_defaulted && !signers.is_empty() {
+            self.enc.sign_as = Some(signers[0].0);
+            self.enc.sign_defaulted = true;
+        }
+        if let Some(fp) = self.enc.sign_as {
+            if !signers.iter().any(|(f, _)| *f == fp) {
+                self.enc.sign_as = None;
+            }
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Firmar como:");
+            let current = self
+                .enc
+                .sign_as
+                .and_then(|fp| signers.iter().find(|(f, _)| *f == fp))
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| "sin firma".into());
+            let before = self.enc.sign_as;
+            egui::ComboBox::from_id_salt("sign-as")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.enc.sign_as, None, "sin firma");
+                    for (fp, name) in &signers {
+                        ui.selectable_value(&mut self.enc.sign_as, Some(*fp), name);
+                    }
+                });
+            if self.enc.sign_as != before {
+                self.enc.confirming = false;
+            }
+        });
+        ui.label(
+            RichText::new(if self.enc.sign_as.is_some() {
+                "Los destinatarios podrán comprobar que lo enviaste tú. Solo ellos ven quién firma."
+            } else {
+                "Sin firma, los destinatarios no pueden saber quién creó el contenedor."
+            })
+            .small()
+            .weak(),
+        );
+
         ui.add_space(6.0);
         let out = self.enc.output.clone();
         if path_row(ui, "Guardar como", out.as_ref(), "Cambiar…") {
@@ -549,6 +616,13 @@ impl CryptonApp {
                     ui.label(format!("Archivo: {}", i.display()));
                 }
                 ui.label(format!("Para: {}", names.join(", ")));
+                let signer = self
+                    .enc
+                    .sign_as
+                    .and_then(|fp| self.identities.iter().find(|i| i.fingerprint == fp))
+                    .map(|i| format!("{} ({})", i.name, i.fingerprint.display_short()))
+                    .unwrap_or_else(|| "sin firma".into());
+                ui.label(format!("Firma: {signer}"));
                 if let Some(o) = &self.enc.output {
                     ui.label(format!("Salida: {}", o.display()));
                 }
@@ -568,6 +642,7 @@ impl CryptonApp {
                                 input,
                                 output,
                                 recipients: selected.clone(),
+                                sign_as: self.enc.sign_as,
                                 overwrite: self.enc.overwrite,
                             };
                             self.submit(ui.ctx(), job);
@@ -608,6 +683,11 @@ impl CryptonApp {
                     logic::human_bytes(r.info.block_size as u64),
                     logic::human_bytes(r.container_len),
                 ));
+                ui.label(if r.info.signed {
+                    "Firmado: el remitente solo se muestra al descifrar o verificar."
+                } else {
+                    "Sin firma."
+                });
                 ui.label(format!("Destinatarios: {}", r.recipients.len()));
                 for (key_ref, id) in &r.recipients {
                     let who = match id {
@@ -1161,10 +1241,19 @@ fn clear(s: &mut String) {
     s.clear();
 }
 
+fn signature_level(s: &SignatureStatus) -> Level {
+    match s {
+        _ if s.is_trusted() => Level::Ok,
+        SignatureStatus::Unsigned => Level::Info,
+        _ => Level::Warn,
+    }
+}
+
 fn color(level: Level) -> Color32 {
     match level {
         Level::Info => Color32::GRAY,
         Level::Ok => OK,
+        Level::Warn => WARN,
         Level::Error => ERR,
     }
 }

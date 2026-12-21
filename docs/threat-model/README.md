@@ -15,6 +15,7 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra | ST-13 |
 | Pérdida de claves o de la credencial (R08) | Copia sellada comprobable, certificado de revocación anticipado y rotación con sucesora firmada (ADR-0011) | IT |
 | Credencial expuesta | Cambio de credencial con nueva KEK y nuevo sellado de todas las claves | IT |
+| Suplantación del remitente | Firma Ed25519 opcional de cabecera y bloques, cifrada y ligada al contenedor (CRP 0.2) | IT, ST |
 | Revocación falsificada | Debe estar firmada por la propia identidad | IT |
 
 ## Qué NO protege (límites explícitos)
@@ -24,9 +25,11 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Ataque fuera de línea a la credencial.** Quien copie `keystore.json` puede probar
   credenciales sin el contador de intentos; solo le frena el coste de Argon2id. Usa credenciales
   largas. Un token independiente (alternativa B del USB, D-03) queda para la etapa 2.
-* **Autenticidad del remitente.** CRP 0.1 no firma los contenedores (CU-02 pendiente): un
-  destinatario sabe que el contenido no fue alterado *tras* cifrarse, pero no quién lo cifró.
-  Cualquiera con tu documento público puede cifrarte archivos.
+* **Autenticidad del remitente.** La firma es opcional (CRP 0.2, ADR-0012). En un contenedor
+  sin firma, el destinatario sabe que no se alteró *tras* cifrarse, pero no quién lo cifró:
+  cualquiera con su documento público puede cifrarle archivos. `--require-signature` rechaza
+  contenedores sin firma de confianza. La firma no tiene sello de tiempo ni sirve como prueba
+  ante terceros.
 * **Verificación de huellas.** Importar un documento autofirmado no prueba a quién pertenece:
   compara la huella con su titular por un canal independiente.
 * **Identidades sustituidas.** Una identidad rotada (`superseded`) sigue descifrando lo antiguo.

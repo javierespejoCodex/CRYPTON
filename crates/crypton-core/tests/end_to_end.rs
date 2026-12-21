@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crypton_core::{Crypton, Error, Profile, RevocationReason};
+use crypton_core::{Crypton, Error, Profile, RevocationReason, SignatureStatus};
 use crypton_testkit::{credential, dir_contains, sample_data, tempdir, TempDir, PLAINTEXT_MARKER};
 
 const ALICE_CRED: &str = "alice-credencial-1";
@@ -42,7 +42,7 @@ impl User {
     fn encrypt(&self, input: &Path, output: &Path, to: &[&str]) -> Result<(), Error> {
         let to: Vec<String> = to.iter().map(|s| s.to_string()).collect();
         self.c
-            .encrypt_file(&credential(self.cred), input, output, &to, false)
+            .encrypt_file(&credential(self.cred), input, output, &to, None, false)
             .map(|_| ())
     }
 
@@ -523,4 +523,169 @@ fn backup_can_be_verified_without_restoring() {
     bytes[n] ^= 0x01;
     fs::write(&b, bytes).unwrap();
     assert!(Crypton::verify_backup(&b, &credential(BOB_CRED)).is_err());
+}
+
+// ---- firma del remitente (CU-02) -------------------------------------------
+
+fn signed_exchange() -> (User, User, PathBuf) {
+    let (alice, bob, _, _) = exchange();
+    let p = alice.file("firmado.txt");
+    fs::write(&p, b"de parte de Alice").unwrap();
+    let ct = alice.file("firmado.crp");
+    let r = alice
+        .c
+        .encrypt_file(
+            &credential(ALICE_CRED),
+            &p,
+            &ct,
+            &["Bob".into()],
+            Some("Alice"),
+            false,
+        )
+        .unwrap();
+    assert_eq!(r.signed_by.unwrap().name, "Alice");
+    let shared = bob.file("firmado.crp");
+    fs::copy(&ct, &shared).unwrap();
+    (alice, bob, shared)
+}
+
+#[test]
+fn cu02_signed_container_identifies_sender() {
+    let (_alice, bob, ct) = signed_exchange();
+    let r = bob
+        .c
+        .decrypt_file(&credential(BOB_CRED), &ct, &bob.file("f.txt"), false)
+        .unwrap();
+    match &r.signature {
+        SignatureStatus::Known(i) => assert_eq!(i.name, "Alice"),
+        other => panic!("{other:?}"),
+    }
+    assert!(r.signature.is_trusted());
+    let v = bob.c.verify_file(&credential(BOB_CRED), &ct).unwrap();
+    assert_eq!(v.signature, r.signature);
+    assert!(Crypton::inspect_file(&ct, None).unwrap().info.signed);
+}
+
+#[test]
+fn cu02_unsigned_and_unknown_signers_are_reported() {
+    let (_alice, bob, ct, _) = exchange();
+    let r = bob.c.verify_file(&credential(BOB_CRED), &ct).unwrap();
+    assert_eq!(r.signature, SignatureStatus::Unsigned);
+    assert!(!r.signature.is_trusted());
+
+    // Carol firma sin que Bob la tenga como contacto.
+    let mut carol = User::new("Carol", "carol-credencial-3");
+    let bob_doc = bob.export("Bob");
+    carol.c.import_contact(&bob_doc).unwrap();
+    let p = carol.file("c.txt");
+    fs::write(&p, b"hola").unwrap();
+    let ct = carol.file("c.crp");
+    carol
+        .c
+        .encrypt_file(
+            &credential("carol-credencial-3"),
+            &p,
+            &ct,
+            &["Bob".into()],
+            Some("Carol"),
+            false,
+        )
+        .unwrap();
+    let carol_fp = carol.c.resolve("Carol").unwrap().fingerprint;
+    let r = bob.c.verify_file(&credential(BOB_CRED), &ct).unwrap();
+    assert_eq!(r.signature, SignatureStatus::Unknown(carol_fp));
+    assert!(!r.signature.is_trusted());
+}
+
+#[test]
+fn cu02_signature_by_revoked_identity_is_not_trusted() {
+    let (alice, mut bob, ct) = signed_exchange();
+    let rec = alice
+        .c
+        .revocation_certificate(
+            &credential(ALICE_CRED),
+            "Alice",
+            RevocationReason::Compromised,
+        )
+        .unwrap();
+    bob.c.import_revocation(&rec).unwrap();
+    let r = bob.c.verify_file(&credential(BOB_CRED), &ct).unwrap();
+    assert!(matches!(&r.signature, SignatureStatus::Known(i) if !i.trust.is_active()));
+    assert!(!r.signature.is_trusted());
+    assert!(r.signature.describe().contains("no garantiza"));
+}
+
+#[test]
+fn cu02_cannot_sign_with_contact_or_revoked_identity() {
+    let (mut alice, _bob, _, _) = exchange();
+    let p = alice.file("x.txt");
+    fs::write(&p, b"x").unwrap();
+    let to = ["Bob".to_string()];
+    let err = alice
+        .c
+        .encrypt_file(
+            &credential(ALICE_CRED),
+            &p,
+            &alice.file("a.crp"),
+            &to,
+            Some("Bob"),
+            false,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::Policy(_)));
+    alice
+        .c
+        .revoke_identity(&credential(ALICE_CRED), "Alice", RevocationReason::Retired)
+        .unwrap();
+    let err = alice
+        .c
+        .encrypt_file(
+            &credential(ALICE_CRED),
+            &p,
+            &alice.file("b.crp"),
+            &to,
+            Some("Alice"),
+            false,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::IdentityRevoked(_)));
+    assert!(!alice.file("a.crp").exists() && !alice.file("b.crp").exists());
+}
+
+#[test]
+fn cu02_signed_only_refuses_untrusted_containers_without_writing() {
+    let (_alice, bob, unsigned, _) = exchange();
+    let out = bob.file("u.pdf");
+    let e = bob
+        .c
+        .decrypt_file_signed_only(&credential(BOB_CRED), &unsigned, &out, false)
+        .unwrap_err();
+    assert!(matches!(e, Error::UntrustedSignature(_)), "{e}");
+    assert!(!out.exists());
+    no_temp_leftovers(&bob.work);
+
+    let (_alice, bob, signed) = signed_exchange();
+    let out = bob.file("s.txt");
+    let r = bob
+        .c
+        .decrypt_file_signed_only(&credential(BOB_CRED), &signed, &out, false)
+        .unwrap();
+    assert!(r.signature.is_trusted());
+    assert_eq!(fs::read(out).unwrap(), b"de parte de Alice");
+}
+
+#[test]
+fn cu02_tampered_signed_container_writes_nothing() {
+    let (_alice, bob, ct) = signed_exchange();
+    let mut bytes = fs::read(&ct).unwrap();
+    let n = bytes.len();
+    bytes[n - 5] ^= 1; // dentro de la firma cifrada
+    fs::write(&ct, bytes).unwrap();
+    let out = bob.file("no.txt");
+    assert!(matches!(
+        bob.c.decrypt_file(&credential(BOB_CRED), &ct, &out, false),
+        Err(Error::IntegrityFailure)
+    ));
+    assert!(!out.exists());
+    no_temp_leftovers(&bob.work);
 }

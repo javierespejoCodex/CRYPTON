@@ -9,8 +9,8 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use crypton_auth::LockoutPolicy;
-use crypton_format::{DecryptionKey, EncryptOptions, RecipientKey};
-use crypton_identity::{IdentityDocument, IdentityKeys, RevocationRecord};
+use crypton_format::{DecryptionKey, EncryptOptions, RecipientKey, Signer, SignerPublic};
+use crypton_identity::{fingerprint_of, IdentityDocument, IdentityKeys, RevocationRecord};
 use crypton_keystore::{Keystore, Unlocked};
 use crypton_storage::{AtomicOutput, EventLog, Outcome};
 
@@ -37,6 +37,50 @@ pub struct IdentitySummary {
     pub predecessor: Option<Fingerprint>,
 }
 
+/// Autoría de un contenedor descifrado o verificado (CU-02).
+///
+/// Si el contenedor está firmado, la firma ya se ha comprobado: una firma
+/// inválida hace fallar toda la operación con `IntegrityFailure`. Lo que
+/// distingue cada caso es si se conoce y se confía en el firmante.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureStatus {
+    /// Sin firma: cualquiera con las claves públicas de los destinatarios pudo crearlo.
+    Unsigned,
+    /// Firmado por una identidad conocida (propia o contacto). Consultar su
+    /// `trust`: si está revocada, la firma no garantiza la autoría.
+    Known(IdentitySummary),
+    /// Firma válida de una identidad que no está entre tus contactos.
+    Unknown(Fingerprint),
+}
+
+impl SignatureStatus {
+    /// Firmado por una identidad conocida y activa.
+    pub fn is_trusted(&self) -> bool {
+        matches!(self, SignatureStatus::Known(i) if i.trust.is_active())
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            SignatureStatus::Unsigned => "sin firma: no se puede saber quién lo creó".into(),
+            SignatureStatus::Known(i) if i.trust.is_active() => format!(
+                "firmado por {} ({}){}",
+                i.name,
+                i.fingerprint.display_short(),
+                if i.local { ", identidad propia" } else { "" }
+            ),
+            SignatureStatus::Known(i) => format!(
+                "firmado por {} ({}), pero esa identidad está {}: la firma no garantiza la autoría",
+                i.name,
+                i.fingerprint.display_short(),
+                i.trust
+            ),
+            SignatureStatus::Unknown(fp) => format!(
+                "firma válida de una identidad desconocida ({fp}): importa y verifica su documento para saber quién es"
+            ),
+        }
+    }
+}
+
 /// Resultado de rotar una identidad propia.
 #[derive(Debug, Clone)]
 pub struct RotationReport {
@@ -54,6 +98,8 @@ pub struct EncryptReport {
     /// SHA-256 del contenedor (hex).
     pub container_sha256: String,
     pub recipients: Vec<IdentitySummary>,
+    /// Identidad propia con la que se firmó, si se firmó (CU-02).
+    pub signed_by: Option<IdentitySummary>,
     pub plaintext_len: u64,
     pub container_len: u64,
     pub blocks: u64,
@@ -63,6 +109,7 @@ pub struct EncryptReport {
 pub struct DecryptReport {
     pub output: PathBuf,
     pub recipient: IdentitySummary,
+    pub signature: SignatureStatus,
     pub plaintext_len: u64,
     pub blocks: u64,
 }
@@ -70,6 +117,7 @@ pub struct DecryptReport {
 #[derive(Debug, Clone)]
 pub struct VerifyReport {
     pub recipient: IdentitySummary,
+    pub signature: SignatureStatus,
     pub plaintext_len: u64,
     pub blocks: u64,
 }
@@ -369,13 +417,34 @@ impl Crypton {
         input: &Path,
         output: &Path,
         recipients: &[String],
+        sign_as: Option<&str>,
         overwrite: bool,
     ) -> Result<EncryptReport> {
         if recipients.is_empty() {
             return Err(Error::Policy("indica al menos un destinatario".into()));
         }
+        let signer_id = match sign_as {
+            Some(sel) => {
+                let id = self.resolve(sel)?;
+                if !id.local {
+                    return Err(Error::Policy(
+                        "solo se puede firmar con una identidad propia".into(),
+                    ));
+                }
+                if !id.trust.is_active() {
+                    return Err(Error::IdentityRevoked(id.fingerprint.display_short()));
+                }
+                Some(id)
+            }
+            None => None,
+        };
         let unlocked = self.authenticate(credential)?;
-        drop(unlocked); // cifrar solo usa claves públicas; la autorización ya se comprobó
+        // Solo la firma necesita una clave privada; cifrar usa claves públicas.
+        let signer_keys = match &signer_id {
+            Some(id) => Some(self.keystore.identity_keys(&unlocked, &id.fingerprint)?),
+            None => None,
+        };
+        drop(unlocked);
 
         let mut ids = Vec::new();
         for sel in recipients {
@@ -403,6 +472,10 @@ impl Crypton {
                     &keys,
                     &EncryptOptions {
                         block_size: self.profile().default_block_size(),
+                        signer: signer_keys.as_ref().map(|k| Signer {
+                            x25519_public: k.x25519.public_key(),
+                            ed25519: &k.ed25519,
+                        }),
                     },
                 )?;
                 w.flush()?;
@@ -417,12 +490,18 @@ impl Crypton {
                 self.event(
                     "encrypt",
                     Outcome::Ok,
-                    Some(&format!("recipients={} blocks={}", ids.len(), s.blocks)),
+                    Some(&format!(
+                        "recipients={} blocks={} signed={}",
+                        ids.len(),
+                        s.blocks,
+                        signer_id.is_some()
+                    )),
                 );
                 Ok(EncryptReport {
                     output: path,
                     container_sha256: hex::encode(s.container_sha256),
                     recipients: ids,
+                    signed_by: signer_id,
                     plaintext_len: s.plaintext_len,
                     container_len: s.container_len,
                     blocks: s.blocks,
@@ -448,6 +527,20 @@ impl Crypton {
                     .identity_keys(unlocked, &i.document.fingerprint()?)
             })
             .collect()
+    }
+
+    /// Identifica al firmante verificado por el formato.
+    fn signature_status(&self, signer: Option<SignerPublic>) -> SignatureStatus {
+        match signer {
+            None => SignatureStatus::Unsigned,
+            Some(sp) => {
+                let fp = fingerprint_of(&sp.x25519_public, &sp.ed25519_public);
+                match self.identities().into_iter().find(|i| i.fingerprint == fp) {
+                    Some(i) => SignatureStatus::Known(i),
+                    None => SignatureStatus::Unknown(fp),
+                }
+            }
+        }
     }
 
     fn decrypt_into<W: Write>(
@@ -477,6 +570,30 @@ impl Crypton {
         output: &Path,
         overwrite: bool,
     ) -> Result<DecryptReport> {
+        self.decrypt_file_with(credential, input, output, overwrite, false)
+    }
+
+    /// Como `decrypt_file`, pero además exige la firma válida de una
+    /// identidad conocida y activa (CU-02). Si no la hay, no se escribe nada
+    /// y devuelve `UntrustedSignature`.
+    pub fn decrypt_file_signed_only(
+        &self,
+        credential: &Credential,
+        input: &Path,
+        output: &Path,
+        overwrite: bool,
+    ) -> Result<DecryptReport> {
+        self.decrypt_file_with(credential, input, output, overwrite, true)
+    }
+
+    fn decrypt_file_with(
+        &self,
+        credential: &Credential,
+        input: &Path,
+        output: &Path,
+        overwrite: bool,
+        require_trusted_signature: bool,
+    ) -> Result<DecryptReport> {
         let unlocked = self.authenticate(credential)?;
         let res = (|| -> Result<(PathBuf, crypton_format::DecryptSummary)> {
             let mut out = AtomicOutput::create(output, overwrite)?;
@@ -486,6 +603,13 @@ impl Crypton {
                 w.flush()?;
                 s
             };
+            if require_trusted_signature {
+                let status = self.signature_status(summary.signer);
+                if !status.is_trusted() {
+                    // `out` se descarta: el temporal se borra sin publicar nada.
+                    return Err(Error::UntrustedSignature(status.describe()));
+                }
+            }
             let path = out.commit()?;
             Ok((path, summary))
         })();
@@ -494,11 +618,16 @@ impl Crypton {
                 self.event(
                     "decrypt",
                     Outcome::Ok,
-                    Some(&format!("blocks={}", s.blocks)),
+                    Some(&format!(
+                        "blocks={} signed={}",
+                        s.blocks,
+                        s.signer.is_some()
+                    )),
                 );
                 Ok(DecryptReport {
                     output: path,
                     recipient: self.resolve(&s.recipient.to_hex())?,
+                    signature: self.signature_status(s.signer),
                     plaintext_len: s.plaintext_len,
                     blocks: s.blocks,
                 })
@@ -506,7 +635,7 @@ impl Crypton {
             Err(e) => {
                 self.event(
                     "decrypt",
-                    if e.is_integrity() {
+                    if e.is_integrity() || matches!(e, Error::UntrustedSignature(_)) {
                         Outcome::Denied
                     } else {
                         Outcome::Failed
@@ -526,6 +655,7 @@ impl Crypton {
                 self.event("verify", Outcome::Ok, Some(&format!("blocks={}", s.blocks)));
                 Ok(VerifyReport {
                     recipient: self.resolve(&s.recipient.to_hex())?,
+                    signature: self.signature_status(s.signer),
                     plaintext_len: s.plaintext_len,
                     blocks: s.blocks,
                 })

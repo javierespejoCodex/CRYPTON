@@ -7,9 +7,14 @@ use crypton_types::{Error, Fingerprint, Result};
 
 pub const MAGIC: [u8; 4] = *b"CRPT";
 pub const VERSION_MAJOR: u8 = 0;
+/// Versión base (sin extensiones). Los contenedores sin firma se escriben como 0.1.
 pub const VERSION_MINOR: u8 = 1;
-/// Ningún flag definido en v0.1: todos los bits deben ser cero.
-pub const FLAGS_KNOWN: u16 = 0;
+/// Versión que introduce la firma del remitente (flag `FLAG_SIGNED`).
+pub const VERSION_MINOR_SIGNED: u8 = 2;
+/// El contenedor lleva la firma cifrada del remitente (solo en 0.2).
+pub const FLAG_SIGNED: u16 = 0x0001;
+/// Flags definidos. Cualquier otro bit debe ser cero.
+pub const FLAGS_KNOWN: u16 = FLAG_SIGNED;
 
 pub const MAX_RECIPIENTS: usize = 64;
 pub const MIN_BLOCK_SIZE: u32 = 1024;
@@ -21,12 +26,21 @@ pub(crate) const PREFIX_LEN: usize = 16;
 pub const ENTRY_LEN: usize = Fingerprint::SHORT_LEN + 32 + 48;
 pub(crate) const SALT_LEN: usize = 16;
 pub(crate) const MAC_LEN: usize = 32;
+/// Claves públicas del remitente (X25519 ‖ Ed25519) cifradas: 64 B + etiqueta.
+pub const SIGNER_BOX_LEN: usize = 64 + 16;
+/// Firma Ed25519 cifrada al final del contenedor: 64 B + etiqueta.
+pub const TRAILER_LEN: usize = 64 + 16;
 
-pub(crate) const fn header_len(recipients: usize) -> usize {
-    PREFIX_LEN + recipients * ENTRY_LEN + SALT_LEN + 4 + MAC_LEN
+pub(crate) const fn header_len(recipients: usize, signed: bool) -> usize {
+    PREFIX_LEN
+        + recipients * ENTRY_LEN
+        + SALT_LEN
+        + 4
+        + if signed { SIGNER_BOX_LEN } else { 0 }
+        + MAC_LEN
 }
 
-pub const MAX_HEADER_LEN: usize = header_len(MAX_RECIPIENTS);
+pub const MAX_HEADER_LEN: usize = header_len(MAX_RECIPIENTS, true);
 
 /// Entrada de destinatario: referencia truncada a su huella, clave pública
 /// efímera del remitente y clave de contenido envuelta.
@@ -46,6 +60,8 @@ pub struct Header {
     pub recipients: Vec<RecipientEntry>,
     pub salt: [u8; SALT_LEN],
     pub block_size: u32,
+    /// Remitente cifrado, presente si y solo si `flags` tiene `FLAG_SIGNED`.
+    pub signer_box: Option<[u8; SIGNER_BOX_LEN]>,
     pub mac: [u8; MAC_LEN],
 }
 
@@ -58,12 +74,24 @@ impl Header {
             recipients,
             salt,
             block_size,
+            signer_box: None,
             mac: [0; MAC_LEN],
         }
     }
 
+    /// Marca la cabecera como firmada (CRP 0.2).
+    pub(crate) fn set_signer_box(&mut self, signer_box: [u8; SIGNER_BOX_LEN]) {
+        self.version = (VERSION_MAJOR, VERSION_MINOR_SIGNED);
+        self.flags |= FLAG_SIGNED;
+        self.signer_box = Some(signer_box);
+    }
+
+    pub fn is_signed(&self) -> bool {
+        self.flags & FLAG_SIGNED != 0
+    }
+
     pub fn len(&self) -> usize {
-        header_len(self.recipients.len())
+        header_len(self.recipients.len(), self.is_signed())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -87,6 +115,9 @@ impl Header {
         }
         b.extend_from_slice(&self.salt);
         b.extend_from_slice(&self.block_size.to_be_bytes());
+        if let Some(sb) = &self.signer_box {
+            b.extend_from_slice(sb);
+        }
         b
     }
 
@@ -109,7 +140,9 @@ impl Header {
             ));
         }
         let version = (prefix[4], prefix[5]);
-        if version != (VERSION_MAJOR, VERSION_MINOR) {
+        if version.0 != VERSION_MAJOR
+            || !(VERSION_MINOR..=VERSION_MINOR_SIGNED).contains(&version.1)
+        {
             return Err(Error::UnsupportedVersion {
                 major: version.0,
                 minor: version.1,
@@ -123,6 +156,11 @@ impl Header {
         if flags & !FLAGS_KNOWN != 0 {
             return Err(Error::Malformed("flags reservados distintos de cero"));
         }
+        // Forma canónica: 0.1 sin flags; 0.2 siempre firmado.
+        let signed = flags & FLAG_SIGNED != 0;
+        if signed != (version.1 == VERSION_MINOR_SIGNED) {
+            return Err(Error::Malformed("la versión no corresponde a los flags"));
+        }
         let declared_len =
             u32::from_be_bytes([prefix[10], prefix[11], prefix[12], prefix[13]]) as usize;
         if declared_len > MAX_HEADER_LEN {
@@ -134,7 +172,7 @@ impl Header {
                 "número de destinatarios fuera de política",
             ));
         }
-        if declared_len != header_len(count) {
+        if declared_len != header_len(count, signed) {
             return Err(Error::Malformed("longitud de cabecera inconsistente"));
         }
 
@@ -156,6 +194,15 @@ impl Header {
         off += SALT_LEN;
         let block_size = u32::from_be_bytes(rest[off..off + 4].try_into().expect("longitud fija"));
         off += 4;
+        let signer_box = if signed {
+            let sb: [u8; SIGNER_BOX_LEN] = rest[off..off + SIGNER_BOX_LEN]
+                .try_into()
+                .expect("longitud fija");
+            off += SIGNER_BOX_LEN;
+            Some(sb)
+        } else {
+            None
+        };
         let mac: [u8; MAC_LEN] = rest[off..off + MAC_LEN].try_into().expect("longitud fija");
 
         if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
@@ -169,6 +216,7 @@ impl Header {
             recipients,
             salt,
             block_size,
+            signer_box,
             mac,
         })
     }
@@ -210,7 +258,7 @@ mod tests {
     fn serialization_roundtrip() {
         let h = sample();
         let bytes = h.to_bytes();
-        assert_eq!(bytes.len(), header_len(2));
+        assert_eq!(bytes.len(), header_len(2, false));
         let parsed = Header::read_from(&mut bytes.as_slice()).unwrap();
         assert_eq!(parsed, h);
     }
@@ -246,6 +294,23 @@ mod tests {
             Header::read_from(&mut b.as_slice()),
             Err(Error::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn signed_header_roundtrip_and_canonical_form() {
+        let mut h = sample();
+        h.set_signer_box([9; SIGNER_BOX_LEN]);
+        let bytes = h.to_bytes();
+        assert_eq!(bytes.len(), header_len(2, true));
+        assert_eq!(Header::read_from(&mut bytes.as_slice()).unwrap(), h);
+
+        // 0.2 sin flag, o 0.1 con flag: rechazados.
+        let mut b = bytes.clone();
+        b[9] = 0;
+        assert!(Header::read_from(&mut b.as_slice()).is_err());
+        let mut b = sample().to_bytes();
+        b[9] = 1;
+        assert!(Header::read_from(&mut b.as_slice()).is_err());
     }
 
     #[test]

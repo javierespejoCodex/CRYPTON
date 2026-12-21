@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use crypton_api::{
     default_home, Credential, Crypton, Error, IdentitySummary, PlatformInfo, Profile,
-    RevocationReason, TrustState, API_VERSION, MIN_CREDENTIAL_LEN,
+    RevocationReason, SignatureStatus, TrustState, API_VERSION, MIN_CREDENTIAL_LEN,
 };
 
 #[derive(Parser, Debug)]
@@ -61,6 +61,10 @@ enum Cmd {
         /// Archivo de salida (por defecto, <entrada>.crp).
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// Firma el contenedor con esta identidad propia (CU-02). Solo los
+        /// destinatarios ven quién firma.
+        #[arg(long, value_name = "IDENTIDAD")]
+        sign_as: Option<String>,
         /// Sobrescribe la salida si existe.
         #[arg(long)]
         force: bool,
@@ -72,9 +76,17 @@ enum Cmd {
         output: Option<PathBuf>,
         #[arg(long)]
         force: bool,
+        /// Exige la firma de una identidad conocida y activa; si no, no escribe nada (salida 5).
+        #[arg(long)]
+        require_signature: bool,
     },
     /// Verifica integridad y autenticidad sin escribir el contenido (CU-04).
-    Verify { input: PathBuf },
+    Verify {
+        input: PathBuf,
+        /// Falla (salida 5) si no lo firma una identidad conocida y activa.
+        #[arg(long)]
+        require_signature: bool,
+    },
     /// Muestra los metadatos públicos de un contenedor, sin credencial (CU-06).
     Inspect { input: PathBuf },
     /// Guarda una copia de seguridad del almacén (las claves siguen selladas).
@@ -175,6 +187,7 @@ fn exit_code(e: &Error) -> u8 {
     match e {
         Error::AuthenticationFailed | Error::Locked { .. } | Error::SessionLocked => 3,
         Error::NotRecipient => 4,
+        Error::UntrustedSignature(_) => 5,
         e if e.is_integrity() => 2,
         _ => 1,
     }
@@ -332,12 +345,20 @@ fn run(cli: Cli) -> Result<(), Error> {
             input,
             recipients,
             output,
+            sign_as,
             force,
         } => {
             let c = ctx.open()?;
             let output = output.unwrap_or_else(|| append_ext(&input, "crp"));
             let cred = ctx.credential("Credencial: ")?;
-            let r = c.encrypt_file(&cred, &input, &output, &recipients, force)?;
+            let r = c.encrypt_file(
+                &cred,
+                &input,
+                &output,
+                &recipients,
+                sign_as.as_deref(),
+                force,
+            )?;
             println!("Contenedor: {}", r.output.display());
             println!("Huella (SHA-256): {}", r.container_sha256);
             println!(
@@ -351,17 +372,32 @@ fn run(cli: Cli) -> Result<(), Error> {
                     id.fingerprint.display_short()
                 );
             }
+            match &r.signed_by {
+                Some(s) => println!(
+                    "Firmado por: {} ({})",
+                    s.name,
+                    s.fingerprint.display_short()
+                ),
+                None => println!(
+                    "Sin firma (usa --sign-as para que los destinatarios sepan que es tuyo)."
+                ),
+            }
         }
 
         Cmd::Decrypt {
             input,
             output,
             force,
+            require_signature,
         } => {
             let c = ctx.open()?;
             let output = output.unwrap_or_else(|| default_decrypt_output(&input));
             let cred = ctx.credential("Credencial: ")?;
-            let r = c.decrypt_file(&cred, &input, &output, force)?;
+            let r = if require_signature {
+                c.decrypt_file_signed_only(&cred, &input, &output, force)?
+            } else {
+                c.decrypt_file(&cred, &input, &output, force)?
+            };
             println!("Verificado y descifrado: {}", r.output.display());
             println!(
                 "{} B, {} bloques, como {} ({})",
@@ -370,19 +406,27 @@ fn run(cli: Cli) -> Result<(), Error> {
                 r.recipient.name,
                 r.recipient.fingerprint.display_short()
             );
+            print_signature(&r.signature);
         }
 
-        Cmd::Verify { input } => {
+        Cmd::Verify {
+            input,
+            require_signature,
+        } => {
             let c = ctx.open()?;
             let cred = ctx.credential("Credencial: ")?;
             let r = c.verify_file(&cred, &input)?;
             println!(
-                "Contenedor íntegro y auténtico: {} B, {} bloques, para {} ({})",
+                "Contenedor íntegro: {} B, {} bloques, para {} ({})",
                 r.plaintext_len,
                 r.blocks,
                 r.recipient.name,
                 r.recipient.fingerprint.display_short()
             );
+            print_signature(&r.signature);
+            if require_signature && !r.signature.is_trusted() {
+                return Err(Error::UntrustedSignature(r.signature.describe()));
+            }
         }
 
         Cmd::Inspect { input } => {
@@ -395,7 +439,15 @@ fn run(cli: Cli) -> Result<(), Error> {
                 i.suite,
                 i.suite_name.unwrap_or("(desconocida)")
             );
-            println!("Flags:          0x{:04x}", i.flags);
+            println!(
+                "Flags:          0x{:04x}{}",
+                i.flags,
+                if i.signed {
+                    " (firmado; el remitente solo se ve al descifrar)"
+                } else {
+                    ""
+                }
+            );
             println!("Cabecera:       {} B", i.header_len);
             println!("Bloque:         {} B", i.block_size);
             println!("Tamaño total:   {} B", r.container_len);
@@ -532,6 +584,11 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+fn print_signature(s: &SignatureStatus) {
+    let mark = if s.is_trusted() { "✔" } else { "⚠" };
+    println!("Autoría: {mark} {}", s.describe());
 }
 
 fn print_identities(ids: &[IdentitySummary]) {

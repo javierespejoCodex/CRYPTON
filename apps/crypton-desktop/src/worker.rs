@@ -51,6 +51,7 @@ pub enum Job {
         input: PathBuf,
         output: PathBuf,
         recipients: Vec<Fingerprint>,
+        sign_as: Option<Fingerprint>,
         overwrite: bool,
     },
     Decrypt {
@@ -354,11 +355,20 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             input,
             output,
             recipients,
+            sign_as,
             overwrite,
         } => {
             let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
-            c.encrypt_file(&credential, &input, &output, &sel, overwrite)
-                .map(Outcome::Encrypted)
+            let signer = sign_as.map(|f| f.to_hex());
+            c.encrypt_file(
+                &credential,
+                &input,
+                &output,
+                &sel,
+                signer.as_deref(),
+                overwrite,
+            )
+            .map(Outcome::Encrypted)
         }
         Job::Decrypt {
             credential,
@@ -450,6 +460,7 @@ mod tests {
                 input: input.clone(),
                 output: ct.clone(),
                 recipients: vec![me],
+                sign_as: Some(me),
                 overwrite: false,
             },
         );
@@ -462,6 +473,18 @@ mod tests {
         let d = run_job(&mut w, Job::Inspect { input: ct.clone() });
         match d.result {
             Ok(Outcome::Inspected(r)) => assert!(crate::logic::openable_by_me(&r).is_some()),
+            other => panic!("{other:?}"),
+        }
+
+        let d = run_job(
+            &mut w,
+            Job::Verify {
+                credential: cred(),
+                input: ct.clone(),
+            },
+        );
+        match d.result {
+            Ok(Outcome::Verified(r)) => assert!(r.signature.is_trusted(), "{:?}", r.signature),
             other => panic!("{other:?}"),
         }
 

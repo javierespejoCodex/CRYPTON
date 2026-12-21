@@ -3,6 +3,15 @@
 ## [Sin publicar]
 
 ### Añadido
+- Firma opcional del remitente (CU-02, ADR-0012): formato CRP 0.2 (`docs/specs/crp-v0.2.md`).
+  Firma Ed25519 de cabecera y bloques; remitente y firma cifrados, visibles solo para los
+  destinatarios.
+  - `crypton encrypt --sign-as`; `verify`/`decrypt` muestran la autoría.
+  - `--require-signature` exige un firmante conocido y activo (código de salida 5); `decrypt`
+    no escribe nada si no lo es.
+  - App de escritorio: selector «Firmar como» y autoría al verificar o descifrar.
+  - Vector de interoperabilidad `crp-v0.2-signed.crp`.
+  - Los contenedores sin firma se siguen escribiendo como CRP 0.1.
 - Ciclo de vida de claves (RF-16, CU-15, D-08 / ADR-0011):
   - `crypton credential change`: nueva KEK con los parámetros del perfil y claves selladas de
     nuevo en una escritura atómica.
