@@ -120,7 +120,6 @@ factor y la derivación depende de él.
 
 ## Pendiente
 * **D-03.** Evaluar la alternativa B con un token real (coste, interoperabilidad, usabilidad).
-* Ejecutar en CI el empaquetado de Linux x86-64 y ARM64. El de Windows se ha probado localmente.
 * Medición de rastros en el anfitrión con herramientas forenses, más allá de la prueba de
   directorios de datos y temporales.
 * Decidir si se añade la firma de código del sistema operativo (Authenticode) a los binarios.
