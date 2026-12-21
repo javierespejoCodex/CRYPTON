@@ -32,7 +32,7 @@ impl CryptonApp {
                 Level::Warn,
                 "La anterior seguirá descifrando lo que ya se te cifró, pero nadie podrá cifrarle contenedores nuevos.",
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Nombre de la nueva:");
                 ui.text_edit_singleline(&mut r.new_name);
             });
@@ -40,7 +40,7 @@ impl CryptonApp {
                 ui,
                 "Después elige una carpeta: se guardarán allí el documento público nuevo y el registro de revocación firmado, para enviarlos a tus contactos.",
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let ok = !r.new_name.trim().is_empty();
                 if ui
                     .add_enabled(ok, theme::primary("Elegir carpeta y renovar…"))
@@ -97,19 +97,21 @@ impl CryptonApp {
             } else {
                 &[RevocationReason::Compromised, RevocationReason::Retired]
             };
-            ui.horizontal(|ui| {
-                ui.label("Motivo:");
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label("Motivo:").id;
                 egui::ComboBox::from_id_salt("revoke-reason")
                     .selected_text(r.reason.to_string())
                     .show_ui(ui, |ui| {
                         for reason in reasons {
                             ui.selectable_value(&mut r.reason, *reason, reason.to_string());
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(label);
             });
             ui.label(format!("Escribe «{}» para confirmar:", r.name));
             ui.text_edit_singleline(&mut r.confirm_text);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let ok = r.confirm_text == r.name;
                 let label = if r.local {
                     "Revocar y guardar registro…"
@@ -174,7 +176,7 @@ impl CryptonApp {
                 "Antes de copiar nada se verifica la firma con la clave de publicación incluida en esta compilación. Tus datos (claves, identidades y contenedores) no se tocan.",
             );
             theme::hint(ui, "Al terminar, cierra y vuelve a abrir CRYPTON.");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(theme::primary("Verificar y reparar")).clicked() {
                     go = true;
                 }

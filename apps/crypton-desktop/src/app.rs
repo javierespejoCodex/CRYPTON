@@ -15,6 +15,8 @@ mod home;
 mod identities;
 mod session;
 mod settings;
+#[cfg(test)]
+mod snapshots;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -678,7 +680,21 @@ impl CryptonApp {
                 ui.add_space(6.0);
                 ui.label(RichText::new("Software").small().color(theme::ON_NAVY_MUTED));
             }
-            theme::badge(ui, lvl, text);
+            let short = match lvl {
+                Level::Ok => "Íntegro",
+                Level::Error => "No íntegro",
+                Level::Warn => "Sin firma",
+                Level::Info => "Local",
+            };
+            ui.add(egui::Label::new(
+                RichText::new(format!("{} {short}", lvl.symbol())).color(match lvl {
+                    Level::Info => theme::ON_NAVY_MUTED,
+                    Level::Ok => egui::Color32::from_rgb(0x8F, 0xD6, 0x9A),
+                    Level::Warn => egui::Color32::from_rgb(0xF2, 0xC0, 0x6B),
+                    Level::Error => egui::Color32::from_rgb(0xF2, 0x8B, 0x8B),
+                }),
+            ))
+            .on_hover_text(format!("Integridad del software: {text}"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
                     let left = logic::seconds_to_autolock(last_activity, now_unix());
@@ -1056,6 +1072,14 @@ impl CryptonApp {
 
 impl eframe::App for CryptonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl CryptonApp {
+    /// Dibuja la ventana completa (separado de `eframe::App` para poder
+    /// renderizar las pantallas en pruebas).
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !self.theme_applied {
             theme::apply(&ctx);
@@ -1124,7 +1148,10 @@ impl eframe::App for CryptonApp {
             .show(ui, |ui| {
                 // Todo el contenido se desplaza: con la ventana pequeña aparecen
                 // barras de desplazamiento en lugar de recortarse.
-                let width = ui.available_width().min(860.0);
+                let full = ui.available_width();
+                let width = full.min(860.0);
+                // En pantallas anchas el contenido queda centrado.
+                let margin = ((full - width) / 2.0).floor();
                 if self.active() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                     theme::notice(
                         ui,
@@ -1135,28 +1162,13 @@ impl eframe::App for CryptonApp {
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_max_width(width);
-                        if let Startup::Blocked(r) = &self.startup {
-                            let r = r.clone();
-                            self.blocked_screen(ui, &r);
-                        } else if !self.has_keystore {
-                            self.init_screen(ui);
-                        } else if !self.active() {
-                            self.unlock_screen(ui);
-                        } else {
-                            if matches!(self.availability(self.section), Availability::NotForRole) {
-                                self.section = Section::Home;
-                            }
-                            match self.section {
-                                Section::Home => self.home_screen(ui),
-                                Section::Encrypt => self.encrypt_screen(ui),
-                                Section::Decrypt => self.decrypt_screen(ui),
-                                Section::Containers => self.containers_screen(ui),
-                                Section::Identities => self.identities_screen(ui),
-                                Section::Guardian => self.guardian_screen(ui),
-                                Section::Settings => self.settings_screen(ui),
-                            }
-                        }
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(margin);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(width);
+                                self.screen(ui);
+                            });
+                        });
                     });
             });
 
@@ -1263,9 +1275,12 @@ fn spanish_labels() -> FileDialogLabels {
     }
 }
 
+/// Selector de identidad; `label` es la etiqueta visible que lo nombra
+/// (accesibilidad: lectores de pantalla).
 fn pick_identity(
     ui: &mut egui::Ui,
     id: &str,
+    label: egui::Id,
     value: &mut Option<Fingerprint>,
     options: &[(Fingerprint, String)],
 ) {
@@ -1282,5 +1297,34 @@ fn pick_identity(
             for (fp, name) in options {
                 ui.selectable_value(value, Some(*fp), name);
             }
-        });
+        })
+        .response
+        .labelled_by(label);
+}
+
+impl CryptonApp {
+    /// Pantalla de la zona central según el estado.
+    fn screen(&mut self, ui: &mut egui::Ui) {
+        if let Startup::Blocked(r) = &self.startup {
+            let r = r.clone();
+            self.blocked_screen(ui, &r);
+        } else if !self.has_keystore {
+            self.init_screen(ui);
+        } else if !self.active() {
+            self.unlock_screen(ui);
+        } else {
+            if matches!(self.availability(self.section), Availability::NotForRole) {
+                self.section = Section::Home;
+            }
+            match self.section {
+                Section::Home => self.home_screen(ui),
+                Section::Encrypt => self.encrypt_screen(ui),
+                Section::Decrypt => self.decrypt_screen(ui),
+                Section::Containers => self.containers_screen(ui),
+                Section::Identities => self.identities_screen(ui),
+                Section::Guardian => self.guardian_screen(ui),
+                Section::Settings => self.settings_screen(ui),
+            }
+        }
+    }
 }

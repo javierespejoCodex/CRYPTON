@@ -36,7 +36,7 @@ impl CryptonApp {
 
     fn preferences_card(&mut self, ui: &mut egui::Ui) {
         theme::card(ui, "Preferencias", |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Tamaño del texto:");
                 for (label, z) in [("Normal", 1.0), ("Grande", 1.15), ("Muy grande", 1.3)] {
                     ui.radio_value(&mut self.zoom, z, label);
@@ -121,7 +121,7 @@ impl CryptonApp {
             }
             theme::password_field(ui, &mut self.keys.factor_credential, "Credencial actual");
             let ready = idle && !self.keys.factor_credential.is_empty();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let label = if has {
                     "Sustituir por uno nuevo…"
                 } else {
@@ -193,58 +193,50 @@ impl CryptonApp {
             let now = now_unix();
             let mut remove: Option<String> = None;
             let mut unblock: Option<String> = None;
-            egui::Grid::new("accounts")
-                .striped(true)
-                .num_columns(5)
-                .spacing([14.0, 6.0])
-                .show(ui, |ui| {
-                    for h in ["Cuenta", "Rol", "Segundo factor", "Estado", ""] {
-                        ui.label(RichText::new(h).small().strong().color(theme::MUTED));
+            for a in &self.accounts {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(if a.name == me {
+                        RichText::new(format!("{} (tú)", a.name)).strong()
+                    } else {
+                        RichText::new(&a.name).strong()
+                    });
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {}",
+                            a.role,
+                            if a.key_file {
+                                "con archivo de clave"
+                            } else {
+                                "sin segundo factor"
+                            }
+                        ))
+                        .small()
+                        .color(theme::MUTED),
+                    );
+                    match a.locked_until_unix {
+                        Some(t) => theme::badge(
+                            ui,
+                            Level::Error,
+                            &format!("bloqueada {} s", t.saturating_sub(now)),
+                        ),
+                        None => theme::badge(ui, Level::Ok, "activa"),
                     }
-                    ui.end_row();
-                    for a in &self.accounts {
-                        ui.label(if a.name == me {
-                            RichText::new(format!("{} (tú)", a.name)).strong()
-                        } else {
-                            RichText::new(&a.name)
-                        });
-                        ui.label(a.role.to_string());
-                        ui.label(if a.key_file {
-                            "archivo de clave"
-                        } else {
-                            "—"
-                        });
-                        match a.locked_until_unix {
-                            Some(t) => theme::badge(
-                                ui,
-                                Level::Error,
-                                &format!("bloqueada {} s", t.saturating_sub(now)),
-                            ),
-                            None => theme::badge(ui, Level::Ok, "activa"),
-                        }
-                        ui.horizontal(|ui| {
-                            if a.locked_until_unix.is_some()
-                                && ui.small_button("Desbloquear").clicked()
-                            {
-                                unblock = Some(a.name.clone());
-                            }
-                            if a.name != me
-                                && ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Eliminar").color(theme::ERR),
-                                        )
-                                        .small(),
-                                    )
-                                    .on_hover_text("Doble clic para eliminar la cuenta")
-                                    .double_clicked()
-                            {
-                                remove = Some(a.name.clone());
-                            }
-                        });
-                        ui.end_row();
+                    if a.locked_until_unix.is_some() && ui.small_button("Desbloquear").clicked() {
+                        unblock = Some(a.name.clone());
+                    }
+                    if a.name != me
+                        && ui
+                            .add(
+                                egui::Button::new(RichText::new("Eliminar").color(theme::ERR))
+                                    .small(),
+                            )
+                            .on_hover_text("Doble clic para eliminar la cuenta")
+                            .double_clicked()
+                    {
+                        remove = Some(a.name.clone());
                     }
                 });
+            }
             if let Some(credential) = (remove.is_some() || unblock.is_some())
                 .then(|| self.session_credential())
                 .flatten()
@@ -259,7 +251,7 @@ impl CryptonApp {
 
             ui.add_space(3.0);
             ui.label(RichText::new("Nueva cuenta").strong());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.admin.new_name)
                         .hint_text("nombre (letras, cifras, . _ -)")
@@ -320,30 +312,30 @@ impl CryptonApp {
                     st.on_stale
                 ));
                 let mut remove: Option<Fingerprint> = None;
-                egui::Grid::new("authorities")
-                    .striped(true)
-                    .num_columns(3)
-                    .show(ui, |ui| {
-                        for a in &st.authorities {
-                            let name = a
-                                .identity
-                                .as_ref()
-                                .map(|i| format!("{} [{}]", i.name, i.trust))
-                                .unwrap_or_else(|| "(desconocida)".into());
-                            ui.label(format!("{name} {}", a.fingerprint.display_short()));
-                            ui.label(match (a.last_sequence, a.last_issued_unix) {
+                for a in &st.authorities {
+                    let name = a
+                        .identity
+                        .as_ref()
+                        .map(|i| format!("{} [{}]", i.name, i.trust))
+                        .unwrap_or_else(|| "(desconocida)".into());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{name} {}", a.fingerprint.display_short()));
+                        ui.label(
+                            RichText::new(match (a.last_sequence, a.last_issued_unix) {
                                 (Some(s), Some(t)) => format!(
                                     "lista n.º {s}, hace {} días",
                                     now_unix().saturating_sub(t) / DAY_SECS
                                 ),
                                 _ => "sin listas aplicadas".into(),
-                            });
-                            if ui.small_button("Quitar").clicked() {
-                                remove = Some(a.fingerprint);
-                            }
-                            ui.end_row();
+                            })
+                            .small()
+                            .color(theme::MUTED),
+                        );
+                        if ui.small_button("Quitar").clicked() {
+                            remove = Some(a.fingerprint);
                         }
                     });
+                }
                 if let (Some(fingerprint), Some(credential)) = (remove, self.session_credential()) {
                     self.submit(
                         ui.ctx(),
@@ -355,7 +347,7 @@ impl CryptonApp {
                 }
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Antigüedad máxima (días):");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.admin.max_age_days)
@@ -390,7 +382,7 @@ impl CryptonApp {
                     );
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Si se supera:");
                 let current = self.revocation.as_ref().map(|r| r.on_stale);
                 for action in [StaleAction::Warn, StaleAction::Reject] {
@@ -435,9 +427,15 @@ impl CryptonApp {
                     )
                 })
                 .collect();
-            ui.horizontal(|ui| {
-                ui.label("Nueva autoridad:");
-                super::pick_identity(ui, "authority-pick", &mut self.admin.authority, &candidates);
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label("Nueva autoridad:").id;
+                super::pick_identity(
+                    ui,
+                    "authority-pick",
+                    label,
+                    &mut self.admin.authority,
+                    &candidates,
+                );
                 if ui
                     .add_enabled(
                         idle && self.admin.authority.is_some(),
@@ -470,9 +468,9 @@ impl CryptonApp {
                     )
                 })
                 .collect();
-            ui.horizontal(|ui| {
-                ui.label("Emitir lista firmada por:");
-                super::pick_identity(ui, "issuer-pick", &mut self.admin.issuer, &issuers);
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label("Emitir lista firmada por:").id;
+                super::pick_identity(ui, "issuer-pick", label, &mut self.admin.issuer, &issuers);
                 if ui
                     .add_enabled(idle && self.admin.issuer.is_some(), egui::Button::new("Emitir lista…"))
                     .on_hover_text("Incluye todas las identidades revocadas como compromised o retired que conoce esta instalación")

@@ -1,5 +1,26 @@
 # Changelog
 
+## [Sin publicar]
+
+### Corregido
+- Interfaz: ningún botón ni texto se sale de su panel. Las filas «etiqueta: valor» y las listas
+  (identidades, destinatarios, componentes de Guardian, cuentas y autoridades) se reparten en
+  varias líneas cuando no caben, en lugar de usar tablas de ancho fijo. Comprobado a 540, 700,
+  900 y 1200 px (540 px equivale a la ventana mínima con el texto «Muy grande»).
+- Accesibilidad: los desplegables (cuenta, identidad, motivo de revocación…) tienen nombre
+  accesible, enlazado a su etiqueta.
+
+### Cambiado
+- Inicio: mosaicos de acceso (icono, título y descripción) a las secciones del rol; el panel
+  «Estado» parte los detalles en varias líneas.
+- Contenido centrado en pantallas anchas; en la cabecera, la integridad del software se resume
+  («Local», «Íntegro»…) con el detalle al pasar el ratón.
+
+### Añadido
+- Prueba de capturas (`app::snapshots`, con `egui_kittest`, solo para desarrollo): genera
+  imágenes de todas las pantallas a varios anchos para revisarlas. Necesita GPU, por lo que no
+  corre en la integración continua.
+
 ## [1.0.0] — 2026-12-21
 
 Primera versión entregable.

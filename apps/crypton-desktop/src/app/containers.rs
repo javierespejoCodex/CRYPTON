@@ -26,7 +26,7 @@ impl CryptonApp {
             "Consulta los datos públicos de un contenedor CRP sin descifrarlo.",
         );
         let medium = medium_containers_dir();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(self.idle(), theme::primary("Abrir contenedor…"))
                 .clicked()
@@ -68,7 +68,7 @@ impl CryptonApp {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let sel = self.cont.path.as_ref() == Some(&f);
                         if ui.selectable_label(sel, name).clicked() && self.idle() {
                             self.inspect_container(ui.ctx(), f.clone());
@@ -101,7 +101,7 @@ impl CryptonApp {
             ui.add_space(4.0);
             match &report {
                 None => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.label("Leyendo…");
                     });
@@ -110,9 +110,9 @@ impl CryptonApp {
                 Some(Ok(r)) => {
                     theme::kv_grid(ui, "cont-meta", |ui| {
                         theme::kv(ui, "Formato", logic::crp_version_text(&r.info));
-                        ui.label(RichText::new("Compatibilidad").color(theme::MUTED));
-                        theme::badge(ui, Level::Ok, "compatible con esta versión");
-                        ui.end_row();
+                        theme::kv_with(ui, "Compatibilidad", |ui, _| {
+                            theme::badge(ui, Level::Ok, "compatible con esta versión");
+                        });
                         theme::kv(
                             ui,
                             "Algoritmo",
@@ -131,26 +131,20 @@ impl CryptonApp {
                     });
                     ui.add_space(3.0);
                     ui.label(RichText::new("Destinatarios").strong());
-                    egui::Grid::new("cont-recipients")
-                        .striped(true)
-                        .num_columns(3)
-                        .spacing([14.0, 4.0])
-                        .show(ui, |ui| {
-                            for (short, who) in &r.recipients {
-                                ui.label(RichText::new(short).monospace());
-                                match who {
-                                    Some(i) => {
-                                        ui.label(format!("{} ({})", i.name, kind_text(i.local)));
-                                        ui.label(trust_text(&i.trust));
-                                    }
-                                    None => {
-                                        ui.label(RichText::new("desconocido").color(theme::MUTED));
-                                        ui.label("");
-                                    }
+                    for (short, who) in &r.recipients {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(short).monospace().small());
+                            match who {
+                                Some(i) => {
+                                    ui.label(format!("{} ({})", i.name, kind_text(i.local)));
+                                    ui.label(trust_text(&i.trust));
                                 }
-                                ui.end_row();
+                                None => {
+                                    ui.label(RichText::new("desconocido").color(theme::MUTED));
+                                }
                             }
                         });
+                    }
                     openable = logic::openable_by_me(r).is_some();
                 }
             }
@@ -190,7 +184,7 @@ impl CryptonApp {
             }
         }
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if matches!(report, Some(Ok(_))) {
                 if ui
                     .add_enabled(self.idle(), egui::Button::new("Exportar copia…"))

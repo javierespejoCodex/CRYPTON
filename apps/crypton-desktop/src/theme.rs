@@ -244,19 +244,102 @@ pub fn badge(ui: &mut Ui, level: Level, text: &str) {
         });
 }
 
-/// Fila «etiqueta: valor» de una rejilla de estado.
+/// Fila «etiqueta: valor». El valor se parte en varias líneas si no cabe:
+/// nunca se sale del panel.
 pub fn kv(ui: &mut Ui, key: &str, value: impl Into<RichText>) {
-    ui.label(RichText::new(key).color(MUTED));
-    ui.add(egui::Label::new(value.into()).wrap());
-    ui.end_row();
+    let value = value.into();
+    kv_with(ui, key, |ui, _| {
+        ui.add(egui::Label::new(value).wrap());
+    });
 }
 
-/// Rejilla de dos columnas para `kv`.
-pub fn kv_grid(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
-    egui::Grid::new(id)
-        .num_columns(2)
-        .spacing([12.0, 3.0])
-        .show(ui, add);
+/// Fila «etiqueta: contenido» con controles propios en el valor. El cierre
+/// recibe el `Id` de la etiqueta para nombrar el control (accesibilidad).
+pub fn kv_with<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui, egui::Id) -> R) -> R {
+    let width = ui.available_width();
+    // Con muy poco ancho la etiqueta va encima del valor.
+    if width < 360.0 {
+        let id = ui.label(RichText::new(key).small().color(MUTED)).id;
+        return add(ui, id);
+    }
+    let key_width = (width * 0.28).clamp(96.0, 160.0);
+    ui.horizontal_top(|ui| {
+        let id = ui
+            .allocate_ui_with_layout(
+                egui::vec2(key_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(key_width);
+                    ui.add(egui::Label::new(RichText::new(key).color(MUTED)).wrap())
+                        .id
+                },
+            )
+            .inner;
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width());
+            add(ui, id)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// Bloque de filas `kv` / `kv_with`.
+pub fn kv_grid(ui: &mut Ui, _id: &str, add: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        add(ui);
+    });
+}
+
+/// Mosaico de acceso a una sección: icono, título y descripción breve.
+pub fn tile(ui: &mut Ui, width: f32, icon: &str, title: &str, desc: &str) -> egui::Response {
+    let height = 74.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let hovered = resp.hovered();
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(6),
+        if hovered {
+            Color32::from_rgb(0xF2, 0xF8, 0xF8)
+        } else {
+            WHITE
+        },
+        Stroke::new(1.0, if hovered { TEAL } else { GREY }),
+        egui::StrokeKind::Inside,
+    );
+    let center = egui::pos2(rect.left() + 26.0, rect.top() + 26.0);
+    painter.circle_filled(center, 14.0, NAVY);
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(14.0),
+        WHITE,
+    );
+    let left = rect.left() + 48.0;
+    painter.text(
+        egui::pos2(left, rect.top() + 12.0),
+        egui::Align2::LEFT_TOP,
+        title,
+        egui::FontId::proportional(14.0),
+        NAVY,
+    );
+    let galley = painter.layout(
+        desc.to_owned(),
+        egui::FontId::proportional(11.0),
+        MUTED,
+        rect.right() - left - 8.0,
+    );
+    painter.galley(egui::pos2(left, rect.top() + 32.0), galley, MUTED);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Reparte `n` elementos en filas: ancho de cada uno para que quepan.
+pub fn tile_width(available: f32, n: usize, min: f32, gap: f32) -> f32 {
+    let per_row = (((available + gap) / (min + gap)).floor() as usize).clamp(1, n.max(1));
+    (available - gap * (per_row as f32 - 1.0)) / per_row as f32
 }
 
 /// Botón de la acción principal de una pantalla.

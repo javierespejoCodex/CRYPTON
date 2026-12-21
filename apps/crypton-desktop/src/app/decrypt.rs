@@ -30,7 +30,7 @@ impl CryptonApp {
             dec_step::DESTINATION => self.dec_destination(ui),
             dec_step::RUNNING => {
                 theme::card(ui, "Descifrando", |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.label("Verificando cada bloque y descifrando…");
                     });
@@ -55,7 +55,7 @@ impl CryptonApp {
                     ui.label("Ningún contenedor seleccionado.");
                 }
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let label = if input.is_some() {
                     "Cambiar contenedor…"
                 } else {
@@ -81,7 +81,7 @@ impl CryptonApp {
             "Paso 2 · Estructura, versión y destinatario",
             |ui| match &report {
                 None => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.label("Leyendo los metadatos públicos…");
                     });
@@ -126,7 +126,7 @@ impl CryptonApp {
             },
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     can_verify && self.idle(),
@@ -179,8 +179,7 @@ impl CryptonApp {
         theme::card(ui, "Paso 3 · Destino", |ui| {
             theme::kv_grid(ui, "dec-dest", |ui| {
                 theme::kv(ui, "Contenido", logic::human_bytes(v.plaintext_len));
-                ui.label(RichText::new("Guardar en").color(theme::MUTED));
-                ui.horizontal(|ui| {
+                theme::kv_with(ui, "Guardar en", |ui, _| {
                     if let Some(o) = &self.dec.output {
                         theme::path_label(ui, o);
                     }
@@ -188,7 +187,6 @@ impl CryptonApp {
                         self.open_dialog(Target::DecryptOutput, true);
                     }
                 });
-                ui.end_row();
             });
             ui.checkbox(
                 &mut self.dec.overwrite,
@@ -200,7 +198,7 @@ impl CryptonApp {
             );
         });
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Atrás").clicked() {
                 self.dec.verified = None;
                 self.dec.step = dec_step::SELECT;
@@ -262,9 +260,9 @@ impl CryptonApp {
                         r.recipient.fingerprint.display_short()
                     ),
                 );
-                ui.label(RichText::new("Autoría").color(theme::MUTED));
-                theme::badge(ui, signature_level(&r.signature), &r.signature.describe());
-                ui.end_row();
+                theme::kv_with(ui, "Autoría", |ui, _| {
+                    theme::badge(ui, signature_level(&r.signature), &r.signature.describe());
+                });
             });
             for w in &r.warnings {
                 theme::notice(ui, Level::Warn, w.clone());

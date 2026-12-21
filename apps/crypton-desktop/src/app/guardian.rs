@@ -24,52 +24,55 @@ impl CryptonApp {
 
         // --- Componentes
         theme::card(ui, "Estado de los componentes", |ui| {
-            egui::Grid::new("guardian-components")
-                .num_columns(3)
-                .spacing([16.0, 8.0])
-                .show(ui, |ui| {
-                    let (lvl, text) = self.integrity_status();
-                    ui.label("Software");
-                    theme::badge(ui, lvl, text);
-                    ui.label(
-                        RichText::new(self.software_detail())
-                            .small()
-                            .color(theme::MUTED),
-                    );
-                    ui.end_row();
+            theme::kv_grid(ui, "guardian-components", |ui| {
+                let (lvl, text) = self.integrity_status();
+                theme::kv_with(ui, "Software", |ui, _| {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::badge(ui, lvl, text);
+                        ui.label(
+                            RichText::new(self.software_detail())
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                    });
+                });
 
-                    ui.label("Sesión");
-                    let (lvl, text) = self.session_status();
-                    theme::badge(ui, lvl, &text);
-                    ui.label(
-                        RichText::new("Se bloquea sola tras 5 minutos sin actividad.")
-                            .small()
-                            .color(theme::MUTED),
-                    );
-                    ui.end_row();
+                theme::kv_with(ui, "Sesión", |ui, _| {
+                    ui.horizontal_wrapped(|ui| {
+                        let (lvl, text) = self.session_status();
+                        theme::badge(ui, lvl, &text);
+                        ui.label(
+                            RichText::new("Se bloquea sola tras 5 minutos sin actividad.")
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                    });
+                });
 
-                    ui.label("Almacén de claves");
-                    match &self.diagnostic {
-                        Some(d) if d.findings.is_empty() => {
-                            theme::badge(ui, Level::Ok, "Sin hallazgos")
+                theme::kv_with(ui, "Almacén de claves", |ui, _| {
+                    ui.horizontal_wrapped(|ui| {
+                        match &self.diagnostic {
+                            Some(d) if d.findings.is_empty() => {
+                                theme::badge(ui, Level::Ok, "Sin hallazgos")
+                            }
+                            Some(d) => theme::badge(
+                                ui,
+                                Level::Warn,
+                                &format!("{} hallazgos", d.findings.len()),
+                            ),
+                            None => theme::badge(ui, Level::Info, "Sin diagnosticar"),
                         }
-                        Some(d) => theme::badge(
-                            ui,
-                            Level::Warn,
-                            &format!("{} hallazgos", d.findings.len()),
-                        ),
-                        None => theme::badge(ui, Level::Info, "Sin diagnosticar"),
-                    }
-                    ui.label(
-                        RichText::new("Claves selladas con tu credencial")
-                            .small()
-                            .color(theme::MUTED),
-                    )
-                    .on_hover_text(self.home.display().to_string());
-                    ui.end_row();
+                        ui.label(
+                            RichText::new("Claves selladas con tu credencial")
+                                .small()
+                                .color(theme::MUTED),
+                        )
+                        .on_hover_text(self.home.display().to_string());
+                    });
+                });
 
-                    ui.label("Revocación");
-                    match &self.revocation {
+                theme::kv_with(ui, "Revocación", |ui, _| {
+                    ui.horizontal_wrapped(|ui| match &self.revocation {
                         Some(st) => {
                             let (lvl, text) = freshness_text(st);
                             theme::badge(
@@ -87,22 +90,24 @@ impl CryptonApp {
                             theme::badge(ui, Level::Info, "Desconocida");
                             ui.label("");
                         }
-                    }
-                    ui.end_row();
-
-                    ui.label("Plataforma");
-                    if self.platform.declared {
-                        theme::badge(ui, Level::Ok, "Declarada");
-                    } else {
-                        theme::badge(ui, Level::Warn, "No declarada");
-                    }
-                    ui.label(
-                        RichText::new(format!("{} / {}", self.platform.os, self.platform.arch))
-                            .small()
-                            .color(theme::MUTED),
-                    );
-                    ui.end_row();
+                    });
                 });
+
+                theme::kv_with(ui, "Plataforma", |ui, _| {
+                    ui.horizontal_wrapped(|ui| {
+                        if self.platform.declared {
+                            theme::badge(ui, Level::Ok, "Declarada");
+                        } else {
+                            theme::badge(ui, Level::Warn, "No declarada");
+                        }
+                        ui.label(
+                            RichText::new(format!("{} / {}", self.platform.os, self.platform.arch))
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                    });
+                });
+            });
         });
         ui.add_space(4.0);
 
@@ -231,7 +236,7 @@ impl CryptonApp {
                 ),
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(idle, egui::Button::new("Aplicar lista de revocación…"))
                     .on_hover_text("Lista firmada por una autoridad; no exige autenticación")

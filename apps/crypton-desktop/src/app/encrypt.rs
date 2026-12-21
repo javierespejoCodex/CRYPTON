@@ -67,7 +67,7 @@ impl CryptonApp {
             enc_step::REVIEW => self.enc_review(ui),
             enc_step::RUNNING => {
                 theme::card(ui, "Cifrando", |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.label("Cifrando y escribiendo el contenedor…");
                     });
@@ -115,7 +115,7 @@ impl CryptonApp {
                 }
             }
             ui.add_space(3.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let label = if self.enc.input.is_some() {
                     "Cambiar archivo…"
                 } else {
@@ -153,7 +153,7 @@ impl CryptonApp {
                 );
                 return;
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Buscar:");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.enc.filter)
@@ -163,55 +163,52 @@ impl CryptonApp {
             });
             ui.add_space(4.0);
             let filter = self.enc.filter.trim().to_lowercase();
-            egui::Grid::new("enc-recipients")
-                .striped(true)
-                .num_columns(5)
-                .spacing([14.0, 6.0])
-                .show(ui, |ui| {
-                    for h in ["", "Tipo", "Huella", "Estado", ""] {
-                        ui.label(RichText::new(h).small().strong().color(theme::MUTED));
+            // Una fila por identidad: se parte en varias líneas si no cabe.
+            for id in &self.identities {
+                if !filter.is_empty()
+                    && !id.name.to_lowercase().contains(&filter)
+                    && !id.fingerprint.to_hex().starts_with(&filter)
+                {
+                    continue;
+                }
+                let mut on = self.enc.selected.contains(&id.fingerprint);
+                let enabled = id.trust.is_active();
+                let label = if on {
+                    RichText::new(&id.name).strong().color(theme::NAVY)
+                } else {
+                    RichText::new(&id.name)
+                };
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(enabled, egui::Checkbox::new(&mut on, label))
+                        .changed()
+                    {
+                        changed = true;
+                        if on {
+                            self.enc.selected.insert(id.fingerprint);
+                        } else {
+                            self.enc.selected.remove(&id.fingerprint);
+                        }
                     }
-                    ui.end_row();
-                    for id in &self.identities {
-                        if !filter.is_empty()
-                            && !id.name.to_lowercase().contains(&filter)
-                            && !id.fingerprint.to_hex().starts_with(&filter)
-                        {
-                            continue;
-                        }
-                        let mut on = self.enc.selected.contains(&id.fingerprint);
-                        let enabled = id.trust.is_active();
-                        let label = if on {
-                            RichText::new(&id.name).strong().color(theme::NAVY)
-                        } else {
-                            RichText::new(&id.name)
-                        };
-                        if ui
-                            .add_enabled(enabled, egui::Checkbox::new(&mut on, label))
-                            .changed()
-                        {
-                            changed = true;
-                            if on {
-                                self.enc.selected.insert(id.fingerprint);
-                            } else {
-                                self.enc.selected.remove(&id.fingerprint);
-                            }
-                        }
-                        ui.label(kind_text(id.local));
-                        ui.label(RichText::new(id.fingerprint.display_short()).monospace());
-                        ui.label(trust_text(&id.trust));
-                        if logic::has_namesake(&self.identities, id) {
-                            ui.label(
-                                RichText::new("⚠ nombre repetido: comprueba la huella")
-                                    .small()
-                                    .color(theme::WARN),
-                            );
-                        } else {
-                            ui.label("");
-                        }
-                        ui.end_row();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {}",
+                            kind_text(id.local),
+                            id.fingerprint.display_short()
+                        ))
+                        .small()
+                        .color(theme::MUTED),
+                    );
+                    ui.label(trust_text(&id.trust));
+                    if logic::has_namesake(&self.identities, id) {
+                        ui.label(
+                            RichText::new("⚠ nombre repetido: comprueba la huella")
+                                .small()
+                                .color(theme::WARN),
+                        );
                     }
                 });
+            }
         });
         if changed {
             self.enc.ack_warnings = false;
@@ -223,7 +220,7 @@ impl CryptonApp {
             theme::notice(ui, Level::Warn, w.clone());
         }
         ui.add_space(3.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Atrás").clicked() {
                 self.enc.step = enc_step::FILE;
             }
@@ -281,12 +278,14 @@ impl CryptonApp {
                     })
                     .collect();
                 theme::kv(ui, "Destinatarios", names.join("\n"));
-                ui.label(RichText::new("Identidad emisora").color(theme::MUTED));
                 let before = self.enc.sign_as;
-                ui.vertical(|ui| {
-                    super::pick_identity(ui, "enc-sign-as", &mut self.enc.sign_as, &signers);
+                theme::kv_with(ui, "Identidad emisora", |ui, label| {
+                    super::pick_identity(ui, "enc-sign-as", label, &mut self.enc.sign_as, &signers);
                     if ui
-                        .add_enabled(self.enc.sign_as.is_some(), egui::Button::new("Sin firma").small())
+                        .add_enabled(
+                            self.enc.sign_as.is_some(),
+                            egui::Button::new("Sin firma").small(),
+                        )
                         .clicked()
                     {
                         self.enc.sign_as = None;
@@ -300,7 +299,6 @@ impl CryptonApp {
                         },
                     );
                 });
-                ui.end_row();
                 if self.enc.sign_as != before {
                     self.enc.sign_defaulted = true;
                 }
@@ -309,8 +307,7 @@ impl CryptonApp {
                     "Formato de salida",
                     logic::crp_output_version(self.enc.sign_as.is_some()),
                 );
-                ui.label(RichText::new("Destino").color(theme::MUTED));
-                ui.horizontal(|ui| {
+                theme::kv_with(ui, "Destino", |ui, _| {
                     if let Some(o) = &self.enc.output {
                         theme::path_label(ui, o);
                     }
@@ -319,7 +316,6 @@ impl CryptonApp {
                         self.dialog.save_file();
                     }
                 });
-                ui.end_row();
             });
             ui.checkbox(
                 &mut self.enc.overwrite,
@@ -348,7 +344,7 @@ impl CryptonApp {
             && check.can_encrypt()
             && (!needs_ack || self.enc.ack_warnings)
             && self.idle();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Atrás").clicked() {
                 self.enc.step = enc_step::RECIPIENTS;
             }
@@ -447,7 +443,7 @@ impl CryptonApp {
             ),
         }
         ui.add_space(3.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if own_recipient
                 && self.enc.verify.is_none()
                 && ui

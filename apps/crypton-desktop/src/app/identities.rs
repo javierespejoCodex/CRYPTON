@@ -50,10 +50,10 @@ impl CryptonApp {
                     "No hay identidades propias activas. Sin una no puedes firmar ni recibir contenedores.",
                 );
             } else {
-                ui.horizontal(|ui| {
-                    ui.label("Firma por defecto como:");
+                ui.horizontal_wrapped(|ui| {
+                    let label = ui.label("Firma por defecto como:").id;
                     let mut sel = self.current_identity().map(|i| i.fingerprint);
-                    super::pick_identity(ui, "active-identity", &mut sel, &own);
+                    super::pick_identity(ui, "active-identity", label, &mut sel, &own);
                     if sel != self.active_identity && sel.is_some() {
                         self.active_identity = sel;
                         self.enc.sign_defaulted = false;
@@ -66,7 +66,7 @@ impl CryptonApp {
             }
             if admin {
                 ui.add_space(3.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Aprovisionar identidad propia:");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_identity_name)
@@ -88,7 +88,7 @@ impl CryptonApp {
         ui.add_space(4.0);
 
         // --- Importaciones
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if admin
                 && ui
                     .add_enabled(idle, egui::Button::new("Importar contacto…"))
@@ -130,109 +130,114 @@ impl CryptonApp {
                     );
                     return;
                 }
-                egui::Grid::new(title)
-                    .striped(true)
-                    .num_columns(4)
-                    .spacing([14.0, 6.0])
-                    .show(ui, |ui| {
-                        for h in ["Nombre", "Huella", "Confianza", "Acciones"] {
-                            ui.label(RichText::new(h).small().strong().color(theme::MUTED));
-                        }
-                        ui.end_row();
-                        for id in &list {
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&id.name).strong());
-                                if logic::has_namesake(&self.identities, id) {
-                                    ui.label(
-                                        RichText::new("⚠ nombre repetido").small().color(theme::WARN),
-                                    );
-                                }
-                            });
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(id.fingerprint.to_hex()).monospace().small(),
-                                )
-                                .selectable(true),
-                            )
-                            .on_hover_text("Compara la huella completa por un canal de confianza antes de fiarte de un contacto");
-                            ui.vertical(|ui| {
-                                ui.label(trust_text(&id.trust));
-                                if let Some(by) = &id.revoked_by {
-                                    ui.label(RichText::new(revoked_by_text(by)).small().color(theme::MUTED));
-                                }
-                                if let Some(next) = id.successor {
-                                    ui.label(
-                                        RichText::new(format!("→ sustituida por {}", next.display_short()))
-                                            .small()
-                                            .color(theme::MUTED),
-                                    );
-                                }
-                                if let Some(prev) = id.predecessor {
-                                    ui.label(
-                                        RichText::new(format!("✔ sucesora avalada de {}", prev.display_short()))
-                                            .small()
-                                            .color(theme::OK),
-                                    );
-                                }
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .small_button("Exportar pública…")
-                                    .on_hover_text("Documento público para compartir. No incluye la clave privada")
-                                    .clicked()
-                                {
-                                    action = Some((Target::Export(id.fingerprint), true));
-                                }
-                                if !admin || !id.trust.is_active() {
-                                    if admin && !id.local && ui.small_button("Eliminar").clicked() {
-                                        remove = Some(id.fingerprint);
-                                    }
-                                    return;
-                                }
-                                if id.local {
-                                    if ui
-                                        .small_button("Renovar…")
-                                        .on_hover_text("Rotación: la sustituye por una identidad nueva avalada por esta")
-                                        .clicked()
-                                    {
-                                        rotate = Some(RotateDialog {
-                                            fingerprint: id.fingerprint,
-                                            old_name: id.name.clone(),
-                                            new_name: id.name.clone(),
-                                        });
-                                    }
-                                    if ui
-                                        .small_button("Certificado…")
-                                        .on_hover_text("Certificado de revocación anticipado para guardar fuera del equipo")
-                                        .clicked()
-                                    {
-                                        action = Some((Target::RevocationCert(id.fingerprint), true));
-                                    }
-                                }
-                                if ui
-                                    .add(egui::Button::new(RichText::new("Revocar…").color(theme::ERR)).small())
-                                    .on_hover_text(if id.local {
-                                        "Revoca tu identidad con un registro firmado"
-                                    } else {
-                                        "Revoca el contacto por decisión del administrador"
-                                    })
-                                    .clicked()
-                                {
-                                    revoke = Some(RevokeDialog {
-                                        fingerprint: id.fingerprint,
-                                        name: id.name.clone(),
-                                        local: id.local,
-                                        reason: RevocationReason::Compromised,
-                                        confirm_text: String::new(),
-                                    });
-                                }
-                                if !id.local && ui.small_button("Eliminar").clicked() {
-                                    remove = Some(id.fingerprint);
-                                }
-                            });
-                            ui.end_row();
+                for (n, id) in list.iter().enumerate() {
+                    if n > 0 {
+                        ui.separator();
+                    }
+                    // Fila adaptable: nombre y estado, huella completa (que
+                    // se parte en varias líneas si no cabe) y acciones.
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&id.name).strong().color(theme::NAVY));
+                        ui.label(trust_text(&id.trust));
+                        if logic::has_namesake(&self.identities, id) {
+                            ui.label(
+                                RichText::new("⚠ nombre repetido")
+                                    .small()
+                                    .color(theme::WARN),
+                            );
                         }
                     });
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(id.fingerprint.to_hex())
+                                .monospace()
+                                .small()
+                                .color(theme::MUTED),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    )
+                    .on_hover_text("Huella completa: compárala por un canal de confianza antes de fiarte de un contacto");
+                    if let Some(by) = &id.revoked_by {
+                        ui.label(
+                            RichText::new(revoked_by_text(by))
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                    }
+                    if let Some(next) = id.successor {
+                        ui.label(
+                            RichText::new(format!("→ sustituida por {}", next.display_short()))
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                    }
+                    if let Some(prev) = id.predecessor {
+                        ui.label(
+                            RichText::new(format!(
+                                "✔ sucesora avalada de {}",
+                                prev.display_short()
+                            ))
+                            .small()
+                            .color(theme::OK),
+                        );
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .small_button("Exportar pública…")
+                                .on_hover_text("Documento público para compartir. No incluye la clave privada")
+                                .clicked()
+                            {
+                                action = Some((Target::Export(id.fingerprint), true));
+                            }
+                            if !admin || !id.trust.is_active() {
+                                if admin && !id.local && ui.small_button("Eliminar").clicked() {
+                                    remove = Some(id.fingerprint);
+                                }
+                                return;
+                            }
+                            if id.local {
+                                if ui
+                                    .small_button("Renovar…")
+                                    .on_hover_text("Rotación: la sustituye por una identidad nueva avalada por esta")
+                                    .clicked()
+                                {
+                                    rotate = Some(RotateDialog {
+                                        fingerprint: id.fingerprint,
+                                        old_name: id.name.clone(),
+                                        new_name: id.name.clone(),
+                                    });
+                                }
+                                if ui
+                                    .small_button("Certificado…")
+                                    .on_hover_text("Certificado de revocación anticipado para guardar fuera del equipo")
+                                    .clicked()
+                                {
+                                    action = Some((Target::RevocationCert(id.fingerprint), true));
+                                }
+                            }
+                            if ui
+                                .add(egui::Button::new(RichText::new("Revocar…").color(theme::ERR)).small())
+                                .on_hover_text(if id.local {
+                                    "Revoca tu identidad con un registro firmado"
+                                } else {
+                                    "Revoca el contacto por decisión del administrador"
+                                })
+                                .clicked()
+                            {
+                                revoke = Some(RevokeDialog {
+                                    fingerprint: id.fingerprint,
+                                    name: id.name.clone(),
+                                    local: id.local,
+                                    reason: RevocationReason::Compromised,
+                                    confirm_text: String::new(),
+                                });
+                            }
+                            if !id.local && ui.small_button("Eliminar").clicked() {
+                                remove = Some(id.fingerprint);
+                            }
+                        });
+                }
             });
             ui.add_space(4.0);
         }

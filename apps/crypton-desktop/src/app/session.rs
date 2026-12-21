@@ -34,7 +34,7 @@ fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         .inner_margin(Margin::symmetric(20, 16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 theme::logo(ui, 40.0, theme::TEAL, theme::NAVY);
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
@@ -80,7 +80,7 @@ impl CryptonApp {
                     theme::kv(ui, "Carpeta de datos", self.home.display().to_string());
                 });
                 ui.add_space(3.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Perfil de ejecución:");
                     for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
                         ui.radio_value(&mut self.init_profile, p, p.name());
@@ -159,8 +159,8 @@ impl CryptonApp {
                         .login_account
                         .clone()
                         .unwrap_or_else(|| "Elige tu cuenta".into());
-                    ui.horizontal(|ui| {
-                        ui.label("Cuenta:");
+                    ui.horizontal_wrapped(|ui| {
+                        let label = ui.label("Cuenta:").id;
                         egui::ComboBox::from_id_salt("login-account")
                             .selected_text(shown)
                             .width(260.0)
@@ -172,14 +172,16 @@ impl CryptonApp {
                                         format!("{} ({})", a.name, a.role),
                                     );
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(label);
                     });
                 } else {
                     self.login_account = None;
                     // Con una sola cuenta también se muestra con cuál se entra:
                     // la cuenta («admin») no es el nombre de la identidad.
                     if let Some(a) = self.accounts.first() {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("Cuenta:");
                             ui.label(
                                 RichText::new(format!("{} ({})", a.name, a.role))
@@ -197,7 +199,7 @@ impl CryptonApp {
                 };
                 let needs_key_file = chosen.is_some_and(|a| a.key_file);
                 if needs_key_file {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Archivo de clave:");
                         match &self.login_key_file {
                             Some(p) => theme::path_label(ui, p),
@@ -241,7 +243,7 @@ impl CryptonApp {
                     );
                 }
                 if let Some(label) = self.worker.busy() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.label(label);
                     });

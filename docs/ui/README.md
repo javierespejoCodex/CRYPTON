@@ -238,3 +238,18 @@ crypton-desktop
 
 La interfaz no contiene criptografía ni toca claves: recoge datos, lanza trabajos al hilo y
 muestra resultados (RF-19).
+
+## 14. Revisión visual
+
+`apps/crypton-desktop/src/app/snapshots.rs` crea un almacén temporal (identidades y contactos
+con nombres largos y un contenedor) y guarda capturas de todas las pantallas a 540, 700, 900 y
+1200 px de ancho:
+
+```
+CRYPTON_SNAPSHOT_DIR=<carpeta> cargo test -p crypton-desktop snapshots -- --ignored
+```
+
+Regla de maquetación: nada de tablas de ancho fijo en las pantallas. Se usan filas
+«etiqueta: valor» (`theme::kv` / `theme::kv_with`) y filas que se reparten en varias líneas
+(`horizontal_wrapped`), de modo que el contenido nunca se sale del panel.
+
