@@ -15,7 +15,7 @@ CRYPTON_RELEASE_PUBKEY="$pub" cargo build --release -p crypton-cli -p crypton-de
 plat="linux-$(uname -m)"
 set -- run -q --release -p crypton-release -- package --out "$out" --key "$key" \
   --bin "$plat=target/release/crypton" --bin "$plat=target/release/crypton-desktop" \
-  --doc docs/user-guide
+  --doc docs/user-guide --doc LICENSE
 if [ -n "$min" ]; then set -- "$@" --min-version "$min"; fi
 cargo "$@"
 

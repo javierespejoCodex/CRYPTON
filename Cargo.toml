@@ -11,6 +11,8 @@ edition = "2021"
 rust-version = "1.80"
 authors = ["Javier Espejo Sánchez"]
 publish = false
+# Uso reservado: todos los derechos reservados (ver LICENSE).
+license-file = "LICENSE"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

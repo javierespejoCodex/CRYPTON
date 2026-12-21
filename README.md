@@ -133,3 +133,10 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
   ([informe](docs/measurements/2026-12-21-windows-x86_64.md)).
 * **Escritorio**: reglas de prevención de errores (destinatarios, bloqueo automático) y flujo
   completo a través del trabajador en segundo plano.
+
+## Licencia
+
+**Todos los derechos reservados.** Trabajo académico de investigación de Javier Espejo Sánchez.
+No se concede ninguna licencia de uso, copia, modificación ni distribución sin autorización
+escrita del autor; se permiten las citas con fines docentes o de investigación indicando la
+fuente. Ver [LICENSE](LICENSE). Las bibliotecas de terceros conservan sus propias licencias.

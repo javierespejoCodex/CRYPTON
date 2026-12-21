@@ -1,0 +1,55 @@
+CRYPTON — Licencia de uso reservado para investigación académica
+================================================================
+
+Copyright © 2026 Javier Espejo Sánchez — BITCRAFT Research Division.
+Todos los derechos reservados.
+
+1. Titularidad
+   El código fuente, los binarios, la documentación, las especificaciones, los
+   diagramas y los demás materiales de este repositorio («la Obra») son obra de
+   Javier Espejo Sánchez y forman parte de un trabajo académico de
+   investigación: «CRYPTON — Memoria técnica y plan maestro de desarrollo»
+   (BITCRAFT-CRYPTON-MT-001 v2.0).
+
+2. Ausencia de licencia
+   No se concede a nadie distinto del titular ninguna licencia ni derecho
+   sobre la Obra, ni expreso ni implícito. En particular, sin autorización
+   previa y por escrito del titular, queda prohibido:
+     a) usar, ejecutar, copiar o reproducir la Obra, total o parcialmente;
+     b) modificarla, traducirla, adaptarla o crear obras derivadas;
+     c) distribuirla, publicarla, comunicarla públicamente, sublicenciarla o
+        ponerla a disposición de terceros por cualquier medio;
+     d) usarla con fines comerciales o para entrenar o evaluar sistemas de
+        aprendizaje automático.
+   Que la Obra sea visible o accesible en un repositorio no implica ninguna
+   autorización.
+
+3. Uso académico y citas
+   Nada de lo anterior limita los derechos que la ley reconoce sin
+   autorización del titular, como la cita y la reseña con fines docentes o de
+   investigación (art. 32 del Texto Refundido de la Ley de Propiedad
+   Intelectual), siempre que se indiquen la fuente y el nombre del autor y se
+   respete la integridad de la Obra. Forma de citar:
+
+     Espejo Sánchez, J. (2026). CRYPTON: plataforma criptográfica modular,
+     portable y offline-first (prototipo de investigación, versión 0.1.0).
+     BITCRAFT Research Division.
+
+   Los evaluadores, tutores y tribunales del trabajo académico pueden
+   consultar y ejecutar la Obra únicamente para evaluarla.
+
+4. Componentes de terceros
+   La Obra usa bibliotecas de terceros que se rigen por sus propias licencias
+   (MIT, Apache-2.0, BSD y otras: ver Cargo.lock y deny.toml). Esta licencia no
+   las modifica. Cualquier distribución de binarios autorizada por el titular
+   debe incluir sus avisos de licencia.
+
+5. Sin garantía
+   La Obra es un prototipo de investigación, no certificado. Se proporciona
+   «tal cual», sin garantía de ningún tipo, expresa ni implícita. En la medida
+   en que lo permita la ley, el titular no responde de ningún daño derivado de
+   su uso. No debe usarse para proteger información real ni clasificada.
+
+6. Contacto
+   Las solicitudes de autorización se dirigen al titular por los medios de
+   contacto del trabajo académico.
