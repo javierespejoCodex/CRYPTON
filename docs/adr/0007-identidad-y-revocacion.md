@@ -1,5 +1,5 @@
 # ADR-0007: Modelo de identidad, huellas y revocación
-Estado: propuesta (D-08 abierta)
+Estado: propuesta (D-08 cerrada por ADR-0011)
 Fecha: 2026-12-21
 
 ## Decisión

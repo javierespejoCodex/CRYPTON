@@ -13,6 +13,7 @@
   - Lo mismo en la app de escritorio (pestaña «Claves y copias»; Rotar y Certificado en
     Identidades).
 - Manual de recuperación (`docs/user-guide/recuperacion.md`).
+- ADR-0011 aceptado: queda cerrada la decisión D-08 (estrategia de recuperación de identidad).
 
 ### Cambiado
 - Política de descifrado por motivo de revocación: `superseded` conserva el descifrado;

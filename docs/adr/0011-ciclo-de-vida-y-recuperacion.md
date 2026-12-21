@@ -1,6 +1,7 @@
 # ADR-0011: Ciclo de vida de claves y estrategia de recuperación
-Estado: propuesta (cierra D-08 cuando se acepte)
+Estado: aceptada (cierra D-08)
 Fecha: 2026-12-21
+Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
 ## Contexto
 RF-16 y CU-15 piden rotación, copia de seguridad, recuperación y baja documentadas y
