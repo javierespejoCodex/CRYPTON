@@ -3,7 +3,7 @@
 ## [Sin publicar]
 
 ### Añadido
-- Licencia de uso reservado para investigación académica (`LICENSE`): todos los derechos
+- Licencia de uso reservado para el proyecto personal de aprendizaje (`LICENSE`): todos los derechos
   reservados; declarada en todos los paquetes (`license-file`) e incluida en el medio portable.
 - **Etapa 2, CRYPTON USB Portable** (ADR-0014, aceptado; `docs/specs/portable-v1.md`, `docs/etapas/etapa-2.md`):
   - Medio portable detectado por `CRYPTON.portable`: perfil portable y datos en el propio medio,

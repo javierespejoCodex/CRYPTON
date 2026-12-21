@@ -8,7 +8,13 @@ Plataforma criptográfica modular, portable y *offline-first*.
 > y su formato y parámetros son *provisionales* (decisiones D-01…D-10 abiertas). No lo uses todavía
 > con datos reales. Ver [límites](docs/threat-model/README.md).
 
-Autor y titular: Javier Espejo Sánchez — BITCRAFT Research Division.
+Autor y titular: Javier Espejo Sánchez — BITCRAFT Research Division (nombre del proyecto).
+
+**Proyecto personal de aprendizaje.** Lo desarrolla un estudiante de Ingeniería Informática para
+aprender criptografía aplicada e ingeniería de software, y para explorar hasta dónde llega un
+proyecto hecho con ayuda de inteligencia artificial: la mayor parte del código y de la
+documentación se ha generado con IA bajo la dirección y la revisión del autor. No es un producto
+homologado ni certificado, ni tiene uso militar u oficial.
 Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAFT-CRYPTON-MT-001 v2.0).
 
 ## Qué hace esta versión
@@ -136,7 +142,7 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
 
 ## Licencia
 
-**Todos los derechos reservados.** Trabajo académico de investigación de Javier Espejo Sánchez.
+**Todos los derechos reservados.** Proyecto personal de aprendizaje de Javier Espejo Sánchez.
 No se concede ninguna licencia de uso, copia, modificación ni distribución sin autorización
 escrita del autor; se permiten las citas con fines docentes o de investigación indicando la
 fuente. Ver [LICENSE](LICENSE). Las bibliotecas de terceros conservan sus propias licencias.

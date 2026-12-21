@@ -1,5 +1,5 @@
-CRYPTON — Licencia de uso reservado para investigación académica
-================================================================
+CRYPTON — Licencia de uso reservado (proyecto personal de aprendizaje)
+=====================================================================
 
 Copyright © 2026 Javier Espejo Sánchez — BITCRAFT Research Division.
 Todos los derechos reservados.
@@ -7,9 +7,14 @@ Todos los derechos reservados.
 1. Titularidad
    El código fuente, los binarios, la documentación, las especificaciones, los
    diagramas y los demás materiales de este repositorio («la Obra») son obra de
-   Javier Espejo Sánchez y forman parte de un trabajo académico de
-   investigación: «CRYPTON — Memoria técnica y plan maestro de desarrollo»
-   (BITCRAFT-CRYPTON-MT-001 v2.0).
+   Javier Espejo Sánchez. CRYPTON es un proyecto personal e independiente de
+   aprendizaje de criptografía e ingeniería de software, sin vínculo con
+   ninguna universidad, empresa ni organismo, descrito en «CRYPTON — Memoria
+   técnica y plan maestro de desarrollo» (BITCRAFT-CRYPTON-MT-001 v2.0).
+   «BITCRAFT Research Division» es el nombre del proyecto, no una entidad.
+   Gran parte del código y de la documentación se ha desarrollado con ayuda de
+   herramientas de inteligencia artificial, bajo la dirección y la revisión
+   del autor.
 
 2. Ausencia de licencia
    No se concede a nadie distinto del titular ninguna licencia ni derecho
@@ -24,7 +29,7 @@ Todos los derechos reservados.
    Que la Obra sea visible o accesible en un repositorio no implica ninguna
    autorización.
 
-3. Uso académico y citas
+3. Citas
    Nada de lo anterior limita los derechos que la ley reconoce sin
    autorización del titular, como la cita y la reseña con fines docentes o de
    investigación (art. 32 del Texto Refundido de la Ley de Propiedad
@@ -32,11 +37,8 @@ Todos los derechos reservados.
    respete la integridad de la Obra. Forma de citar:
 
      Espejo Sánchez, J. (2026). CRYPTON: plataforma criptográfica modular,
-     portable y offline-first (prototipo de investigación, versión 0.1.0).
-     BITCRAFT Research Division.
-
-   Los evaluadores, tutores y tribunales del trabajo académico pueden
-   consultar y ejecutar la Obra únicamente para evaluarla.
+     portable y offline-first (proyecto personal de aprendizaje, versión
+     0.1.0).
 
 4. Componentes de terceros
    La Obra usa bibliotecas de terceros que se rigen por sus propias licencias
@@ -45,11 +47,12 @@ Todos los derechos reservados.
    debe incluir sus avisos de licencia.
 
 5. Sin garantía
-   La Obra es un prototipo de investigación, no certificado. Se proporciona
+   La Obra es un prototipo de aprendizaje: no está homologada, certificada
+   ni auditada, y no tiene ningún uso militar ni oficial. Se proporciona
    «tal cual», sin garantía de ningún tipo, expresa ni implícita. En la medida
    en que lo permita la ley, el titular no responde de ningún daño derivado de
    su uso. No debe usarse para proteger información real ni clasificada.
 
 6. Contacto
-   Las solicitudes de autorización se dirigen al titular por los medios de
-   contacto del trabajo académico.
+   Las solicitudes de autorización se dirigen al titular a través de su
+   perfil de GitHub.
