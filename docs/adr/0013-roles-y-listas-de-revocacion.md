@@ -1,6 +1,7 @@
 # ADR-0013: Roles por cuenta y listas de revocación con antigüedad máxima
-Estado: propuesta
+Estado: aceptada
 Fecha: 2026-12-21
+Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
 ## Contexto
 La memoria técnica define tres actores con roles distintos: usuario autorizado, administrador de

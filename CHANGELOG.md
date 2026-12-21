@@ -25,7 +25,8 @@
   pestaña «Administración» (revocación, autoridades, listas, cuentas y diagnóstico), revocar
   contactos y avisos de información de revocación obsoleta.
 - Objetivo de fuzzing `revocation_list`.
-- ADR-0013 (roles por cuenta y listas de revocación).
+- ADR-0013 aceptado: roles por cuenta y listas de revocación con antigüedad máxima. Los valores
+  de antigüedad máxima siguen siendo provisionales.
 - Pruebas de propiedades del formato CRP con `proptest` (ida y vuelta, cualquier byte alterado,
   cortes, entradas arbitrarias).
 - Fuzzing con `cargo-fuzz` (`fuzz/`): cabecera, descifrado completo, documentos de identidad y
