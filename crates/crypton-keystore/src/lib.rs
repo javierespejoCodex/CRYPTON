@@ -195,12 +195,7 @@ impl Keystore {
         if Self::exists(home) {
             return Err(Error::KeystoreExists(home.display().to_string()));
         }
-        if credential.expose().chars().count() < crypton_types::MIN_CREDENTIAL_LEN {
-            return Err(Error::Policy(format!(
-                "la credencial debe tener al menos {} caracteres",
-                crypton_types::MIN_CREDENTIAL_LEN
-            )));
-        }
+        check_credential_policy(credential)?;
         ensure_private_dir(home)?;
         let params = profile.argon2();
         let salt = rng::random_array::<16>()?;
@@ -334,21 +329,115 @@ impl Keystore {
 
     /// Desella las claves privadas de una identidad propia.
     pub fn identity_keys(&self, unlocked: &Unlocked, fp: &Fingerprint) -> Result<IdentityKeys> {
-        let id = &self.file.identities[self.find_identity(fp)?];
-        let mut bytes = unseal(unlocked.kek.expose(), &identity_aad(fp), &id.sealed_keys).map_err(
-            |e| match e {
-                Error::IntegrityFailure => Error::Corrupt("claves selladas alteradas".into()),
-                other => other,
-            },
+        unseal_identity(
+            &unlocked.kek,
+            &self.file.identities[self.find_identity(fp)?],
+        )
+    }
+
+    /// Cambia la credencial (RF-16): deriva una KEK nueva con sal nueva y los
+    /// parámetros indicados (permite recalibrar Argon2id, D-09) y vuelve a
+    /// sellar todas las claves privadas. Las claves de identidad no cambian.
+    ///
+    /// La escritura es atómica: si falla, el almacén queda con la credencial
+    /// anterior. Las copias de seguridad hechas antes siguen abriéndose con la
+    /// credencial antigua.
+    pub fn change_credential(
+        &mut self,
+        old: Unlocked,
+        new: &Credential,
+        params: Argon2Params,
+    ) -> Result<Unlocked> {
+        check_credential_policy(new)?;
+        params.validate()?;
+        let salt = rng::random_array::<16>()?;
+        let kek = kdf::argon2id(new.as_bytes(), &salt, &params)?;
+        let mut file = self.file.clone();
+        file.kdf = KdfRecord {
+            algorithm: "argon2id".into(),
+            params,
+            salt: hex::encode(salt),
+        };
+        file.check = seal(kek.expose(), CHECK_AAD, CHECK_PLAINTEXT)?;
+        for id in &mut file.identities {
+            let fp = id.document.fingerprint()?;
+            let aad = identity_aad(&fp);
+            let plain = unseal(old.kek.expose(), &aad, &id.sealed_keys).map_err(corrupt_sealed)?;
+            id.sealed_keys = seal(kek.expose(), &aad, plain.expose())?;
+        }
+        write_json_atomic(&self.home.join(KEYSTORE_FILE), &file)?;
+        self.file = file;
+        // El contador de intentos pertenece a la credencial anterior.
+        let _ = self.save_auth_state(AuthState::default());
+        Ok(Unlocked { kek })
+    }
+
+    /// Rota una identidad propia (CU-15): crea una nueva y revoca la anterior
+    /// como *sustituida*, con un registro firmado por la clave antigua que
+    /// nombra a la nueva. La antigua conserva la capacidad de descifrar lo ya
+    /// cifrado, pero nadie puede volver a cifrar hacia ella. Todo se guarda en
+    /// una única escritura atómica.
+    pub fn rotate_identity(
+        &mut self,
+        unlocked: &Unlocked,
+        old_fp: &Fingerprint,
+        new_name: &str,
+        now: u64,
+    ) -> Result<(PublicIdentity, RevocationRecord)> {
+        let idx = self.find_identity(old_fp)?;
+        if !self.file.identities[idx].trust.is_active() {
+            return Err(Error::IdentityRevoked(old_fp.display_short()));
+        }
+        let old_keys = self.identity_keys(unlocked, old_fp)?;
+        let new_keys = IdentityKeys::generate();
+        let document = IdentityDocument::issue(&new_keys, new_name, now)?;
+        let new_fp = new_keys.fingerprint();
+        let sealed_keys = seal(
+            unlocked.kek.expose(),
+            &identity_aad(&new_fp),
+            new_keys.to_secret_bytes().expose(),
         )?;
-        let keys = IdentityKeys::from_secret_bytes(bytes.expose())?;
-        bytes.expose_mut().zeroize();
-        if keys.fingerprint() != *fp {
-            return Err(Error::Corrupt(
-                "las claves selladas no corresponden a la identidad".into(),
+        let record = RevocationRecord::issue_superseded_by(&old_keys, &new_fp, now);
+
+        let mut file = self.file.clone();
+        let old = &mut file.identities[idx];
+        old.trust
+            .revoke(RevocationReason::Superseded, now, old_fp)?;
+        old.revocation = Some(record.clone());
+        file.identities.push(StoredIdentity {
+            document: document.clone(),
+            trust: TrustState::Active,
+            revocation: None,
+            sealed_keys,
+        });
+        write_json_atomic(&self.home.join(KEYSTORE_FILE), &file)?;
+        self.file = file;
+        Ok((document.verify()?, record))
+    }
+
+    /// Certificado de revocación anticipado (D-08): un registro firmado que
+    /// **no** cambia el estado de la identidad. Se guarda fuera del equipo
+    /// para poder revocar la identidad aunque se pierdan las claves o la
+    /// credencial. Quien lo obtenga puede revocar la identidad, pero no
+    /// suplantarla ni descifrar nada.
+    pub fn revocation_certificate(
+        &self,
+        unlocked: &Unlocked,
+        fp: &Fingerprint,
+        reason: RevocationReason,
+        now: u64,
+    ) -> Result<RevocationRecord> {
+        let idx = self.find_identity(fp)?;
+        if !self.file.identities[idx].trust.is_active() {
+            return Err(Error::IdentityRevoked(fp.display_short()));
+        }
+        if reason == RevocationReason::Superseded {
+            return Err(Error::Policy(
+                "un certificado anticipado no puede ser de sustitución: usa la rotación".into(),
             ));
         }
-        Ok(keys)
+        let keys = self.identity_keys(unlocked, fp)?;
+        Ok(RevocationRecord::issue(&keys, reason, now))
     }
 
     /// Revoca una identidad propia y devuelve el registro firmado (CU-10).
@@ -479,20 +568,37 @@ impl Keystore {
         })
     }
 
+    /// Comprueba una copia de seguridad sin restaurarla (HU-11): formato,
+    /// documentos y revocaciones firmados, que `credential` la abre y que
+    /// todas las claves privadas se pueden desellar.
+    pub fn verify_backup(backup_json: &str, credential: &Credential) -> Result<BackupSummary> {
+        let b = parse_backup(backup_json)?;
+        let kek = b.keystore.derive_kek(credential)?;
+        b.keystore.check_kek(&kek)?;
+        for id in &b.keystore.identities {
+            unseal_identity(&kek, id)?;
+        }
+        Ok(BackupSummary {
+            created_unix: b.created_unix,
+            profile: b.keystore.profile,
+            identities: b.keystore.identities.len(),
+            active_identities: b
+                .keystore
+                .identities
+                .iter()
+                .filter(|i| i.trust.is_active())
+                .count(),
+            contacts: b.contacts.contacts.len(),
+        })
+    }
+
     /// Restaura una copia en un directorio sin almacén, comprobando antes que
     /// `credential` la abre.
     pub fn restore_backup(home: &Path, backup_json: &str, credential: &Credential) -> Result<Self> {
         if Self::exists(home) {
             return Err(Error::KeystoreExists(home.display().to_string()));
         }
-        let b: BackupFile = crypton_storage::read_json_str(backup_json, "copia de seguridad")?;
-        if b.format != BACKUP_FORMAT {
-            return Err(Error::InvalidDocument(format!(
-                "formato de copia «{}» no soportado",
-                b.format
-            )));
-        }
-        b.keystore.validate()?;
+        let b = parse_backup(backup_json)?;
         let kek = b.keystore.derive_kek(credential)?;
         b.keystore.check_kek(&kek)?;
         ensure_private_dir(home)?;
@@ -504,6 +610,64 @@ impl Keystore {
         ks.save()?;
         Ok(ks)
     }
+}
+
+/// Resumen de una copia de seguridad comprobada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackupSummary {
+    pub created_unix: u64,
+    pub profile: Profile,
+    pub identities: usize,
+    pub active_identities: usize,
+    pub contacts: usize,
+}
+
+fn check_credential_policy(credential: &Credential) -> Result<()> {
+    if credential.expose().chars().count() < crypton_types::MIN_CREDENTIAL_LEN {
+        return Err(Error::Policy(format!(
+            "la credencial debe tener al menos {} caracteres",
+            crypton_types::MIN_CREDENTIAL_LEN
+        )));
+    }
+    Ok(())
+}
+
+fn corrupt_sealed(e: Error) -> Error {
+    match e {
+        Error::IntegrityFailure => Error::Corrupt("claves selladas alteradas".into()),
+        other => other,
+    }
+}
+
+fn unseal_identity(kek: &Secret<[u8; 32]>, id: &StoredIdentity) -> Result<IdentityKeys> {
+    let fp = id.document.fingerprint()?;
+    let mut bytes =
+        unseal(kek.expose(), &identity_aad(&fp), &id.sealed_keys).map_err(corrupt_sealed)?;
+    let keys = IdentityKeys::from_secret_bytes(bytes.expose())?;
+    bytes.expose_mut().zeroize();
+    if keys.fingerprint() != fp {
+        return Err(Error::Corrupt(
+            "las claves selladas no corresponden a la identidad".into(),
+        ));
+    }
+    Ok(keys)
+}
+
+fn parse_backup(backup_json: &str) -> Result<BackupFile> {
+    let b: BackupFile = crypton_storage::read_json_str(backup_json, "copia de seguridad")?;
+    if b.format != BACKUP_FORMAT {
+        return Err(Error::InvalidDocument(format!(
+            "formato de copia «{}» no soportado",
+            b.format
+        )));
+    }
+    b.keystore.validate()?;
+    if b.contacts.format != CONTACTS_FORMAT {
+        return Err(Error::InvalidDocument(
+            "formato de contactos no soportado".into(),
+        ));
+    }
+    Ok(b)
 }
 
 #[cfg(test)]
@@ -527,6 +691,114 @@ mod tests {
             Keystore::create(d.path(), Profile::Minimal, &cred("otra-credencial")),
             Err(Error::KeystoreExists(_))
         ));
+    }
+
+    #[test]
+    fn change_credential_reseals_everything() {
+        let d = tempfile::tempdir().unwrap();
+        let old = cred("credencial-vieja");
+        let new = cred("credencial-nueva");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &old).unwrap();
+        let u = ks.unlock(&old).unwrap();
+        let fp = ks.create_identity(&u, "Ana", 1).unwrap().fingerprint();
+        let backup = ks.export_backup(&u, 2).unwrap();
+        let before = std::fs::read_to_string(d.path().join(KEYSTORE_FILE)).unwrap();
+
+        assert!(matches!(
+            ks.change_credential(u, &cred("corta"), Profile::Minimal.argon2()),
+            Err(Error::Policy(_))
+        ));
+        let u = ks.unlock(&old).unwrap();
+        let u2 = ks
+            .change_credential(u, &new, Profile::Minimal.argon2())
+            .unwrap();
+        assert_eq!(ks.identity_keys(&u2, &fp).unwrap().fingerprint(), fp);
+
+        let reopened = Keystore::open(d.path()).unwrap();
+        assert!(matches!(
+            reopened.unlock(&old),
+            Err(Error::AuthenticationFailed)
+        ));
+        let u3 = reopened.unlock(&new).unwrap();
+        assert_eq!(reopened.identity_keys(&u3, &fp).unwrap().fingerprint(), fp);
+        assert_ne!(
+            before,
+            std::fs::read_to_string(d.path().join(KEYSTORE_FILE)).unwrap()
+        );
+
+        // La copia anterior sigue abriéndose con la credencial antigua.
+        assert!(Keystore::verify_backup(&backup, &old).is_ok());
+        assert!(Keystore::verify_backup(&backup, &new).is_err());
+    }
+
+    #[test]
+    fn rotation_links_old_and_new() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("correcta-123");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        let old = ks.create_identity(&u, "Ana", 1).unwrap();
+        let (new, rec) = ks
+            .rotate_identity(&u, &old.fingerprint(), "Ana", 5)
+            .unwrap();
+        assert_eq!(rec.successor().unwrap(), Some(new.fingerprint()));
+        rec.verify(&old).unwrap();
+        let ids = Keystore::open(d.path()).unwrap().identities().to_vec();
+        assert_eq!(ids.len(), 2);
+        assert!(ids[0].trust.can_decrypt() && !ids[0].trust.is_active());
+        assert!(ids[1].trust.is_active());
+        assert!(ks
+            .rotate_identity(&u, &old.fingerprint(), "Ana", 6)
+            .is_err());
+    }
+
+    #[test]
+    fn revocation_certificate_does_not_change_state() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("correcta-123");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        let p = ks.create_identity(&u, "Ana", 1).unwrap();
+        let fp = p.fingerprint();
+        let cert = ks
+            .revocation_certificate(&u, &fp, RevocationReason::Compromised, 2)
+            .unwrap();
+        cert.verify(&p).unwrap();
+        assert!(ks.identities()[0].trust.is_active());
+        assert!(ks
+            .revocation_certificate(&u, &fp, RevocationReason::Superseded, 2)
+            .is_err());
+        ks.apply_revocation(cert).unwrap();
+        assert!(!ks.identities()[0].trust.can_decrypt());
+    }
+
+    #[test]
+    fn verify_backup_detects_problems() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("correcta-123");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        ks.create_identity(&u, "Ana", 1).unwrap();
+        let b = ks.export_backup(&u, 7).unwrap();
+        let s = Keystore::verify_backup(&b, &c).unwrap();
+        assert_eq!((s.identities, s.contacts, s.created_unix), (1, 0, 7));
+        assert!(matches!(
+            Keystore::verify_backup(&b, &cred("otra-credencial")),
+            Err(Error::AuthenticationFailed)
+        ));
+        // Claves selladas alteradas: se detecta sin restaurar.
+        let mut v: serde_json::Value = serde_json::from_str(&b).unwrap();
+        let ct = v["keystore"]["identities"][0]["sealed_keys"]["ciphertext"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let flipped = format!("{}{}", if &ct[..1] == "0" { "1" } else { "0" }, &ct[1..]);
+        v["keystore"]["identities"][0]["sealed_keys"]["ciphertext"] = flipped.into();
+        assert!(matches!(
+            Keystore::verify_backup(&v.to_string(), &c),
+            Err(Error::Corrupt(_))
+        ));
+        assert!(Keystore::verify_backup("{}", &c).is_err());
     }
 
     #[test]

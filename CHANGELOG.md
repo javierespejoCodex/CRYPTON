@@ -3,6 +3,22 @@
 ## [Sin publicar]
 
 ### Añadido
+- Ciclo de vida de claves (RF-16, CU-15, D-08 / ADR-0011):
+  - `crypton credential change`: nueva KEK con los parámetros del perfil y claves selladas de
+    nuevo en una escritura atómica.
+  - `crypton identity rotate`: identidad nueva y revocación `superseded` firmada que nombra a la
+    sucesora. Los contactos ven la nueva como «avalada» y la antigua sigue descifrando lo antiguo.
+  - `crypton identity revocation-cert`: certificado de revocación anticipado.
+  - `crypton backup-check`: comprueba una copia sin restaurarla, desellando todas las claves.
+  - Lo mismo en la app de escritorio (pestaña «Claves y copias»; Rotar y Certificado en
+    Identidades).
+- Manual de recuperación (`docs/user-guide/recuperacion.md`).
+
+### Cambiado
+- Política de descifrado por motivo de revocación: `superseded` conserva el descifrado;
+  `compromised` y `retired` no (ADR-0007).
+- `IdentitySummary` incluye `successor` y `predecessor`.
+
 - `crypton-desktop`: aplicación de escritorio (egui) sobre `crypton-api` (RF-19). Incluye
   creación y desbloqueo del almacén, cifrado con resumen previo y avisos sobre los destinatarios
   (RNF-14), inspección, verificación y descifrado, identidades y contactos, revocación con

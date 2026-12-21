@@ -127,6 +127,8 @@ mod tests {
                 }
             },
             local,
+            successor: None,
+            predecessor: None,
         }
     }
 

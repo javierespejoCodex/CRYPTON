@@ -387,3 +387,140 @@ fn output_not_overwritten_without_force() {
         .unwrap();
     assert_eq!(fs::read(&out).unwrap(), data);
 }
+
+// ---- ciclo de vida de claves (RF-16, CU-15, HU-11) -------------------------
+
+#[test]
+fn credential_change_keeps_identities_and_data() {
+    let (_alice, mut bob, ct, data) = exchange();
+    let new = "bob-credencial-nueva";
+    assert!(bob
+        .c
+        .change_credential(&credential(BOB_CRED), &credential(BOB_CRED))
+        .is_err());
+    assert!(matches!(
+        bob.c
+            .change_credential(&credential("equivocada-1"), &credential(new)),
+        Err(Error::AuthenticationFailed)
+    ));
+    bob.c
+        .change_credential(&credential(BOB_CRED), &credential(new))
+        .unwrap();
+
+    // La credencial antigua ya no sirve, la nueva sí, y los datos siguen accesibles.
+    let out = bob.file("tras-cambio.pdf");
+    assert!(matches!(
+        bob.c.decrypt_file(&credential(BOB_CRED), &ct, &out, false),
+        Err(Error::AuthenticationFailed)
+    ));
+    bob.c
+        .decrypt_file(&credential(new), &ct, &out, false)
+        .unwrap();
+    assert_eq!(fs::read(&out).unwrap(), data);
+    // Reabrir desde disco confirma que el cambio es persistente.
+    let reopened = Crypton::open(&bob.home).unwrap();
+    reopened.verify_file(&credential(new), &ct).unwrap();
+    assert!(dir_contains(&bob.home, new.as_bytes()).is_empty());
+}
+
+#[test]
+fn rotation_keeps_old_data_and_endorses_new_identity() {
+    let (mut alice, mut bob, ct, data) = exchange();
+    let old_fp = bob.c.resolve("Bob").unwrap().fingerprint;
+    let r = bob
+        .c
+        .rotate_identity(&credential(BOB_CRED), "Bob", None)
+        .unwrap();
+    assert_eq!(r.old.successor, Some(r.new.fingerprint));
+    assert_eq!(r.new.predecessor, Some(old_fp));
+    assert_eq!(r.new.name, "Bob");
+
+    // Bob sigue abriendo lo que se le cifró a la identidad antigua.
+    assert_eq!(bob.decrypt(&ct, &bob.file("antiguo.pdf")).unwrap(), data);
+
+    // Nadie puede cifrar ya hacia la antigua, ni el propio Bob.
+    let p = bob.file("n.txt");
+    fs::write(&p, b"x").unwrap();
+    assert!(matches!(
+        bob.encrypt(&p, &bob.file("n.crp"), &[&old_fp.to_hex()]),
+        Err(Error::IdentityRevoked(_))
+    ));
+
+    // Alice aplica la revocación y el documento nuevo: queda avalado por el anterior.
+    let rev = alice.file("bob.revocation.json");
+    fs::write(&rev, &r.revocation_json).unwrap();
+    alice
+        .c
+        .import_revocation(&fs::read_to_string(&rev).unwrap())
+        .unwrap();
+    let new = alice.c.import_contact(&r.document_json).unwrap();
+    assert_eq!(new.predecessor, Some(old_fp));
+    let old_at_alice = alice.c.resolve(&old_fp.to_hex()).unwrap();
+    assert_eq!(old_at_alice.successor, Some(new.fingerprint));
+    assert!(!old_at_alice.trust.is_active());
+
+    // Alice cifra a la nueva identidad y Bob la abre.
+    let p = alice.file("nuevo.txt");
+    fs::write(&p, b"para el nuevo Bob").unwrap();
+    let c2 = alice.file("nuevo.crp");
+    alice
+        .encrypt(&p, &c2, &[&new.fingerprint.to_hex()])
+        .unwrap();
+    let local = bob.file("nuevo.crp");
+    fs::copy(&c2, &local).unwrap();
+    assert_eq!(
+        bob.decrypt(&local, &bob.file("nuevo.txt")).unwrap(),
+        b"para el nuevo Bob"
+    );
+}
+
+#[test]
+fn compromised_identity_cannot_decrypt_but_superseded_can() {
+    let (_alice, mut bob, ct, _) = exchange();
+    bob.c
+        .rotate_identity(&credential(BOB_CRED), "Bob", Some("Bob 2"))
+        .unwrap();
+    assert!(bob.decrypt(&ct, &bob.file("a.pdf")).is_ok());
+
+    let (_alice, mut bob, ct, _) = exchange();
+    bob.c
+        .revoke_identity(&credential(BOB_CRED), "Bob", RevocationReason::Compromised)
+        .unwrap();
+    assert!(matches!(
+        bob.decrypt(&ct, &bob.file("b.pdf")),
+        Err(Error::NotRecipient)
+    ));
+}
+
+#[test]
+fn revocation_certificate_recovers_from_lost_keystore() {
+    let (mut alice, bob, _, _) = exchange();
+    // Bob guarda un certificado anticipado fuera del equipo; su identidad sigue activa.
+    let cert = bob
+        .c
+        .revocation_certificate(&credential(BOB_CRED), "Bob", RevocationReason::Compromised)
+        .unwrap();
+    assert!(bob.c.resolve("Bob").unwrap().trust.is_active());
+
+    // Bob pierde el equipo y la credencial; distribuye el certificado.
+    drop(bob);
+    let id = alice.c.import_revocation(&cert).unwrap();
+    assert!(!id.trust.is_active());
+    assert!(id.successor.is_none());
+}
+
+#[test]
+fn backup_can_be_verified_without_restoring() {
+    let (_alice, bob, _, _) = exchange();
+    let b = bob.file("copia.json");
+    bob.c.backup(&credential(BOB_CRED), &b, false).unwrap();
+    let s = Crypton::verify_backup(&b, &credential(BOB_CRED)).unwrap();
+    assert_eq!((s.identities, s.active_identities, s.contacts), (1, 1, 1));
+    assert!(Crypton::verify_backup(&b, &credential("no-es-esta")).is_err());
+
+    let mut bytes = fs::read(&b).unwrap();
+    let n = bytes.len() / 3;
+    bytes[n] ^= 0x01;
+    fs::write(&b, bytes).unwrap();
+    assert!(Crypton::verify_backup(&b, &credential(BOB_CRED)).is_err());
+}

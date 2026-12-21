@@ -17,6 +17,7 @@ use crypton_storage::{AtomicOutput, EventLog, Outcome};
 pub use crypton_auth::{Session, SessionState};
 pub use crypton_format::ContainerInfo;
 pub use crypton_identity::{RevocationReason, TrustState};
+pub use crypton_keystore::BackupSummary;
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
 pub use crypton_types::{Credential, Error, Fingerprint, Profile, Result, MIN_CREDENTIAL_LEN};
 
@@ -29,6 +30,22 @@ pub struct IdentitySummary {
     pub trust: TrustState,
     /// `true` si es una identidad propia (con claves privadas en el keystore).
     pub local: bool,
+    /// Identidad que la sustituyó (revocación por rotación firmada).
+    pub successor: Option<Fingerprint>,
+    /// Identidad anterior que la nombró como sucesora: quien confiaba en
+    /// aquella puede confiar en esta sin otra verificación fuera de banda.
+    pub predecessor: Option<Fingerprint>,
+}
+
+/// Resultado de rotar una identidad propia.
+#[derive(Debug, Clone)]
+pub struct RotationReport {
+    pub old: IdentitySummary,
+    pub new: IdentitySummary,
+    /// Registro de revocación de la antigua, que nombra a la nueva (JSON).
+    pub revocation_json: String,
+    /// Documento público de la nueva identidad (JSON).
+    pub document_json: String,
 }
 
 #[derive(Debug, Clone)]
@@ -143,23 +160,37 @@ impl Crypton {
             .keystore
             .identities()
             .iter()
-            .map(|i| (&i.document, i.trust, true));
+            .map(|i| (&i.document, i.trust, i.revocation.as_ref(), true));
         let others = self
             .keystore
             .contacts()
             .iter()
-            .map(|c| (&c.document, c.trust, false));
-        own.chain(others)
-            .filter_map(|(d, trust, local)| {
+            .map(|c| (&c.document, c.trust, c.revocation.as_ref(), false));
+        let mut out: Vec<IdentitySummary> = own
+            .chain(others)
+            .filter_map(|(d, trust, rev, local)| {
                 Some(IdentitySummary {
                     fingerprint: d.fingerprint().ok()?,
                     name: d.name.clone(),
                     created_unix: d.created_unix,
                     trust,
                     local,
+                    // Los registros guardados ya se verificaron al aplicarse.
+                    successor: rev.and_then(|r| r.successor().ok().flatten()),
+                    predecessor: None,
                 })
             })
-            .collect()
+            .collect();
+        let links: Vec<(Fingerprint, Fingerprint)> = out
+            .iter()
+            .filter_map(|i| i.successor.map(|s| (i.fingerprint, s)))
+            .collect();
+        for (pred, succ) in links {
+            if let Some(i) = out.iter_mut().find(|i| i.fingerprint == succ) {
+                i.predecessor = Some(pred);
+            }
+        }
+        out
     }
 
     /// Busca una identidad por nombre exacto (sin distinguir mayúsculas) o por
@@ -404,13 +435,14 @@ impl Crypton {
         }
     }
 
-    /// Claves privadas de las identidades propias **activas**: una identidad
-    /// revocada no opera (ST-13).
+    /// Claves privadas con las que se puede descifrar: identidades propias
+    /// activas o *sustituidas* por rotación. Una identidad comprometida o
+    /// dada de baja no opera (ST-13).
     fn active_keys(&self, unlocked: &Unlocked) -> Result<Vec<IdentityKeys>> {
         self.keystore
             .identities()
             .iter()
-            .filter(|i| i.trust.is_active())
+            .filter(|i| i.trust.can_decrypt())
             .map(|i| {
                 self.keystore
                     .identity_keys(unlocked, &i.document.fingerprint()?)
@@ -525,6 +557,108 @@ impl Crypton {
             container_len,
             recipients,
         })
+    }
+
+    // ---- ciclo de vida de claves (RF-16, CU-15) ------------------------
+
+    /// Cambia la credencial del almacén. Vuelve a derivar la KEK con los
+    /// parámetros actuales del perfil y vuelve a sellar todas las claves.
+    pub fn change_credential(&mut self, current: &Credential, new: &Credential) -> Result<()> {
+        if current.expose() == new.expose() {
+            return Err(Error::Policy(
+                "la credencial nueva debe ser distinta de la actual".into(),
+            ));
+        }
+        let unlocked = self.authenticate(current)?;
+        let params = self.profile().argon2();
+        match self.keystore.change_credential(unlocked, new, params) {
+            Ok(_) => {
+                self.event("credential.change", Outcome::Ok, None);
+                Ok(())
+            }
+            Err(e) => {
+                self.event("credential.change", Outcome::Failed, None);
+                Err(e)
+            }
+        }
+    }
+
+    /// Rota una identidad propia: crea una nueva (con el mismo nombre si no se
+    /// indica otro) y revoca la anterior como sustituida, nombrando a la nueva.
+    pub fn rotate_identity(
+        &mut self,
+        credential: &Credential,
+        selector: &str,
+        new_name: Option<&str>,
+    ) -> Result<RotationReport> {
+        let old = self.resolve(selector)?;
+        if !old.local {
+            return Err(Error::Policy(
+                "solo se pueden rotar identidades propias".into(),
+            ));
+        }
+        let name = new_name.unwrap_or(&old.name).to_owned();
+        let unlocked = self.authenticate(credential)?;
+        let res = self
+            .keystore
+            .rotate_identity(&unlocked, &old.fingerprint, &name, now_unix());
+        match res {
+            Ok((new, record)) => {
+                let new_fp = new.fingerprint();
+                self.event(
+                    "identity.rotate",
+                    Outcome::Ok,
+                    Some(&format!(
+                        "{} -> {}",
+                        old.fingerprint.display_short(),
+                        new_fp.display_short()
+                    )),
+                );
+                Ok(RotationReport {
+                    old: self.resolve(&old.fingerprint.to_hex())?,
+                    new: self.resolve(&new_fp.to_hex())?,
+                    revocation_json: crypton_storage::to_json_pretty(&record)?,
+                    document_json: self.export_identity(&new_fp.to_hex())?,
+                })
+            }
+            Err(e) => {
+                self.event("identity.rotate", Outcome::Failed, None);
+                Err(e)
+            }
+        }
+    }
+
+    /// Certificado de revocación anticipado (JSON) para guardar fuera del
+    /// equipo: permite revocar la identidad aunque se pierdan las claves o la
+    /// credencial. No cambia el estado de la identidad.
+    pub fn revocation_certificate(
+        &self,
+        credential: &Credential,
+        selector: &str,
+        reason: RevocationReason,
+    ) -> Result<String> {
+        let id = self.resolve(selector)?;
+        if !id.local {
+            return Err(Error::Policy(
+                "solo se emiten certificados de identidades propias".into(),
+            ));
+        }
+        let unlocked = self.authenticate(credential)?;
+        let rec =
+            self.keystore
+                .revocation_certificate(&unlocked, &id.fingerprint, reason, now_unix())?;
+        self.event(
+            "identity.revocation-cert",
+            Outcome::Ok,
+            Some(&id.fingerprint.display_short()),
+        );
+        crypton_storage::to_json_pretty(&rec)
+    }
+
+    /// Comprueba una copia de seguridad sin restaurarla (HU-11).
+    pub fn verify_backup(backup: &Path, credential: &Credential) -> Result<BackupSummary> {
+        let json = std::fs::read_to_string(backup)?;
+        Keystore::verify_backup(&json, credential)
     }
 
     // ---- copia de seguridad (CU-15) ------------------------------------

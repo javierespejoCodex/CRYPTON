@@ -40,7 +40,10 @@ enum Target {
     ImportRevocation,
     Export(Fingerprint),
     RevokeRecord(Fingerprint, RevocationReason),
+    RevocationCert(Fingerprint),
+    RotateDir(Fingerprint),
     Backup,
+    VerifyBackup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +73,37 @@ struct DecryptForm {
 }
 
 #[derive(Debug)]
+struct RotateDialog {
+    fingerprint: Fingerprint,
+    old_name: String,
+    new_name: String,
+}
+
+/// Formulario de cambio de credencial y de comprobación de copias.
+#[derive(Default)]
+struct KeysForm {
+    current: String,
+    new: String,
+    confirm: String,
+    backup_credential: String,
+}
+
+impl std::fmt::Debug for KeysForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeysForm([REDACTED])")
+    }
+}
+
+impl KeysForm {
+    fn clear(&mut self) {
+        clear(&mut self.current);
+        clear(&mut self.new);
+        clear(&mut self.confirm);
+        clear(&mut self.backup_credential);
+    }
+}
+
+#[derive(Debug)]
 struct RevokeDialog {
     fingerprint: Fingerprint,
     name: String,
@@ -94,6 +128,9 @@ pub struct CryptonApp {
     enc: EncryptForm,
     dec: DecryptForm,
     revoke: Option<RevokeDialog>,
+    rotate: Option<RotateDialog>,
+    pending_rotate_name: String,
+    keys: KeysForm,
 
     dialog: FileDialog,
     target: Option<Target>,
@@ -128,6 +165,9 @@ impl CryptonApp {
             enc: EncryptForm::default(),
             dec: DecryptForm::default(),
             revoke: None,
+            rotate: None,
+            pending_rotate_name: String::new(),
+            keys: KeysForm::default(),
             dialog: FileDialog::new()
                 .labels(spanish_labels())
                 .id(egui::Id::unique("crypton-file-dialog")),
@@ -183,6 +223,8 @@ impl CryptonApp {
         self.dec.inspect = None;
         self.dec.result = None;
         self.revoke = None;
+        self.rotate = None;
+        self.keys.clear();
         self.push(Level::Info, why);
     }
 
@@ -199,6 +241,15 @@ impl CryptonApp {
                     "Almacén creado. Crea ahora tu identidad en la pestaña Identidades.",
                 );
                 self.tab = Tab::Identities;
+            }
+            Ok(Outcome::CredentialChanged(c)) => {
+                // La sesión sigue activa, ahora con la credencial nueva.
+                self.session.on_authenticated(c, now);
+                self.keys.clear();
+                self.push(
+                    Level::Ok,
+                    "Credencial cambiada y claves selladas de nuevo. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva.",
+                );
             }
             Ok(Outcome::Unlocked(c)) => {
                 self.session.on_authenticated(c, now);
@@ -676,6 +727,7 @@ impl CryptonApp {
         let mut action: Option<(Target, bool)> = None;
         let mut remove: Option<Fingerprint> = None;
         let mut revoke: Option<RevokeDialog> = None;
+        let mut rotate: Option<RotateDialog> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("identities")
                 .striped(true)
@@ -697,7 +749,23 @@ impl CryptonApp {
                             )
                             .selectable(true),
                         );
-                        ui.label(trust_text(&id.trust));
+                        ui.vertical(|ui| {
+                            ui.label(trust_text(&id.trust));
+                            if let Some(next) = id.successor {
+                                ui.label(
+                                    RichText::new(format!("→ sustituida por {}", next.display_short()))
+                                        .small()
+                                        .weak(),
+                                );
+                            }
+                            if let Some(prev) = id.predecessor {
+                                ui.label(
+                                    RichText::new(format!("← sucesora de {} (avalada)", prev.display_short()))
+                                        .small()
+                                        .color(OK),
+                                );
+                            }
+                        });
                         ui.horizontal(|ui| {
                             if ui.small_button("Exportar…").clicked() {
                                 action = Some((Target::Export(id.fingerprint), true));
@@ -712,6 +780,28 @@ impl CryptonApp {
                                     reason: RevocationReason::Compromised,
                                     confirm_text: String::new(),
                                 });
+                            }
+                            if id.local && id.trust.is_active() {
+                                if ui
+                                    .small_button("Rotar…")
+                                    .on_hover_text("Sustituirla por una identidad nueva (CU-15)")
+                                    .clicked()
+                                {
+                                    rotate = Some(RotateDialog {
+                                        fingerprint: id.fingerprint,
+                                        old_name: id.name.clone(),
+                                        new_name: id.name.clone(),
+                                    });
+                                }
+                                if ui
+                                    .small_button("Certificado…")
+                                    .on_hover_text(
+                                        "Certificado de revocación anticipado para guardar fuera del equipo",
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some((Target::RevocationCert(id.fingerprint), true));
+                                }
                             }
                             if !id.local && ui.small_button("Eliminar").clicked() {
                                 remove = Some(id.fingerprint);
@@ -730,9 +820,44 @@ impl CryptonApp {
         if revoke.is_some() {
             self.revoke = revoke;
         }
+        if rotate.is_some() {
+            self.rotate = rotate;
+        }
     }
 
     fn backup_tab(&mut self, ui: &mut egui::Ui) {
+        let idle = self.worker.busy().is_none();
+        ui.heading("Credencial");
+        ui.label(
+            "Cambiar la credencial vuelve a sellar todas las claves privadas con una clave nueva. \
+             Tus identidades y tus datos no cambian.",
+        );
+        password_field(ui, &mut self.keys.current, "Credencial actual");
+        password_field(
+            ui,
+            &mut self.keys.new,
+            &format!("Credencial nueva (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
+        );
+        password_field(ui, &mut self.keys.confirm, "Repite la credencial nueva");
+        let long_enough = self.keys.new.chars().count() >= MIN_CREDENTIAL_LEN;
+        let same = self.keys.new == self.keys.confirm;
+        if !self.keys.confirm.is_empty() && !same {
+            ui.colored_label(ERR, "Las credenciales nuevas no coinciden.");
+        }
+        let ready = idle && !self.keys.current.is_empty() && long_enough && same;
+        if ui
+            .add_enabled(ready, egui::Button::new("Cambiar credencial"))
+            .clicked()
+        {
+            let job = Job::ChangeCredential {
+                current: Credential::new(std::mem::take(&mut self.keys.current)),
+                new: Credential::new(std::mem::take(&mut self.keys.new)),
+            };
+            clear(&mut self.keys.confirm);
+            self.submit(ui.ctx(), job);
+        }
+        ui.add_space(16.0);
+        ui.separator();
         ui.heading("Copia de seguridad");
         ui.label(
             "Guarda en un archivo el almacén completo: identidades, contactos y claves privadas. \
@@ -749,6 +874,22 @@ impl CryptonApp {
         {
             self.open_dialog(Target::Backup, true);
         }
+        ui.add_space(8.0);
+        ui.label("Comprobar una copia sin restaurarla:");
+        password_field(
+            ui,
+            &mut self.keys.backup_credential,
+            "Credencial de la copia (vacío: la actual)",
+        );
+        if ui
+            .add_enabled(idle, egui::Button::new("Comprobar copia…"))
+            .on_hover_text(
+                "Verifica que la copia se abre y que todas las claves se pueden desellar",
+            )
+            .clicked()
+        {
+            self.open_dialog(Target::VerifyBackup, false);
+        }
         ui.add_space(12.0);
         ui.label(
             RichText::new(
@@ -756,6 +897,59 @@ impl CryptonApp {
             )
             .weak(),
         );
+    }
+
+    fn rotate_window(&mut self, ctx: &egui::Context) {
+        let Some(r) = &mut self.rotate else { return };
+        let mut close = false;
+        let mut confirm = false;
+        egui::Window::new("Rotar identidad")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Se creará una identidad nueva y «{}» ({}) quedará sustituida.",
+                    r.old_name,
+                    r.fingerprint.display_short()
+                ));
+                ui.label(
+                    "La anterior seguirá descifrando lo que ya se te cifró, pero nadie podrá \
+                     cifrarle contenedores nuevos.",
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Nombre de la nueva:");
+                    ui.text_edit_singleline(&mut r.new_name);
+                });
+                ui.label(
+                    RichText::new(
+                        "Después elige una carpeta: se guardarán allí el documento público nuevo y \
+                         el registro de revocación firmado, para enviarlos a tus contactos.",
+                    )
+                    .weak(),
+                );
+                ui.horizontal(|ui| {
+                    let ok = !r.new_name.trim().is_empty();
+                    if ui
+                        .add_enabled(ok, egui::Button::new("Elegir carpeta y rotar…"))
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if confirm {
+            let fp = r.fingerprint;
+            self.pending_rotate_name = r.new_name.trim().to_owned();
+            self.rotate = None;
+            self.target = Some(Target::RotateDir(fp));
+            self.dialog.pick_directory();
+        } else if close {
+            self.rotate = None;
+        }
     }
 
     fn revoke_window(&mut self, ctx: &egui::Context) {
@@ -845,6 +1039,43 @@ impl CryptonApp {
                     );
                 }
             }
+            Target::RevocationCert(fingerprint) => {
+                if let Some(credential) = self.session_credential() {
+                    self.submit(
+                        ctx,
+                        Job::RevocationCert {
+                            credential,
+                            fingerprint,
+                            path,
+                        },
+                    );
+                }
+            }
+            Target::RotateDir(fingerprint) => {
+                if let Some(credential) = self.session_credential() {
+                    let name = std::mem::take(&mut self.pending_rotate_name);
+                    self.submit(
+                        ctx,
+                        Job::Rotate {
+                            credential,
+                            fingerprint,
+                            name,
+                            dir: path,
+                        },
+                    );
+                }
+            }
+            Target::VerifyBackup => {
+                let typed = std::mem::take(&mut self.keys.backup_credential);
+                let credential = if typed.is_empty() {
+                    self.session_credential()
+                } else {
+                    Some(Credential::new(typed))
+                };
+                if let Some(credential) = credential {
+                    self.submit(ctx, Job::VerifyBackup { credential, path });
+                }
+            }
             Target::Backup => {
                 if let Some(credential) = self.session_credential() {
                     self.submit(
@@ -895,7 +1126,7 @@ impl eframe::App for CryptonApp {
                     ui.selectable_value(&mut self.tab, Tab::Encrypt, "Cifrar");
                     ui.selectable_value(&mut self.tab, Tab::Decrypt, "Descifrar");
                     ui.selectable_value(&mut self.tab, Tab::Identities, "Identidades");
-                    ui.selectable_value(&mut self.tab, Tab::Backup, "Copia de seguridad");
+                    ui.selectable_value(&mut self.tab, Tab::Backup, "Claves y copias");
                 });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
@@ -909,6 +1140,7 @@ impl eframe::App for CryptonApp {
 
         if self.active() {
             self.revoke_window(&ctx);
+            self.rotate_window(&ctx);
         }
         self.dialog.update(&ctx);
         if let Some(path) = self.dialog.take_picked() {

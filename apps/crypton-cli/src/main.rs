@@ -84,8 +84,13 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Comprueba una copia de seguridad sin restaurarla.
+    BackupCheck { input: PathBuf },
     /// Restaura una copia de seguridad en un directorio de datos vacío.
     Restore { input: PathBuf },
+    /// Gestiona la credencial del almacén.
+    #[command(subcommand)]
+    Credential(CredentialCmd),
     /// Muestra plataforma, perfil, directorio de datos y versión.
     Info,
 }
@@ -115,6 +120,33 @@ enum IdentityCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Sustituye una identidad propia por otra nueva (CU-15). La anterior
+    /// sigue descifrando lo antiguo, pero ya no recibe contenedores nuevos.
+    Rotate {
+        selector: String,
+        /// Nombre de la identidad nueva (por defecto, el mismo).
+        #[arg(long)]
+        name: Option<String>,
+        /// Carpeta donde guardar el documento nuevo y el registro de revocación.
+        #[arg(long, default_value = ".")]
+        out_dir: PathBuf,
+    },
+    /// Emite un certificado de revocación anticipado para guardarlo fuera del
+    /// equipo (sirve aunque se pierdan las claves o la credencial).
+    RevocationCert {
+        selector: String,
+        /// compromised o retired.
+        #[arg(long, default_value = "compromised")]
+        reason: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum CredentialCmd {
+    /// Cambia la credencial y vuelve a sellar todas las claves privadas.
+    Change,
 }
 
 #[derive(Subcommand, Debug)]
@@ -255,7 +287,14 @@ fn run(cli: Cli) -> Result<(), Error> {
             let id = c.import_contact(&std::fs::read_to_string(&file)?)?;
             println!("Contacto importado: {}", id.name);
             println!("Huella: {}", id.fingerprint);
-            println!("Comprueba la huella con su titular por un canal independiente antes de cifrarle datos.");
+            match id.predecessor.and_then(|p| c.resolve(&p.to_hex()).ok()) {
+                Some(prev) => println!(
+                    "Avalada por «{}» ({}): su revocación firmada la nombra como sucesora.",
+                    prev.name,
+                    prev.fingerprint.display_short()
+                ),
+                None => println!("Comprueba la huella con su titular por un canal independiente antes de cifrarle datos."),
+            }
         }
 
         Cmd::Contact(ContactCmd::Remove { selector }) => {
@@ -277,6 +316,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                 id.fingerprint.display_short(),
                 id.trust
             );
+            if let Some(next) = id.successor {
+                println!(
+                    "Su sucesora firmada es {next}. Importa su documento con `crypton contact import`."
+                );
+            }
         }
 
         Cmd::List => {
@@ -375,6 +419,81 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("Las claves privadas siguen protegidas por tu credencial; guárdala en un lugar distinto.");
         }
 
+        Cmd::Identity(IdentityCmd::Rotate {
+            selector,
+            name,
+            out_dir,
+        }) => {
+            let mut c = ctx.open()?;
+            let cred = ctx.credential("Credencial: ")?;
+            let r = c.rotate_identity(&cred, &selector, name.as_deref())?;
+            std::fs::create_dir_all(&out_dir)?;
+            let doc = out_dir.join(format!("{}.cid.json", &r.new.fingerprint.to_hex()[..16]));
+            let rev = out_dir.join(format!(
+                "{}.revocation.json",
+                &r.old.fingerprint.to_hex()[..16]
+            ));
+            std::fs::write(&doc, &r.document_json)?;
+            std::fs::write(&rev, &r.revocation_json)?;
+            println!(
+                "Identidad sustituida: «{}» ({}) → «{}» ({})",
+                r.old.name,
+                r.old.fingerprint.display_short(),
+                r.new.name,
+                r.new.fingerprint.display_short()
+            );
+            println!("Huella nueva: {}", r.new.fingerprint);
+            println!("Documento público nuevo: {}", doc.display());
+            println!("Registro de revocación:  {}", rev.display());
+            println!("Envía ambos a tus contactos. La identidad anterior seguirá descifrando lo antiguo.");
+        }
+
+        Cmd::Identity(IdentityCmd::RevocationCert {
+            selector,
+            reason,
+            output,
+        }) => {
+            let c = ctx.open()?;
+            let reason: RevocationReason = reason.parse()?;
+            if output.exists() {
+                return Err(Error::OutputExists(output.display().to_string()));
+            }
+            let cred = ctx.credential("Credencial: ")?;
+            let cert = c.revocation_certificate(&cred, &selector, reason)?;
+            std::fs::write(&output, cert)?;
+            println!("Certificado de revocación guardado en {}", output.display());
+            println!("La identidad sigue activa. Guarda el archivo fuera de este equipo: quien lo tenga puede revocarla.");
+        }
+
+        Cmd::Credential(CredentialCmd::Change) => {
+            let mut c = ctx.open()?;
+            let current = ctx.credential("Credencial actual: ")?;
+            let new = ctx.credential(&format!(
+                "Credencial nueva (mínimo {MIN_CREDENTIAL_LEN} caracteres): "
+            ))?;
+            if !ctx.stdin_credential {
+                let again = ctx.credential("Repite la credencial nueva: ")?;
+                if again.expose() != new.expose() {
+                    return Err(Error::Policy("las credenciales no coinciden".into()));
+                }
+            }
+            c.change_credential(&current, &new)?;
+            println!("Credencial cambiada. Todas las claves se han vuelto a sellar.");
+            println!("Las copias de seguridad anteriores siguen usando la credencial antigua: haz una copia nueva.");
+        }
+
+        Cmd::BackupCheck { input } => {
+            let cred = ctx.credential("Credencial de la copia: ")?;
+            let s = Crypton::verify_backup(&input, &cred)?;
+            println!(
+                "Copia válida: se abre con esa credencial y todas las claves se pueden desellar."
+            );
+            println!(
+                "Perfil: {} · identidades: {} ({} activas) · contactos: {}",
+                s.profile, s.identities, s.active_identities, s.contacts
+            );
+        }
+
         Cmd::Restore { input } => {
             let cred = ctx.credential("Credencial de la copia: ")?;
             let c = Crypton::restore(&ctx.home, &input, &cred)?;
@@ -420,14 +539,19 @@ fn print_identities(ids: &[IdentitySummary]) {
         println!("(sin identidades)");
         return;
     }
-    println!("{:<8} {:<20} {:<20} NOMBRE", "TIPO", "HUELLA", "ESTADO");
+    println!("{:<8} {:<20} {:<29} NOMBRE", "TIPO", "HUELLA", "ESTADO");
     for i in ids {
         let state = match i.trust {
             TrustState::Active => "activa".to_owned(),
             t => t.to_string(),
         };
+        let link = match (i.successor, i.predecessor) {
+            (Some(s), _) => format!("  → sustituida por {}", s.display_short()),
+            (None, Some(p)) => format!("  ← sucesora de {}", p.display_short()),
+            _ => String::new(),
+        };
         println!(
-            "{:<8} {:<20} {:<20} {}",
+            "{:<8} {:<20} {:<29} {}{link}",
             if i.local { "propia" } else { "contacto" },
             i.fingerprint.display_short(),
             state,

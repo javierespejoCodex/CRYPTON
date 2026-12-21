@@ -25,6 +25,7 @@ pub const MAX_NAME_LEN: usize = 64;
 const DOMAIN_FINGERPRINT: &[u8] = b"CRYPTON/v0/identity-fingerprint";
 const DOMAIN_DOCUMENT: &[u8] = b"CRYPTON/v0/identity-document";
 const DOMAIN_REVOCATION: &[u8] = b"CRYPTON/v0/revocation";
+const DOMAIN_SUCCESSOR: &[u8] = b"/successor";
 
 /// Huella de una identidad a partir de sus claves públicas.
 pub fn fingerprint_of(x25519_public: &[u8; 32], ed25519_public: &[u8; 32]) -> Fingerprint {
@@ -245,6 +246,24 @@ impl TrustState {
         matches!(self, TrustState::Active)
     }
 
+    /// ¿Puede esta identidad propia seguir descifrando contenedores antiguos?
+    ///
+    /// Solo si está activa o fue *sustituida* por rotación: sus claves no se
+    /// consideran comprometidas y perder el acceso a los datos ya cifrados
+    /// sería peor que conservarlo. Una identidad comprometida o dada de baja
+    /// no opera en absoluto (ST-13). Nunca se cifra hacia una identidad que no
+    /// esté activa.
+    pub fn can_decrypt(&self) -> bool {
+        matches!(
+            self,
+            TrustState::Active
+                | TrustState::Revoked {
+                    reason: RevocationReason::Superseded,
+                    ..
+                }
+        )
+    }
+
     /// Transición a *Revocada*. Es absorbente: no se puede revocar dos veces
     /// ni volver a *Activa*.
     pub fn revoke(&mut self, reason: RevocationReason, at: u64, who: &Fingerprint) -> Result<()> {
@@ -265,6 +284,10 @@ impl fmt::Display for TrustState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TrustState::Active => f.write_str("activa"),
+            TrustState::Revoked {
+                reason: RevocationReason::Superseded,
+                ..
+            } => f.write_str("sustituida (solo descifrado)"),
             TrustState::Revoked { reason, .. } => write!(f, "revocada ({reason})"),
         }
     }
@@ -272,39 +295,80 @@ impl fmt::Display for TrustState {
 
 /// Registro de revocación firmado por la propia identidad, distribuible por
 /// medios offline (CU-10).
+///
+/// En una rotación (motivo `superseded`) puede nombrar la identidad
+/// **sucesora**: como la firma la clave antigua, los contactos que confiaban
+/// en ella pueden aceptar la nueva sin otra verificación fuera de banda.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevocationRecord {
     pub format: String,
     pub fingerprint: String,
     pub reason: RevocationReason,
     pub revoked_at_unix: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor: Option<String>,
     pub signature: String,
 }
 
 impl RevocationRecord {
-    fn signing_bytes(fp: &Fingerprint, reason: RevocationReason, at: u64) -> Vec<u8> {
-        let mut b = Vec::with_capacity(DOMAIN_REVOCATION.len() + 32 + 1 + 8);
+    fn signing_bytes(
+        fp: &Fingerprint,
+        reason: RevocationReason,
+        at: u64,
+        successor: Option<&Fingerprint>,
+    ) -> Vec<u8> {
+        let mut b = Vec::with_capacity(DOMAIN_REVOCATION.len() + 32 + 1 + 8 + 41);
         b.extend_from_slice(DOMAIN_REVOCATION);
         b.extend_from_slice(fp.as_bytes());
         b.push(reason.code());
         b.extend_from_slice(&at.to_be_bytes());
+        // Sin sucesora, los bytes firmados no cambian (registros anteriores siguen siendo válidos).
+        if let Some(s) = successor {
+            b.extend_from_slice(DOMAIN_SUCCESSOR);
+            b.extend_from_slice(s.as_bytes());
+        }
         b
     }
 
     pub fn issue(keys: &IdentityKeys, reason: RevocationReason, at: u64) -> Self {
+        Self::build(keys, reason, at, None)
+    }
+
+    /// Revocación por rotación que nombra a la identidad sucesora.
+    pub fn issue_superseded_by(keys: &IdentityKeys, successor: &Fingerprint, at: u64) -> Self {
+        Self::build(keys, RevocationReason::Superseded, at, Some(successor))
+    }
+
+    fn build(
+        keys: &IdentityKeys,
+        reason: RevocationReason,
+        at: u64,
+        successor: Option<&Fingerprint>,
+    ) -> Self {
         let fp = keys.fingerprint();
-        let sig = keys.ed25519.sign(&Self::signing_bytes(&fp, reason, at));
+        let sig = keys
+            .ed25519
+            .sign(&Self::signing_bytes(&fp, reason, at, successor));
         Self {
             format: REVOCATION_FORMAT.into(),
             fingerprint: fp.to_hex(),
             reason,
             revoked_at_unix: at,
+            successor: successor.map(Fingerprint::to_hex),
             signature: hex::encode(sig),
         }
     }
 
     pub fn fingerprint(&self) -> Result<Fingerprint> {
         Fingerprint::from_hex(&self.fingerprint)
+    }
+
+    /// Identidad sucesora declarada (solo en revocaciones por rotación).
+    pub fn successor(&self) -> Result<Option<Fingerprint>> {
+        self.successor
+            .as_deref()
+            .map(Fingerprint::from_hex)
+            .transpose()
     }
 
     /// Comprueba que el registro corresponde a `identity` y está firmado por ella.
@@ -321,10 +385,21 @@ impl RevocationRecord {
                 "la revocación es de otra identidad".into(),
             ));
         }
+        let successor = self.successor()?;
+        if successor.is_some() && self.reason != RevocationReason::Superseded {
+            return Err(Error::InvalidDocument(
+                "solo una revocación por sustitución puede nombrar sucesora".into(),
+            ));
+        }
+        if successor == Some(fp) {
+            return Err(Error::InvalidDocument(
+                "una identidad no puede sucederse a sí misma".into(),
+            ));
+        }
         let sig = decode64(&self.signature, "firma")?;
         if !ed25519::verify(
             &identity.ed25519_public,
-            &Self::signing_bytes(&fp, self.reason, self.revoked_at_unix),
+            &Self::signing_bytes(&fp, self.reason, self.revoked_at_unix, successor.as_ref()),
             &sig,
         ) {
             return Err(Error::InvalidDocument(
@@ -406,6 +481,50 @@ mod tests {
         let mut forged = RevocationRecord::issue(&mallory, RevocationReason::Compromised, 5);
         forged.fingerprint = p.fingerprint().to_hex();
         assert!(forged.verify(&p).is_err(), "firmada por otra clave");
+    }
+
+    #[test]
+    fn successor_is_signed_and_restricted() {
+        let old = IdentityKeys::generate();
+        let new = IdentityKeys::generate();
+        let p = IdentityDocument::issue(&old, "A", 1)
+            .unwrap()
+            .verify()
+            .unwrap();
+        let r = RevocationRecord::issue_superseded_by(&old, &new.fingerprint(), 9);
+        r.verify(&p).unwrap();
+        assert_eq!(r.successor().unwrap(), Some(new.fingerprint()));
+
+        // Cambiar la sucesora invalida la firma.
+        let mut forged = r.clone();
+        forged.successor = Some(IdentityKeys::generate().fingerprint().to_hex());
+        assert!(forged.verify(&p).is_err());
+
+        // Quitarla también.
+        let mut forged = r.clone();
+        forged.successor = None;
+        assert!(forged.verify(&p).is_err());
+
+        // Una revocación por compromiso no puede nombrar sucesora.
+        let mut forged = r;
+        forged.reason = RevocationReason::Compromised;
+        assert!(forged.verify(&p).is_err());
+    }
+
+    #[test]
+    fn decryption_policy_by_reason() {
+        let fp = Fingerprint::from_bytes([1; 32]);
+        assert!(TrustState::Active.can_decrypt());
+        for (reason, can) in [
+            (RevocationReason::Superseded, true),
+            (RevocationReason::Compromised, false),
+            (RevocationReason::Retired, false),
+        ] {
+            let mut s = TrustState::Active;
+            s.revoke(reason, 1, &fp).unwrap();
+            assert_eq!(s.can_decrypt(), can, "{reason}");
+            assert!(!s.is_active());
+        }
     }
 
     #[test]

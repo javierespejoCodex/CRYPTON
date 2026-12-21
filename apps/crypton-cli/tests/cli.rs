@@ -129,3 +129,80 @@ fn full_cycle_between_two_users() {
     let list = ok(crypton(&a, &["list"], None));
     assert!(list.contains("Alice") && list.contains("Bob"));
 }
+
+#[test]
+fn key_lifecycle_commands() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().join("home");
+    let p = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+
+    ok(crypton(&h, &["init"], Some("credencial-uno")));
+    ok(crypton(
+        &h,
+        &["identity", "create", "--name", "Ana"],
+        Some("credencial-uno"),
+    ));
+    std::fs::write(p("doc.txt"), "datos").unwrap();
+    ok(crypton(
+        &h,
+        &["encrypt", &p("doc.txt"), "--to", "Ana", "-o", &p("doc.crp")],
+        Some("credencial-uno"),
+    ));
+
+    // Cambio de credencial: dos líneas por la entrada estándar (actual y nueva).
+    ok(crypton(
+        &h,
+        &["credential", "change"],
+        Some("credencial-uno\ncredencial-dos"),
+    ));
+    let o = crypton(&h, &["verify", &p("doc.crp")], Some("credencial-uno"));
+    assert_eq!(o.status.code(), Some(3));
+    ok(crypton(
+        &h,
+        &["verify", &p("doc.crp")],
+        Some("credencial-dos"),
+    ));
+
+    // Certificado anticipado y copia comprobada.
+    ok(crypton(
+        &h,
+        &[
+            "identity",
+            "revocation-cert",
+            "Ana",
+            "-o",
+            &p("ana.cert.json"),
+        ],
+        Some("credencial-dos"),
+    ));
+    ok(crypton(
+        &h,
+        &["backup", "-o", &p("copia.json")],
+        Some("credencial-dos"),
+    ));
+    let out = ok(crypton(
+        &h,
+        &["backup-check", &p("copia.json")],
+        Some("credencial-dos"),
+    ));
+    assert!(out.contains("Copia válida"));
+
+    // Rotación: la antigua sigue descifrando y la lista muestra el vínculo.
+    let out = ok(crypton(
+        &h,
+        &["identity", "rotate", "Ana", "--out-dir", &p("rot")],
+        Some("credencial-dos"),
+    ));
+    assert!(out.contains("Identidad sustituida"));
+    assert_eq!(std::fs::read_dir(p("rot")).unwrap().count(), 2);
+    ok(crypton(
+        &h,
+        &["decrypt", &p("doc.crp"), "-o", &p("doc.out")],
+        Some("credencial-dos"),
+    ));
+    let list = ok(crypton(&h, &["list"], None));
+    assert!(
+        list.contains("sustituida por") && list.contains("sucesora de"),
+        "{list}"
+    );
+}

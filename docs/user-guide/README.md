@@ -78,9 +78,21 @@ crypton --home D:\nueva-ubicacion restore copia.json
 La copia contiene las claves privadas selladas: sin la credencial no sirven, pero guárdala igual
 con cuidado y por separado de la credencial.
 
+## 7 bis. Ciclo de vida de claves
+
+```powershell
+crypton credential change                               # nueva credencial, claves selladas de nuevo
+crypton identity rotate Ana --out-dir para-contactos    # sustituir una identidad
+crypton identity revocation-cert Ana -o ana.cert.json   # revocación anticipada para guardar aparte
+crypton backup-check copia.json                         # comprobar una copia sin restaurarla
+```
+
+Procedimientos completos y qué hacer en cada incidente: [manual de recuperación](recuperacion.md).
+
 ## 8. Automatización
 
 `--credential-stdin` lee la credencial de la primera línea de la entrada estándar.
+`credential change` lee dos líneas: la credencial actual y la nueva.
 
 Códigos de salida: `0` correcto · `1` error general · `2` contenedor alterado, malformado o no
 soportado · `3` autenticación fallida o bloqueada · `4` ninguna identidad propia es destinataria.
@@ -111,7 +123,11 @@ Pestañas:
   *Verificar* comprueba todo sin escribir; *Descifrar* solo escribe el archivo si todo es auténtico.
 * **Identidades**: crear identidades propias, exportar documentos públicos, importar contactos y
   revocaciones, revocar (pide escribir el nombre para confirmar) y eliminar contactos.
-* **Copia de seguridad**: guarda el almacén. La restauración, por ahora, con la CLI.
+* **Claves y copias**: cambiar la credencial, guardar una copia y comprobarla. La restauración,
+  por ahora, con la CLI.
+* En *Identidades*, para cada identidad propia activa: **Rotar…** (pide un nombre y una carpeta
+  donde guardar los archivos para tus contactos) y **Certificado…** (revocación anticipada).
+  La lista muestra qué identidad sustituyó a cuál y si una identidad nueva está avalada.
 
 La sesión se bloquea con el botón **Bloquear** o tras **5 minutos sin actividad**. Al bloquearse
 se descartan la credencial y los resultados mostrados.

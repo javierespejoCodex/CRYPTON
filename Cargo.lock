@@ -982,6 +982,7 @@ dependencies = [
  "crypton-types",
  "hex",
  "serde",
+ "serde_json",
  "tempfile",
  "zeroize",
 ]

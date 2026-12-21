@@ -70,6 +70,25 @@ pub enum Job {
         credential: Credential,
         output: PathBuf,
     },
+    ChangeCredential {
+        current: Credential,
+        new: Credential,
+    },
+    Rotate {
+        credential: Credential,
+        fingerprint: Fingerprint,
+        name: String,
+        dir: PathBuf,
+    },
+    RevocationCert {
+        credential: Credential,
+        fingerprint: Fingerprint,
+        path: PathBuf,
+    },
+    VerifyBackup {
+        credential: Credential,
+        path: PathBuf,
+    },
 }
 
 impl Job {
@@ -89,6 +108,12 @@ impl Job {
             Job::Verify { .. } => "Verificando…",
             Job::Inspect { .. } => "Leyendo metadatos…",
             Job::Backup { .. } => "Guardando la copia de seguridad…",
+            Job::ChangeCredential { .. } => {
+                "Cambiando la credencial y volviendo a sellar las claves…"
+            }
+            Job::Rotate { .. } => "Rotando la identidad…",
+            Job::RevocationCert { .. } => "Emitiendo el certificado de revocación…",
+            Job::VerifyBackup { .. } => "Comprobando la copia de seguridad…",
         }
     }
 
@@ -101,6 +126,7 @@ impl Job {
 #[derive(Debug)]
 pub enum Outcome {
     Initialized(Credential),
+    CredentialChanged(Credential),
     Unlocked(Credential),
     Message(String),
     Encrypted(EncryptReport),
@@ -202,6 +228,13 @@ impl Worker {
 }
 
 fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
+    if let Job::VerifyBackup { credential, path } = job {
+        let s = Crypton::verify_backup(&path, &credential)?;
+        return Ok(Outcome::Message(format!(
+            "Copia válida: perfil {}, {} identidades ({} activas), {} contactos; todas las claves se pueden desellar.",
+            s.profile, s.identities, s.active_identities, s.contacts
+        )));
+    }
     if let Job::Init {
         home,
         profile,
@@ -217,6 +250,50 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         .ok_or_else(|| Error::KeystoreNotFound("(sin almacén abierto)".into()))?;
     match job {
         Job::Init { .. } => unreachable!("tratado arriba"),
+        Job::VerifyBackup { .. } => unreachable!("tratado arriba"),
+        Job::ChangeCredential { current, new } => {
+            c.change_credential(&current, &new)?;
+            Ok(Outcome::CredentialChanged(new))
+        }
+        Job::Rotate {
+            credential,
+            fingerprint,
+            name,
+            dir,
+        } => {
+            let r = c.rotate_identity(&credential, &fingerprint.to_hex(), Some(&name))?;
+            let doc = dir.join(format!("{}.cid.json", &r.new.fingerprint.to_hex()[..16]));
+            let rev = dir.join(format!(
+                "{}.revocation.json",
+                &r.old.fingerprint.to_hex()[..16]
+            ));
+            std::fs::write(&doc, &r.document_json)?;
+            std::fs::write(&rev, &r.revocation_json)?;
+            Ok(Outcome::Message(format!(
+                "Identidad «{}» sustituida por «{}» ({}). Envía a tus contactos {} y {}.",
+                r.old.name,
+                r.new.name,
+                r.new.fingerprint.display_short(),
+                doc.display(),
+                rev.display()
+            )))
+        }
+        Job::RevocationCert {
+            credential,
+            fingerprint,
+            path,
+        } => {
+            let cert = c.revocation_certificate(
+                &credential,
+                &fingerprint.to_hex(),
+                RevocationReason::Compromised,
+            )?;
+            std::fs::write(&path, cert)?;
+            Ok(Outcome::Message(format!(
+                "Certificado de revocación guardado en {}. La identidad sigue activa; guarda el archivo fuera de este equipo.",
+                path.display()
+            )))
+        }
         Job::Unlock { credential } => {
             c.authenticate(&credential)?;
             Ok(Outcome::Unlocked(credential))
@@ -404,5 +481,96 @@ mod tests {
         // Un almacén existente se abre al arrancar.
         let (w2, err) = Worker::new(&home);
         assert!(err.is_none() && w2.snapshot().0);
+    }
+
+    #[test]
+    fn key_lifecycle_through_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home,
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        let d = run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Ana".into(),
+            },
+        );
+        let fp = d.identities[0].fingerprint;
+
+        let new = Credential::new("credencial-nueva-1".into());
+        let d = run_job(
+            &mut w,
+            Job::ChangeCredential {
+                current: cred(),
+                new: new.clone(),
+            },
+        );
+        assert!(
+            matches!(d.result, Ok(Outcome::CredentialChanged(_))),
+            "{:?}",
+            d.result
+        );
+
+        let cert = dir.path().join("cert.json");
+        let d = run_job(
+            &mut w,
+            Job::RevocationCert {
+                credential: new.clone(),
+                fingerprint: fp,
+                path: cert.clone(),
+            },
+        );
+        assert!(d.result.is_ok() && cert.exists());
+
+        let out = dir.path().join("rot");
+        std::fs::create_dir_all(&out).unwrap();
+        let d = run_job(
+            &mut w,
+            Job::Rotate {
+                credential: new.clone(),
+                fingerprint: fp,
+                name: "Ana".into(),
+                dir: out.clone(),
+            },
+        );
+        assert!(d.result.is_ok(), "{:?}", d.result);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+        assert!(d.identities.iter().any(|i| i.predecessor == Some(fp)));
+
+        let backup = dir.path().join("copia.json");
+        run_job(
+            &mut w,
+            Job::Backup {
+                credential: new.clone(),
+                output: backup.clone(),
+            },
+        );
+        let d = run_job(
+            &mut w,
+            Job::VerifyBackup {
+                credential: new,
+                path: backup.clone(),
+            },
+        );
+        assert!(matches!(d.result, Ok(Outcome::Message(_))));
+        let d = run_job(
+            &mut w,
+            Job::VerifyBackup {
+                credential: cred(),
+                path: backup,
+            },
+        );
+        assert!(
+            d.result.is_err(),
+            "la credencial antigua no abre la copia nueva"
+        );
     }
 }
