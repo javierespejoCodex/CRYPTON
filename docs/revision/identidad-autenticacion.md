@@ -1,6 +1,6 @@
 # Solicitud de revisión independiente: identidad y autenticación
 
-Fecha de la solicitud: 2026-12-22. Versión revisada: **CRYPTON 1.0.0**.
+Fecha de la solicitud: 2026-12-22. Versión revisada: rama `main`, con las identidades v1 (posterior a CRYPTON 1.0.0).
 
 La puerta G2 → 3 del plan maestro (memoria técnica, cap. 14) exige que la identidad y la
 autenticación estén **revisadas** antes de empezar la etapa 3 (comunicaciones). Esa revisión no
@@ -13,7 +13,7 @@ producto certificado. Se busca una opinión crítica y honesta, no una certifica
 
 | Tema | Documentos | Código |
 |---|---|---|
-| Identidades, huellas y revocación | [ADR-0007](../adr/0007-identidad-y-revocacion.md) | `crates/crypton-identity` |
+| Identidades, huellas y revocación | [ADR-0007](../adr/0007-identidad-y-revocacion.md), [ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md) (identidades v1) | `crates/crypton-identity` |
 | Ciclo de vida y recuperación | [ADR-0011](../adr/0011-ciclo-de-vida-y-recuperacion.md) | `crates/crypton-keystore`, `crates/crypton-core` |
 | Roles y listas de revocación | [ADR-0013](../adr/0013-roles-y-listas-de-revocacion.md) | `crates/crypton-auth`, `crates/crypton-keystore` |
 | Medio portable y segundo factor | [ADR-0014](../adr/0014-medio-portable.md), [ADR-0015](../adr/0015-autorizacion-alternativa-a.md) | `crates/crypton-keystore`, `crates/crypton-update` |
@@ -26,8 +26,8 @@ Pruebas relacionadas: ST-01 a ST-03 (robo simulado, intentos, credencial), ST-13
 ## 2. Preguntas concretas
 
 **Identidad**
-1. ¿Es correcto separar la clave de recepción (X25519) y la de firma (Ed25519), y derivar la
-   huella de ambas con separación de dominio?
+1. ¿Es correcto separar las claves de recepción (X25519 y X-Wing) y la de firma (Ed25519), y derivar
+   la huella de las tres con separación de dominio, usando el SHA-256 de la clave X-Wing?
 2. ¿El documento público autofirmado basta para importar contactos, o falta algo (caducidad,
    uso de la clave, versión)?
 3. ¿La comparación de huellas «por un canal de confianza» está bien explicada al usuario?

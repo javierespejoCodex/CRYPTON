@@ -372,8 +372,33 @@ impl CryptonApp {
             .on_hover_text(tr(
                 "Añade destinatarios falsos hasta 4, 8, 16, 32 o 64. Nadie que no pueda abrir el contenedor distingue los verdaderos.",
             ));
+            ui.checkbox(
+                &mut self.enc.hybrid,
+                tr("Protección post-cuántica (experimental)"),
+            )
+            .on_hover_text(tr(
+                "Añade ML-KEM-768 a X25519, para que quien copie hoy el contenedor no pueda abrirlo en el futuro con un ordenador cuántico. Usa un estándar en borrador y una biblioteca sin auditar.",
+            ));
         });
         ui.add_space(3.0);
+        // No se degrada en silencio: si falta alguna clave, se dice y se para.
+        let missing: Vec<&str> = self
+            .identities
+            .iter()
+            .filter(|i| self.enc.selected.contains(&i.fingerprint) && !i.hybrid)
+            .map(|i| i.name.as_str())
+            .collect();
+        let hybrid_ok = !self.enc.hybrid || missing.is_empty();
+        if !hybrid_ok {
+            theme::notice(
+                ui,
+                Level::Error,
+                trf(
+                    "Sin clave post-cuántica: {}. Hay que rotar esas identidades e importar su documento nuevo, o desmarcar la protección post-cuántica.",
+                    &[&missing.join(", ")],
+                ),
+            );
+        }
         let needs_ack = !check.warnings.is_empty();
         if needs_ack {
             for w in &check.warnings {
@@ -394,6 +419,7 @@ impl CryptonApp {
         let ready = self.enc.input.is_some()
             && (batch || self.enc.output.is_some())
             && check.can_encrypt()
+            && hybrid_ok
             && (!needs_ack || self.enc.ack_warnings)
             && self.idle();
         ui.horizontal_wrapped(|ui| {
@@ -423,6 +449,7 @@ impl CryptonApp {
                             sign_as: self.enc.sign_as,
                             overwrite: self.enc.overwrite,
                             hide_recipient_count: self.enc.hide_count,
+                            hybrid: self.enc.hybrid,
                         };
                         self.submit_from(ui.ctx(), Section::Encrypt, job);
                     }
@@ -441,6 +468,7 @@ impl CryptonApp {
                         sign_as: self.enc.sign_as,
                         overwrite: self.enc.overwrite,
                         hide_recipient_count: self.enc.hide_count,
+                        hybrid: self.enc.hybrid,
                     };
                     self.submit_from(ui.ctx(), Section::Encrypt, job);
                 }
@@ -580,6 +608,9 @@ impl CryptonApp {
                         None => tr("sin firma").into(),
                     },
                 );
+                if r.hybrid {
+                    theme::kv(ui, tr("Protección post-cuántica"), tr("sí (experimental)"));
+                }
                 theme::kv(
                     ui,
                     tr("SHA-256 del contenedor"),

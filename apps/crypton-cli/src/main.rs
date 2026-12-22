@@ -77,9 +77,13 @@ enum Cmd {
         #[arg(long, value_name = "IDENTIDAD")]
         sign_as: Option<String>,
         /// Oculta cuántos destinatarios hay, añadiendo destinatarios falsos
-        /// hasta 4, 8, 16, 32 o 64 (84 bytes cada uno).
+        /// hasta 4, 8, 16, 32 o 64 (84 bytes cada uno; 1172 con --post-quantum).
         #[arg(long)]
         hide_recipient_count: bool,
+        /// Protección post-cuántica (X25519 + ML-KEM-768). Experimental: exige
+        /// que todos los destinatarios tengan clave híbrida.
+        #[arg(long)]
+        post_quantum: bool,
         /// Sobrescribe la salida si existe.
         #[arg(long)]
         force: bool,
@@ -652,6 +656,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             output,
             sign_as,
             hide_recipient_count,
+            post_quantum,
             force,
         } => {
             let c = ctx.open()?;
@@ -666,6 +671,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     sign_as: sign_as.as_deref(),
                     overwrite: force,
                     hide_recipient_count,
+                    hybrid: post_quantum,
                 },
             )?;
             println!("Contenedor: {}", r.output.display());
@@ -674,6 +680,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 "Tamaño: {} B en claro → {} B cifrado ({} bloques)",
                 r.plaintext_len, r.container_len, r.blocks
             );
+            if r.hybrid {
+                println!("Protección post-cuántica: sí (experimental)");
+            }
             for id in &r.recipients {
                 println!(
                     "Destinatario: {} ({})",
@@ -1322,8 +1331,13 @@ fn print_identities(ids: &[IdentitySummary]) {
             }
             _ => String::new(),
         };
+        let classic = if i.hybrid || !i.trust.is_active() {
+            ""
+        } else {
+            "  (sin clave post-cuántica)"
+        };
         println!(
-            "{:<8} {:<20} {:<29} {}{link}",
+            "{:<8} {:<20} {:<29} {}{classic}{link}",
             if i.local { "propia" } else { "contacto" },
             i.fingerprint.display_short(),
             state,

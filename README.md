@@ -23,7 +23,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 |---|---|---|
 | Crear el almacén de claves protegido por credencial (Argon2id) | CU-07 | RF-03 |
 | Cuentas con credencial propia y rol (usuario, administrador, operador); cada operación se autoriza según el rol | CU-07 | RF-03, RF-09 |
-| Aprovisionar identidades (X25519 + Ed25519, documento autofirmado) | CU-09 | RF-01 |
+| Aprovisionar identidades (X25519, X-Wing y Ed25519; documento autofirmado) | CU-09 | RF-01 |
 | Importar identidades de terceros y comprobar su autofirma | — | RF-02 |
 | Cifrar un archivo para uno o varios destinatarios (contenedor CRP) | CU-01 | RF-02 |
 | Descifrar solo tras autenticar y verificar todo el contenedor | CU-03, CU-04 | RF-03, RF-04 |
@@ -37,6 +37,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Cambio de credencial, rotación de identidades con sucesora firmada y certificados de revocación anticipados | CU-15 | RF-16, D-08 |
 | Firma opcional del remitente, oculta a terceros y ligada al contenedor | CU-02 | RF-02 |
 | Contenedores que no dicen para quién son, y número de destinatarios ocultable (CRP 1.0) | CU-01 | RF-05 |
+| Protección post-cuántica opcional y experimental (X25519 + ML-KEM-768, `--post-quantum`) | CU-01 | D-02 |
 | Registro de eventos sin secretos | — | RF-09 |
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
@@ -47,12 +48,12 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Publicación firmada: clave de publicación, empaquetado y firma del manifiesto | — | RNF-16 |
 
 Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de
-cobertura, suite híbrida post-cuántica (D-02, diseñada en ADR-0017) y token de autorización separado (alternativa B de D-03).
+cobertura y token de autorización separado (alternativa B de D-03).
 Etapas 3–8 según el plan maestro. Estado de objetivos y etapas frente a la memoria: [docs/etapas/estado-general.md](docs/etapas/estado-general.md); detalle de la etapa 2 y su puerta: [docs/etapas/etapa-2.md](docs/etapas/etapa-2.md).
 
 ## Compilar y probar
 
-Requisitos: Rust estable (≥ 1.80). En Windows, las herramientas de compilación de MSVC.
+Requisitos: Rust estable (≥ 1.89). En Windows, las herramientas de compilación de MSVC.
 
 ```powershell
 cargo test --workspace

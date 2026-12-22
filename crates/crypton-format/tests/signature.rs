@@ -3,17 +3,22 @@
 
 use crypton_crypto::ed25519::Ed25519Secret;
 use crypton_crypto::x25519::X25519Secret;
+use crypton_crypto::xwing::{self, XWingSecret};
 use crypton_format::*;
 use crypton_types::{Error, Fingerprint};
 
-/// Las dos familias de formato que se leen: las reglas de rechazo son las
-/// mismas para la que se escribe (1.0) y para la experimental (0.x).
-const FORMATS: [WriteFormat; 2] = [WriteFormat::V1, WriteFormat::LegacyV0];
+/// Lo que se lee: las reglas de rechazo son las mismas para las dos suites de
+/// CRP 1.0 y para la familia experimental (0.x).
+const FORMATS: [WriteFormat; 3] = [
+    WriteFormat::V1,
+    WriteFormat::V1Hybrid,
+    WriteFormat::LegacyV0,
+];
 
 /// Tamaño mínimo de bloque de cada formato: muchos bloques con pocos datos.
 fn bs(f: WriteFormat) -> u32 {
     match f {
-        WriteFormat::V1 => MIN_BLOCK_SIZE,
+        WriteFormat::V1 | WriteFormat::V1Hybrid => MIN_BLOCK_SIZE,
         WriteFormat::LegacyV0 => MIN_BLOCK_SIZE_V0,
     }
 }
@@ -21,6 +26,7 @@ fn bs(f: WriteFormat) -> u32 {
 struct Party {
     fp: Fingerprint,
     x: X25519Secret,
+    xw: XWingSecret,
     ed: Ed25519Secret,
 }
 
@@ -29,6 +35,7 @@ impl Party {
         Self {
             fp: Fingerprint::from_bytes([tag; 32]),
             x: X25519Secret::generate(),
+            xw: XWingSecret::generate(),
             ed: Ed25519Secret::generate(),
         }
     }
@@ -36,11 +43,17 @@ impl Party {
         RecipientKey {
             fingerprint: self.fp,
             x25519_public: self.x.public_key(),
+            xwing_public: Some(Box::new(self.xw.public_key())),
         }
     }
-    fn signer(&self) -> Signer<'_> {
+    /// En CRP 1.0 firma una identidad v1; en 0.x solo existían las v0.
+    fn digest(&self, f: WriteFormat) -> Option<[u8; 32]> {
+        (f != WriteFormat::LegacyV0).then(|| xwing::public_digest(&self.xw.public_key()))
+    }
+    fn signer(&self, f: WriteFormat) -> Signer<'_> {
         Signer {
             x25519_public: self.x.public_key(),
+            xwing_digest: self.digest(f),
             ed25519: &self.ed,
         }
     }
@@ -48,6 +61,7 @@ impl Party {
         DecryptionKey {
             fingerprint: self.fp,
             secret: &self.x,
+            xwing: Some(&self.xw),
         }
     }
 }
@@ -61,7 +75,7 @@ fn seal(f: WriteFormat, pt: &[u8], to: &[&Party], signer: Option<&Party>) -> Vec
     let rs: Vec<_> = to.iter().map(|p| p.public()).collect();
     let opts = EncryptOptions {
         block_size: bs(f),
-        signer: signer.map(Party::signer),
+        signer: signer.map(|s| s.signer(f)),
         format: f,
         ..EncryptOptions::default()
     };
@@ -76,7 +90,8 @@ fn open(ct: &[u8], p: &Party) -> Result<(Vec<u8>, DecryptSummary), Error> {
 
 fn signed_header_len(f: WriteFormat, n: usize) -> usize {
     match f {
-        WriteFormat::V1 => 16 + n * ENTRY_LEN + 16 + 4 + 2 + 4 + SIGNER_BOX_LEN + 32,
+        WriteFormat::V1 => 16 + n * ENTRY_LEN + 16 + 4 + 2 + 4 + SIGNER_BOX_V1_LEN + 32,
+        WriteFormat::V1Hybrid => 16 + n * ENTRY_XWING_LEN + 16 + 4 + 2 + 4 + SIGNER_BOX_V1_LEN + 32,
         WriteFormat::LegacyV0 => 16 + n * ENTRY_LEN_V0 + 16 + 4 + SIGNER_BOX_LEN + 32,
     }
 }
@@ -93,17 +108,44 @@ fn signed_roundtrip_reports_signer() {
             let sp = s.signer.expect("firmado");
             assert_eq!(sp.ed25519_public, alice.ed.public_key());
             assert_eq!(sp.x25519_public, alice.x.public_key());
+            assert_eq!(sp.xwing_digest, alice.digest(f));
 
             let info = inspect(ct.as_slice()).unwrap();
             assert!(info.signed);
             let version = match f {
-                WriteFormat::V1 => VERSION,
+                WriteFormat::V1 | WriteFormat::V1Hybrid => VERSION,
                 WriteFormat::LegacyV0 => VERSION_V0_SIGNED,
             };
             assert_eq!(info.version, version);
             assert_eq!(info.header_len, signed_header_len(f, 1));
         }
     }
+}
+
+#[test]
+fn v0_identity_can_sign_but_not_receive_hybrid() {
+    let (alice, bob) = (Party::new(1), Party::new(2));
+    let opts = EncryptOptions {
+        signer: Some(alice.signer(WriteFormat::LegacyV0)),
+        format: WriteFormat::V1Hybrid,
+        ..EncryptOptions::default()
+    };
+    let mut ct = vec![];
+    encrypt(&b"hola"[..], &mut ct, &[bob.public()], &opts).unwrap();
+    assert_eq!(
+        open(&ct, &bob).unwrap().1.signer.unwrap().xwing_digest,
+        None
+    );
+
+    // Basta un destinatario sin clave X-Wing para no escribir nada.
+    let mut old = alice.public();
+    old.xwing_public = None;
+    let mut ct = vec![];
+    assert!(matches!(
+        encrypt(&b"hola"[..], &mut ct, &[bob.public(), old], &opts),
+        Err(Error::Policy(_))
+    ));
+    assert!(ct.is_empty());
 }
 
 #[test]
@@ -147,11 +189,16 @@ fn signature_cannot_be_removed_truncated_or_extended() {
         // HMAC lo detecta.
         let hl = signed_header_len(f, 1);
         let mac = hl - 32;
-        let ext = SIGNER_BOX_LEN + if f == WriteFormat::V1 { 4 } else { 0 };
+        let v1 = f != WriteFormat::LegacyV0;
+        let ext = if v1 {
+            SIGNER_BOX_V1_LEN + 4
+        } else {
+            SIGNER_BOX_LEN
+        };
         let mut stripped = ct[..mac - ext].to_vec();
         stripped.extend_from_slice(&ct[mac..n - TRAILER_LEN]);
         stripped[10..14].copy_from_slice(&((hl - ext) as u32).to_be_bytes());
-        if f == WriteFormat::V1 {
+        if v1 {
             // Número de extensiones: de 1 a 0.
             stripped[mac - ext - 1] = 0;
         } else {

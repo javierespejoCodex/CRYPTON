@@ -1,9 +1,10 @@
 //! Vectores de interoperabilidad (RF-17, IO): un contenedor de cada versión
-//! (0.1, 0.2 y 1.0) generado una sola vez y guardado en el repositorio. Toda plataforma (Windows/Linux,
+//! (0.1, 0.2 y las dos suites de 1.0) generado una sola vez y guardado en el repositorio. Toda plataforma (Windows/Linux,
 //! x86-64/ARM64) y toda versión futura debe abrirlos.
 //! Si esta prueba falla, se ha roto la compatibilidad del formato.
 
 use crypton_crypto::x25519::X25519Secret;
+use crypton_crypto::xwing::{self, XWingSecret};
 use crypton_format::*;
 use crypton_types::Fingerprint;
 
@@ -33,6 +34,7 @@ fn crp_0_1_basic_vector_still_decrypts() {
         &[DecryptionKey {
             fingerprint: fp,
             secret: &sk,
+            xwing: None,
         }],
     )
     .unwrap();
@@ -80,6 +82,7 @@ fn crp_0_2_signed_vector_decrypts_and_verifies() {
         &[DecryptionKey {
             fingerprint: fp,
             secret: &sk,
+            xwing: None,
         }],
     )
     .unwrap();
@@ -102,11 +105,13 @@ fn generate_signed_vector() {
         &[RecipientKey {
             fingerprint: fp,
             x25519_public: sk.public_key(),
+            xwing_public: None,
         }],
         &EncryptOptions {
             block_size: 1024,
             signer: Some(Signer {
                 x25519_public: signer_x.public_key(),
+                xwing_digest: None,
                 ed25519: &signer_ed,
             }),
             format: WriteFormat::LegacyV0,
@@ -152,6 +157,7 @@ fn crp_1_0_signed_vector_decrypts_and_verifies() {
         &[DecryptionKey {
             fingerprint: fp,
             secret: &sk,
+            xwing: None,
         }],
     )
     .unwrap();
@@ -176,15 +182,98 @@ fn generate_v1_vector() {
         &[RecipientKey {
             fingerprint: fp,
             x25519_public: sk.public_key(),
+            xwing_public: None,
         }],
         &EncryptOptions {
             block_size: 4096,
             signer: Some(Signer {
                 x25519_public: signer_x.public_key(),
+                xwing_digest: None,
                 ed25519: &signer_ed,
             }),
             hide_recipient_count: true,
             ..EncryptOptions::default()
+        },
+    )
+    .unwrap();
+    std::fs::write(std::env::var("CRP_VECTOR_OUT").unwrap(), out).unwrap();
+}
+
+const VECTOR_HYBRID: &[u8] = include_bytes!("vectors/crp-v1.0-hybrid-signed.crp");
+
+/// Semillas X-Wing públicas del destinatario y del firmante (solo valen aquí).
+fn hybrid_vector_keys() -> (XWingSecret, XWingSecret) {
+    (
+        XWingSecret::from_seed([0x52; 32]),
+        XWingSecret::from_seed([0x53; 32]),
+    )
+}
+
+fn hybrid_vector_plaintext() -> Vec<u8> {
+    b"CRYPTON CRP v1.0 hybrid interop vector. "
+        .iter()
+        .cycle()
+        .take(10_000)
+        .copied()
+        .collect()
+}
+
+/// Suite híbrida: firmado por una identidad v1, un destinatario real, tres
+/// entradas falsas y tres bloques.
+#[test]
+fn crp_1_0_hybrid_vector_decrypts_and_verifies() {
+    let (sk, fp, signer_ed, signer_x) = signed_vector_keys();
+    let (xw, signer_xw) = hybrid_vector_keys();
+    let info = inspect(VECTOR_HYBRID).unwrap();
+    assert_eq!((info.version, info.suite), ((1, 0), 2));
+    assert_eq!(info.recipient_entries, 4);
+    assert!(info.signed && info.anonymous);
+
+    let key = |xwing| DecryptionKey {
+        fingerprint: fp,
+        secret: &sk,
+        xwing,
+    };
+    let mut out = vec![];
+    let s = decrypt(VECTOR_HYBRID, &mut out, &[key(Some(&xw))]).unwrap();
+    assert_eq!(out, hybrid_vector_plaintext());
+    assert_eq!(s.blocks, 3);
+    assert_eq!(
+        s.signer.unwrap(),
+        SignerPublic {
+            x25519_public: signer_x.public_key(),
+            ed25519_public: signer_ed.public_key(),
+            xwing_digest: Some(xwing::public_digest(&signer_xw.public_key())),
+        }
+    );
+    // La clave X25519 sola no lo abre.
+    assert!(decrypt(VECTOR_HYBRID, std::io::sink(), &[key(None)]).is_err());
+}
+
+/// Generó el vector híbrido, con la misma regla que `generate_v1_vector`.
+#[test]
+#[ignore]
+fn generate_hybrid_vector() {
+    let (sk, fp, signer_ed, signer_x) = signed_vector_keys();
+    let (xw, signer_xw) = hybrid_vector_keys();
+    let mut out = vec![];
+    encrypt(
+        hybrid_vector_plaintext().as_slice(),
+        &mut out,
+        &[RecipientKey {
+            fingerprint: fp,
+            x25519_public: sk.public_key(),
+            xwing_public: Some(Box::new(xw.public_key())),
+        }],
+        &EncryptOptions {
+            block_size: 4096,
+            signer: Some(Signer {
+                x25519_public: signer_x.public_key(),
+                xwing_digest: Some(xwing::public_digest(&signer_xw.public_key())),
+                ed25519: &signer_ed,
+            }),
+            hide_recipient_count: true,
+            format: WriteFormat::V1Hybrid,
         },
     )
     .unwrap();

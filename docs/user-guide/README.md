@@ -85,7 +85,26 @@ El contenedor **no dice para quién es**: solo lo sabe quien puede abrirlo. Sí 
 destinatarios hay; para ocultarlo, `--hide-recipient-count` (o la casilla *Ocultar cuántos
 destinatarios hay*) añade destinatarios falsos hasta 4, 8, 16, 32 o 64.
 
-> **Actualiza todas las instalaciones.** Los contenedores nuevos usan CRP 1.0 y una versión
+**Protección post-cuántica (experimental).** Quien copie hoy un contenedor podría guardarlo y
+abrirlo dentro de años con un ordenador cuántico. Para contenido que deba seguir secreto mucho
+tiempo:
+
+```powershell
+crypton encrypt informe.pdf --to Luis --post-quantum
+```
+
+* Añade ML-KEM-768 a X25519: sigue siendo seguro mientras lo sea uno de los dos.
+* Es experimental: el estándar es un borrador y la biblioteca no está auditada.
+* **Todos** los destinatarios necesitan la clave nueva. Si a alguno le falta, CRYPTON no cifra y te
+  dice a quién. `crypton list` marca esas identidades con «sin clave post-cuántica».
+
+Las identidades creadas con versiones anteriores no la tienen. Para obtenerla, rótala
+(`crypton identity rotate`) y envía a tus contactos el documento nuevo y el registro de
+revocación. **La huella cambia:** tus contactos deben importar el documento nuevo y comprobarla.
+La identidad antigua sigue abriendo lo que ya recibió.
+
+> **Actualiza todas las instalaciones.** Una versión anterior tampoco lee las identidades nuevas ni un
+> almacén que las contenga. Los contenedores nuevos usan CRP 1.0 y una versión
 > anterior de CRYPTON no los abre. Los que ya tenías (CRP 0.1 y 0.2) se siguen abriendo.
 
 ## 5. Inspeccionar, verificar y descifrar

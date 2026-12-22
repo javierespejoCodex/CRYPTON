@@ -86,9 +86,10 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
   el volcado a disco por el sistema (swap, hibernación).
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
-* **Ordenadores cuánticos.** Todavía no hay protección: un contenedor copiado hoy podría
-  descifrarse en el futuro. La suite híbrida con X-Wing está decidida y diseñada, sin implementar
-  (D-02, ADR-0017). Las firmas post-cuánticas quedan para más adelante.
+* **Ordenadores cuánticos.** Por defecto no hay protección: un contenedor copiado hoy podría
+  descifrarse en el futuro. Con `--post-quantum` se usa la suite híbrida X-Wing (D-02, ADR-0017),
+  **experimental**: borrador del IETF y biblioteca sin auditar. Las firmas, incluida la que enlaza
+  una identidad rotada con su sucesora, siguen siendo clásicas.
 
 ## Límites del anfitrión (puerta G2 → 3)
 

@@ -3,6 +3,9 @@ Estado: propuesta (D-08 cerrada por ADR-0011)
 Fecha: 2026-12-21
 
 ## Decisión
+> **Actualización (ADR-0017, 2026-12-22):** las identidades nuevas son v1: añaden una clave X-Wing
+> y su huella cubre las tres claves. Lo que sigue describe las v0, que se siguen leyendo.
+
 * Identidad = par X25519 (recepción) + par Ed25519 (firma). Ninguna clave se usa para dos fines.
 * Huella = SHA-256("CRYPTON/v0/identity-fingerprint" ‖ pk_X25519 ‖ pk_Ed25519).
 * Documento público autofirmado (`crypton-identity/v0`, JSON) con nombre, fecha, claves y huella.

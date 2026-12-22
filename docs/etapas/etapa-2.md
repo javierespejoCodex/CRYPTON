@@ -33,7 +33,8 @@ Decisiones del autor (2026-12-22):
   punto que se cierra **dentro de esta etapa**, antes de congelar el almacén: si el token solo
   desbloquea la KEK o también descifra en su interior.
 * **D-02: adelantada:** suite híbrida experimental con X-Wing antes de congelar CRP 1.0
-  ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)); diseñada, sin implementar.
+  ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)); implementada, con
+  identidades v1 y huella nueva. Falta su revisión externa.
 * **D-11 (nueva): implementada:** aviso a partir de 7 días y bloqueo a partir de 30 (ADR-0013).
 * **D-01: cerrada:** se aceptan RustCrypto y dalek con los riesgos declarados en el inventario
   (ADR-0004).

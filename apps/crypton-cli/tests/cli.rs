@@ -100,6 +100,27 @@ fn full_cycle_between_two_users() {
         ],
         Some("alice-credencial"),
     ));
+    let out = ok(crypton(
+        &a,
+        &[
+            "encrypt",
+            &p("secreto.txt"),
+            "--to",
+            "Bob",
+            "--post-quantum",
+            "-o",
+            &p("hibrido.crp"),
+        ],
+        Some("alice-credencial"),
+    ));
+    assert!(out.contains("post-cuántica: sí"), "{out}");
+    let info = ok(crypton(&b, &["inspect", &p("hibrido.crp")], None));
+    assert!(info.contains("0x0002 X-Wing"), "{info}");
+    ok(crypton(
+        &b,
+        &["verify", &p("hibrido.crp")],
+        Some("bob-credencial"),
+    ));
     let info = ok(crypton(&b, &["inspect", &p("oculto.crp")], None));
     assert!(info.contains("como mucho 4"), "{info}");
 

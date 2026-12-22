@@ -99,6 +99,7 @@ fn fixture(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
             sign_as: own,
             overwrite: false,
             hide_recipient_count: false,
+            hybrid: false,
         },
     );
     (home, input, ct)

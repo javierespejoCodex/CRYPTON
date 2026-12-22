@@ -14,15 +14,22 @@ pub mod hash;
 pub mod kdf;
 pub mod rng;
 pub mod x25519;
+pub mod xwing;
 
 /// Identificador de la suite v0 en la cabecera CRP.
 pub const SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305: u16 = 0x0001;
+
+/// Suite híbrida post-cuántica, experimental (D-02, ADR-0017).
+pub const SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305: u16 = 0x0002;
 
 /// Nombre legible de una suite conocida.
 pub fn suite_name(id: u16) -> Option<&'static str> {
     match id {
         SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 => {
             Some("X25519 + HKDF-SHA-256 + ChaCha20-Poly1305")
+        }
+        SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305 => {
+            Some("X-Wing (X25519 + ML-KEM-768) + HKDF-SHA-256 + ChaCha20-Poly1305")
         }
         _ => None,
     }

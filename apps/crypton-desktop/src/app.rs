@@ -127,6 +127,8 @@ struct EncryptForm {
     sign_defaulted: bool,
     /// Añadir destinatarios falsos para no revelar cuántos hay.
     hide_count: bool,
+    /// Suite híbrida post-cuántica (experimental).
+    hybrid: bool,
     overwrite: bool,
     /// Confirmación explícita de los avisos de la revisión.
     ack_warnings: bool,

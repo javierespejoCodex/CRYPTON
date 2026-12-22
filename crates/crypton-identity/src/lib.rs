@@ -1,8 +1,13 @@
 //! Identidades criptográficas (RF-01, RF-08; ADR-0007).
 //!
-//! Una identidad tiene dos pares de claves: X25519 (recibir contenedores) y
-//! Ed25519 (firmar su documento público y sus registros de revocación). Su
-//! huella es SHA-256 de ambas claves públicas con separación de dominio.
+//! Una identidad tiene tres pares de claves: X25519 y X-Wing (recibir
+//! contenedores clásicos e híbridos) y Ed25519 (firmar contenedores, su
+//! documento público y sus registros de revocación). Su huella es un SHA-256
+//! que cubre las tres claves públicas (ADR-0017).
+//!
+//! Las identidades v0, anteriores a X-Wing, solo tienen X25519 y Ed25519 y
+//! otra huella. Siguen funcionando con contenedores clásicos; al rotarlas, la
+//! sucesora ya es v1. No se crean nuevas.
 //!
 //! Ciclo de vida (memoria técnica, fig. «estado-identidad»): `Active` →
 //! `Revoked`. *Revocada* es absorbente: nunca se reactiva; se aprovisiona una
@@ -19,30 +24,39 @@ use core::str::FromStr;
 use crypton_crypto::ed25519::{self, Ed25519Secret};
 use crypton_crypto::hash;
 use crypton_crypto::x25519::X25519Secret;
+use crypton_crypto::xwing::{self, XWingSecret};
 use crypton_types::{Error, Fingerprint, Result, Secret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-pub const IDENTITY_FORMAT: &str = "crypton-identity/v0";
+pub const IDENTITY_FORMAT: &str = "crypton-identity/v1";
+/// Identidad sin clave X-Wing. Se lee, pero no se emite.
+pub const IDENTITY_FORMAT_V0: &str = "crypton-identity/v0";
 pub const REVOCATION_FORMAT: &str = "crypton-revocation/v0";
 pub const REVOCATION_LIST_FORMAT: &str = "crypton-revocation-list/v0";
 /// Máximo de entradas de una lista (acota el trabajo de verificación).
 pub const MAX_REVOCATION_LIST_ENTRIES: usize = 100_000;
 pub const MAX_NAME_LEN: usize = 64;
 
-const DOMAIN_FINGERPRINT: &[u8] = b"CRYPTON/v0/identity-fingerprint";
-const DOMAIN_DOCUMENT: &[u8] = b"CRYPTON/v0/identity-document";
+const DOMAIN_FINGERPRINT_V0: &[u8] = b"CRYPTON/v0/identity-fingerprint";
+const DOMAIN_FINGERPRINT: &[u8] = b"CRYPTON/v1/identity-fingerprint";
+const DOMAIN_DOCUMENT_V0: &[u8] = b"CRYPTON/v0/identity-document";
+const DOMAIN_DOCUMENT: &[u8] = b"CRYPTON/v1/identity-document";
 const DOMAIN_REVOCATION: &[u8] = b"CRYPTON/v0/revocation";
 const DOMAIN_SUCCESSOR: &[u8] = b"/successor";
 const DOMAIN_REVOCATION_LIST: &[u8] = b"CRYPTON/v0/revocation-list";
 
-/// Huella de una identidad a partir de sus claves públicas.
-pub fn fingerprint_of(x25519_public: &[u8; 32], ed25519_public: &[u8; 32]) -> Fingerprint {
-    Fingerprint::from_bytes(hash::sha256_parts(&[
-        DOMAIN_FINGERPRINT,
-        x25519_public,
-        ed25519_public,
-    ]))
+/// Huella de una identidad a partir de sus claves públicas. De la clave X-Wing
+/// entra su SHA-256 ([`xwing::public_digest`]); sin ella, es la huella v0.
+pub fn fingerprint_of(
+    x25519_public: &[u8; 32],
+    ed25519_public: &[u8; 32],
+    xwing_digest: Option<&[u8; 32]>,
+) -> Fingerprint {
+    Fingerprint::from_bytes(match xwing_digest {
+        Some(d) => hash::sha256_parts(&[DOMAIN_FINGERPRINT, x25519_public, ed25519_public, d]),
+        None => hash::sha256_parts(&[DOMAIN_FINGERPRINT_V0, x25519_public, ed25519_public]),
+    })
 }
 
 /// Claves privadas de una identidad. Nunca salen del keystore en claro.
@@ -50,43 +64,80 @@ pub fn fingerprint_of(x25519_public: &[u8; 32], ed25519_public: &[u8; 32]) -> Fi
 pub struct IdentityKeys {
     pub x25519: X25519Secret,
     pub ed25519: Ed25519Secret,
+    /// Clave híbrida, independiente de las otras dos. Falta en las v0.
+    pub xwing: Option<XWingSecret>,
 }
 
 impl IdentityKeys {
     pub fn generate() -> Self {
         Self {
-            x25519: X25519Secret::generate(),
-            ed25519: Ed25519Secret::generate(),
+            xwing: Some(XWingSecret::generate()),
+            ..Self::generate_v0()
         }
     }
 
-    /// Serialización para sellarlas en el keystore (64 B: X25519 ‖ Ed25519).
-    pub fn to_secret_bytes(&self) -> Secret<[u8; 64]> {
-        let mut out = Secret::new([0u8; 64]);
-        out.expose_mut()[..32].copy_from_slice(self.x25519.to_bytes().expose());
-        out.expose_mut()[32..].copy_from_slice(self.ed25519.to_bytes().expose());
+    /// Identidad v0, sin clave X-Wing. Solo para las pruebas de compatibilidad.
+    pub fn generate_v0() -> Self {
+        Self {
+            x25519: X25519Secret::generate(),
+            ed25519: Ed25519Secret::generate(),
+            xwing: None,
+        }
+    }
+
+    /// Serialización para sellarlas en el keystore: X25519 ‖ Ed25519 (64 B) y,
+    /// si la tiene, ‖ semilla X-Wing (96 B en total).
+    pub fn to_secret_bytes(&self) -> Secret<Vec<u8>> {
+        // Capacidad exacta: al crecer dejaría copias sin borrar.
+        let mut out = Secret::new(Vec::with_capacity(96));
+        out.expose_mut()
+            .extend_from_slice(self.x25519.to_bytes().expose());
+        out.expose_mut()
+            .extend_from_slice(self.ed25519.to_bytes().expose());
+        if let Some(x) = &self.xwing {
+            out.expose_mut().extend_from_slice(x.seed());
+        }
         out
     }
 
     pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != 64 {
+        if ![64, 96].contains(&bytes.len()) {
             return Err(Error::Corrupt("longitud de material de identidad".into()));
         }
         let mut x = [0u8; 32];
         let mut e = [0u8; 32];
         x.copy_from_slice(&bytes[..32]);
-        e.copy_from_slice(&bytes[32..]);
+        e.copy_from_slice(&bytes[32..64]);
+        let xwing = (bytes.len() == 96).then(|| {
+            let mut w = [0u8; 32];
+            w.copy_from_slice(&bytes[64..]);
+            let key = XWingSecret::from_seed(w);
+            w.zeroize();
+            key
+        });
         let keys = Self {
             x25519: X25519Secret::from_bytes(x),
             ed25519: Ed25519Secret::from_bytes(&e),
+            xwing,
         };
         x.zeroize();
         e.zeroize();
         Ok(keys)
     }
 
+    /// Resumen de la clave pública X-Wing, si la tiene.
+    pub fn xwing_digest(&self) -> Option<[u8; 32]> {
+        self.xwing
+            .as_ref()
+            .map(|k| xwing::public_digest(&k.public_key()))
+    }
+
     pub fn fingerprint(&self) -> Fingerprint {
-        fingerprint_of(&self.x25519.public_key(), &self.ed25519.public_key())
+        fingerprint_of(
+            &self.x25519.public_key(),
+            &self.ed25519.public_key(),
+            self.xwing_digest().as_ref(),
+        )
     }
 }
 
@@ -97,21 +148,30 @@ pub struct PublicIdentity {
     pub created_unix: u64,
     pub x25519_public: [u8; 32],
     pub ed25519_public: [u8; 32],
+    /// `None` en una identidad v0: solo admite contenedores clásicos.
+    pub xwing_public: Option<Box<[u8; xwing::PUBLIC_LEN]>>,
 }
 
 impl PublicIdentity {
     pub fn fingerprint(&self) -> Fingerprint {
-        fingerprint_of(&self.x25519_public, &self.ed25519_public)
+        let digest = self.xwing_public.as_deref().map(xwing::public_digest);
+        fingerprint_of(&self.x25519_public, &self.ed25519_public, digest.as_ref())
     }
 
     fn signing_bytes(&self) -> Vec<u8> {
-        let mut b = Vec::with_capacity(DOMAIN_DOCUMENT.len() + 4 + self.name.len() + 8 + 64);
-        b.extend_from_slice(DOMAIN_DOCUMENT);
+        let mut b = Vec::new();
+        b.extend_from_slice(match self.xwing_public {
+            Some(_) => DOMAIN_DOCUMENT,
+            None => DOMAIN_DOCUMENT_V0,
+        });
         b.extend_from_slice(&(self.name.len() as u32).to_be_bytes());
         b.extend_from_slice(self.name.as_bytes());
         b.extend_from_slice(&self.created_unix.to_be_bytes());
         b.extend_from_slice(&self.x25519_public);
         b.extend_from_slice(&self.ed25519_public);
+        if let Some(x) = &self.xwing_public {
+            b.extend_from_slice(&x[..]);
+        }
         b
     }
 }
@@ -135,6 +195,9 @@ pub struct IdentityDocument {
     pub created_unix: u64,
     pub x25519_public: String,
     pub ed25519_public: String,
+    /// Obligatoria en v1 y prohibida en v0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xwing_public: Option<String>,
     pub fingerprint: String,
     pub self_signature: String,
 }
@@ -147,14 +210,19 @@ impl IdentityDocument {
             created_unix,
             x25519_public: keys.x25519.public_key(),
             ed25519_public: keys.ed25519.public_key(),
+            xwing_public: keys.xwing.as_ref().map(|k| Box::new(k.public_key())),
         };
         let sig = keys.ed25519.sign(&public.signing_bytes());
         Ok(Self {
-            format: IDENTITY_FORMAT.into(),
+            format: match public.xwing_public {
+                Some(_) => IDENTITY_FORMAT.into(),
+                None => IDENTITY_FORMAT_V0.into(),
+            },
             name: public.name.clone(),
             created_unix,
             x25519_public: hex::encode(public.x25519_public),
             ed25519_public: hex::encode(public.ed25519_public),
+            xwing_public: public.xwing_public.as_ref().map(|x| hex::encode(&x[..])),
             fingerprint: public.fingerprint().to_hex(),
             self_signature: hex::encode(sig),
         })
@@ -162,18 +230,35 @@ impl IdentityDocument {
 
     /// Comprueba formato, huella y autofirma.
     pub fn verify(&self) -> Result<PublicIdentity> {
-        if self.format != IDENTITY_FORMAT {
-            return Err(Error::InvalidDocument(format!(
-                "formato «{}» no soportado",
-                self.format
-            )));
-        }
+        let xwing_public = match (self.format.as_str(), &self.xwing_public) {
+            (IDENTITY_FORMAT, Some(s)) => {
+                let key = hex::decode(s)
+                    .ok()
+                    .and_then(|v| <[u8; xwing::PUBLIC_LEN]>::try_from(v).ok())
+                    .filter(|k| xwing::validate_public(k).is_ok())
+                    .ok_or_else(|| Error::InvalidDocument("clave X-Wing no válida".into()))?;
+                Some(Box::new(key))
+            }
+            (IDENTITY_FORMAT_V0, None) => None,
+            (IDENTITY_FORMAT, None) | (IDENTITY_FORMAT_V0, Some(_)) => {
+                return Err(Error::InvalidDocument(
+                    "las claves no corresponden al formato del documento".into(),
+                ))
+            }
+            _ => {
+                return Err(Error::InvalidDocument(format!(
+                    "formato «{}» no soportado",
+                    self.format
+                )))
+            }
+        };
         validate_name(&self.name).map_err(|e| Error::InvalidDocument(e.to_string()))?;
         let public = PublicIdentity {
             name: self.name.clone(),
             created_unix: self.created_unix,
             x25519_public: decode32(&self.x25519_public, "clave X25519")?,
             ed25519_public: decode32(&self.ed25519_public, "clave Ed25519")?,
+            xwing_public,
         };
         let declared = Fingerprint::from_hex(&self.fingerprint)?;
         if declared != public.fingerprint() {
@@ -619,6 +704,64 @@ mod tests {
         let p = doc.verify().unwrap();
         assert_eq!(p.fingerprint(), k.fingerprint());
         assert_eq!(doc.fingerprint().unwrap(), k.fingerprint());
+    }
+
+    #[test]
+    fn fingerprint_covers_every_key() {
+        let k = IdentityKeys::generate();
+        let fp = k.fingerprint();
+        let d = k.xwing_digest().unwrap();
+        let (x, e) = (k.x25519.public_key(), k.ed25519.public_key());
+        assert_eq!(fingerprint_of(&x, &e, Some(&d)), fp);
+        assert_ne!(fingerprint_of(&x, &e, None), fp);
+        assert_ne!(fingerprint_of(&e, &x, Some(&d)), fp);
+        let other = IdentityKeys::generate().xwing_digest().unwrap();
+        assert_ne!(fingerprint_of(&x, &e, Some(&other)), fp);
+    }
+
+    #[test]
+    fn secret_bytes_roundtrip_in_both_versions() {
+        for (k, len) in [
+            (IdentityKeys::generate(), 96),
+            (IdentityKeys::generate_v0(), 64),
+        ] {
+            let b = k.to_secret_bytes();
+            assert_eq!(b.expose().len(), len);
+            let again = IdentityKeys::from_secret_bytes(b.expose()).unwrap();
+            assert_eq!(again.fingerprint(), k.fingerprint());
+            assert!(IdentityKeys::from_secret_bytes(&b.expose()[1..]).is_err());
+        }
+    }
+
+    #[test]
+    fn v0_documents_are_read_and_versions_cannot_be_confused() {
+        let k = IdentityKeys::generate_v0();
+        let v0 = IdentityDocument::issue(&k, "Ana", 1).unwrap();
+        assert_eq!(v0.format, IDENTITY_FORMAT_V0);
+        assert!(v0.verify().unwrap().xwing_public.is_none());
+        assert!(!serde_json::to_string(&v0).unwrap().contains("xwing"));
+
+        let v1 = IdentityDocument::issue(&IdentityKeys::generate(), "Ana", 1).unwrap();
+        assert!(v1.verify().unwrap().xwing_public.is_some());
+        // Quitar la clave X-Wing, cambiar el formato o ambas cosas.
+        let mut d = v1.clone();
+        d.xwing_public = None;
+        assert!(d.verify().is_err());
+        d.format = IDENTITY_FORMAT_V0.into();
+        assert!(d.verify().is_err());
+        let mut d = v1.clone();
+        d.format = IDENTITY_FORMAT_V0.into();
+        assert!(d.verify().is_err());
+        // Añadirla a una v0, o sustituirla por otra válida.
+        let mut d = v0;
+        d.xwing_public = v1.xwing_public.clone();
+        assert!(d.verify().is_err());
+        d.format = IDENTITY_FORMAT.into();
+        assert!(d.verify().is_err());
+        let mut d = v1.clone();
+        let other = IdentityKeys::generate().xwing.unwrap().public_key();
+        d.xwing_public = Some(hex::encode(other));
+        assert!(d.verify().is_err());
     }
 
     #[test]

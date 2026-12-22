@@ -291,6 +291,61 @@ fn recipient_count_can_be_hidden() {
 }
 
 #[test]
+fn post_quantum_containers_end_to_end() {
+    let (mut alice, bob, _, _) = exchange();
+    let p = alice.file("futuro.txt");
+    fs::write(&p, b"secreto a largo plazo").unwrap();
+    let hybrid = |sign_as| EncryptChoices {
+        sign_as,
+        hybrid: true,
+        ..EncryptChoices::default()
+    };
+    let ct = alice.file("futuro.crp");
+    let r = alice
+        .c
+        .encrypt_file_with(
+            &credential(alice.cred),
+            &p,
+            &ct,
+            &["Bob".into()],
+            hybrid(Some("Alice")),
+        )
+        .unwrap();
+    assert!(r.hybrid);
+    assert_eq!(Crypton::inspect_file(&ct, None).unwrap().info.suite, 2);
+    let v = bob.c.verify_file(&credential(BOB_CRED), &ct).unwrap();
+    assert!(v.signature.is_trusted(), "{:?}", v.signature);
+    assert_eq!(
+        bob.decrypt(&ct, &bob.file("futuro.txt")).unwrap(),
+        b"secreto a largo plazo"
+    );
+
+    // Un contacto anterior (v0) recibe contenedores clásicos, pero no se
+    // degrada en silencio la protección pedida.
+    let old = crypton_identity::IdentityKeys::generate_v0();
+    let doc = crypton_identity::IdentityDocument::issue(&old, "Carol", 1).unwrap();
+    let id = alice
+        .c
+        .import_contact(
+            &credential(alice.cred),
+            &serde_json::to_string(&doc).unwrap(),
+        )
+        .unwrap();
+    assert!(!id.hybrid);
+    let ct = alice.file("mezcla.crp");
+    let to = ["Bob".to_owned(), "Carol".to_owned()];
+    match alice
+        .c
+        .encrypt_file_with(&credential(alice.cred), &p, &ct, &to, hybrid(None))
+    {
+        Err(Error::Policy(m)) => assert!(m.contains("Carol") && !m.contains("Bob"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!ct.exists());
+    alice.encrypt(&p, &ct, &["Bob", "Carol"]).unwrap();
+}
+
+#[test]
 fn st13_revoked_identity_cannot_operate() {
     let (alice, mut bob, ct, _) = exchange();
     let mut alice = alice;

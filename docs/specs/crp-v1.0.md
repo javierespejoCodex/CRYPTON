@@ -8,11 +8,14 @@ significa siempre lo que dice este documento.
 Implementación de referencia: `crates/crypton-format`. Enteros en *big-endian*. `‖` es
 concatenación y `0¹²`, doce bytes a cero.
 
-## 1. Suite 0x0001
+## 1. Suites
+
+El contenedor usa una de estas dos. Solo cambia la encapsulación por destinatario.
 
 | Función | Primitiva |
 |---|---|
-| Encapsulación por destinatario | X25519 efímero-estático (RFC 7748) |
+| Encapsulación, suite `0x0001` (clásica) | X25519 efímero-estático (RFC 7748) |
+| Encapsulación, suite `0x0002` (híbrida, **experimental**) | X-Wing: X25519 + ML-KEM-768 ([borrador 11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)) |
 | Derivación | HKDF-SHA-256 (RFC 5869) |
 | Cifrado autenticado | ChaCha20-Poly1305 (RFC 8439), nonce de 12 B, etiqueta de 16 B |
 | Autenticación de cabecera | HMAC-SHA-256 |
@@ -24,7 +27,7 @@ concatenación y `0¹²`, doce bytes a cero.
 |---|---|
 | 4 | Identificador `CRPT` |
 | 2 | Versión: `01 00` |
-| 2 | Suite: `0x0001` |
+| 2 | Suite: `0x0001` o `0x0002` |
 | 2 | Flags: reservados, todos los bits a 0 |
 | 4 | Longitud total de la cabecera `L`, HMAC incluido |
 | 2 | Número de entradas de destinatario `n` (1…64) |
@@ -37,7 +40,8 @@ concatenación y `0¹²`, doce bytes a cero.
 | … | Bloques cifrados (§ 6) |
 | 80 | Firma cifrada, solo si está la extensión `0x8001` (§ 7) |
 
-Con entradas X25519 y sin extensiones desconocidas, `L = 70 + 84·n`, más 84 si va firmado.
+Con entradas X25519 y sin extensiones desconocidas, `L = 70 + 84·n`; con entradas X-Wing,
+`L = 70 + 1172·n`. Si va firmado, 84 más con una identidad v0 y 116 más con una v1.
 
 ## 3. Entradas de destinatario
 
@@ -46,19 +50,20 @@ Con entradas X25519 y sin extensiones desconocidas, `L = 70 + 84·n`, más 84 si
 | Tipo | Longitud | Datos |
 |---|---|---|
 | `0x0001` X25519 | 80 | clave pública efímera (32) ‖ CEK envuelta (32 + etiqueta 16) |
-| `0x0002` X-Wing | 1168 | Solo en la suite `0x0002` ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)), aún sin implementar |
+| `0x0002` X-Wing | 1168 | cifrado X-Wing (1120) ‖ CEK envuelta (32 + etiqueta 16) |
 
 * **Son anónimas:** no llevan ninguna referencia al destinatario.
-* **No se mezclan suites:** una entrada `0x0002` en un contenedor de la suite `0x0001` es un error.
+* **No se mezclan suites:** el tipo `0x0001` solo vale en la suite `0x0001`, y el `0x0002`, en la
+  `0x0002`. Encontrar el de la otra es un error ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)).
 * Cualquier otro tipo desconocido **se salta** al buscar la CEK, pero el HMAC lo cubre.
-* Un tipo `0x0001` con otra longitud es un error.
+* Un tipo `0x0001` o `0x0002` con otra longitud es un error.
 * El escritor **baraja** las entradas con el generador aleatorio del sistema, para que la
   posición no diga nada.
 
 **Relleno opcional.** Para no revelar cuántos destinatarios hay, el escritor puede añadir entradas
 falsas hasta la siguiente potencia de dos, con un mínimo de 4 (4, 8, 16, 32 o 64). Una entrada
 falsa se construye igual que una real, envolviendo 32 bytes aleatorios para una clave X25519
-recién generada que se descarta. No se rellena con bytes al azar: no toda cadena de 32 bytes es
+(o X-Wing, en la suite `0x0002`) recién generada que se descarta. No se rellena con bytes al azar: no toda cadena de 32 bytes es
 una clave pública X25519 posible, y eso permitiría distinguirlas.
 
 ## 4. Extensiones
@@ -71,11 +76,12 @@ de escribirlas y no puede haber repetidas.
 
 | Tipo | Longitud | Contenido |
 |---|---|---|
-| `0x8001` | 80 | Remitente cifrado (§ 7). Implica la firma al final del contenedor |
+| `0x8001` | 80 o 112 | Remitente cifrado (§ 7). Implica la firma al final del contenedor |
 
 ## 5. Claves
 
-Las etiquetas llevan la suite, no la versión del formato. `P = "CRYPTON/CRP/suite-0001/"`.
+Las etiquetas llevan la suite, no la versión del formato. `P = "CRYPTON/CRP/suite-0001/"`
+o `P = "CRYPTON/CRP/suite-0002/"`.
 
 ```
 CEK         = 32 bytes aleatorios, únicos por contenedor
@@ -84,12 +90,21 @@ K_bloques   = HKDF(ikm = CEK, sal = sal, info = P ‖ "blocks")
 K_rem       = HKDF(ikm = CEK, sal = sal, info = P ‖ "signer")
 K_firma     = HKDF(ikm = CEK, sal = sal, info = P ‖ "trailer")
 
-Por destinatario R, con clave pública pk_R:
+Suite 0x0001, por destinatario R con clave pública X25519 pk_R:
   (e, pk_e) = par X25519 efímero, único por entrada
   ss        = X25519(e, pk_R)                 (se rechaza un resultado todo ceros)
   K_env     = HKDF(ikm = ss, sal = pk_e ‖ pk_R, info = P ‖ "wrap")
   CEK_env   = ChaCha20-Poly1305(K_env, nonce = 0¹², aad = 0x0001 ‖ pk_e, CEK)
+
+Suite 0x0002, por destinatario R con clave pública X-Wing pk_R (1216 B):
+  (ct, ss)  = X-Wing.Encapsular(pk_R)
+  K_env     = HKDF(ikm = ss, sal = SHA-256(ct ‖ pk_R), info = P ‖ "wrap")
+  CEK_env   = ChaCha20-Poly1305(K_env, nonce = 0¹², aad = 0x0002 ‖ ct, CEK)
 ```
+
+En la suite `0x0002` se rechazan las claves públicas ML-KEM no válidas (FIPS 203, § 7.2) y un
+resultado X25519 todo ceros. ML-KEM no avisa si `ct` no era para esa clave: devuelve otro secreto, y
+es la etiqueta de `CEK_env` la que falla.
 
 `K_env`, `K_rem` y `K_firma` cifran un único mensaje cada una, así que el nonce cero es seguro.
 
@@ -107,13 +122,15 @@ c_i     = ChaCha20-Poly1305(K_bloques, nonce_i, aad = HMAC de cabecera, bloque_i
 
 ```
 extensión 0x8001 = ChaCha20-Poly1305(K_rem, nonce = 0¹², aad = vacío,
-                                     pk_X25519_rem (32) ‖ pk_Ed25519_rem (32))
+                                     pk_X25519_rem (32) ‖ pk_Ed25519_rem (32)
+                                     [‖ SHA-256(pk_X-Wing_rem) (32)])
 D                = SHA-256(cabecera completa ‖ c_0 ‖ … ‖ c_último)
 firma cifrada    = ChaCha20-Poly1305(K_firma, nonce = 0¹², aad = HMAC de cabecera,
                                      Ed25519(sk_rem, P ‖ "signature" ‖ D))
 ```
 
-La huella del firmante se calcula con esas dos claves, igual que la de cualquier identidad. La
+El tercer valor está solo si firma una identidad v1 (extensión de 112 B); con una v0 son 80 B. La
+huella del firmante se calcula con esos valores, igual que la de cualquier identidad (ADR-0017). La
 aplicación decide la confianza: conocido y activo, revocado o desconocido.
 
 ## 8. Reglas del lector
@@ -163,7 +180,10 @@ Límites:
 * No hay secreto hacia adelante (*forward secrecy*) respecto a la clave del destinatario, ni sello
   de tiempo, ni no repudio ante terceros.
 * La suite `0x0001` no resiste a un ordenador cuántico: quien copie hoy un contenedor podría
-  descifrarlo en el futuro. CRP 1.0 no se congela sin la suite híbrida (ADR-0017).
+  descifrarlo en el futuro. La `0x0002` protege frente a eso mientras resista una de sus dos partes,
+  X25519 o ML-KEM-768, pero es experimental: borrador del IETF y biblioteca sin auditar.
+* Las firmas son clásicas (Ed25519) en las dos suites.
+* La longitud de la extensión `0x8001` revela si firma una identidad v0 o v1.
 
 ## 10. Compatibilidad
 
@@ -173,7 +193,14 @@ Límites:
 * Una extensión opcional o un tipo de entrada nuevos no cambian la versión. Una suite nueva se
   añade al registro. La versión mayor solo cambia si cambia la estructura de § 2.
 
-Vector fijo: `crates/crypton-format/tests/vectors/crp-v1.0-signed.crp` (10 618 B, SHA-256
-`298c64ef2bbefbe3d79fb6226c3ec72ec8305800e0095b3b0f0877fdf6b77eef`): firmado, un destinatario
-real y tres entradas falsas, tres bloques de 4 KiB. Las claves de prueba y el contenido esperado
-están en `crates/crypton-format/tests/interop.rs`. No se regenera nunca.
+Vectores fijos:
+
+* **Suite `0x0002`:** `crates/crypton-format/tests/vectors/crp-v1.0-hybrid-signed.crp` (15 002 B,
+  SHA-256 `49a6e90edea8d6db903ed6a579132373670562b3ffd69ed2c9793f81560ceaf3`): firmado por una
+  identidad v1, un destinatario real y tres entradas falsas, tres bloques de 4 KiB.
+* **Suite `0x0001`:** `crates/crypton-format/tests/vectors/crp-v1.0-signed.crp` (10 618 B, SHA-256
+  `298c64ef2bbefbe3d79fb6226c3ec72ec8305800e0095b3b0f0877fdf6b77eef`): firmado, un destinatario
+  real y tres entradas falsas, tres bloques de 4 KiB.
+
+Las claves de prueba y el contenido esperado están en `crates/crypton-format/tests/interop.rs`. No se
+regeneran nunca.

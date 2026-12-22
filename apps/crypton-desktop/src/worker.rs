@@ -81,6 +81,7 @@ pub enum Job {
         sign_as: Option<Fingerprint>,
         overwrite: bool,
         hide_recipient_count: bool,
+        hybrid: bool,
     },
     /// Varios archivos, cada uno en su propio contenedor (entrada, salida).
     EncryptMany {
@@ -90,6 +91,7 @@ pub enum Job {
         sign_as: Option<Fingerprint>,
         overwrite: bool,
         hide_recipient_count: bool,
+        hybrid: bool,
     },
     Decrypt {
         credential: Credential,
@@ -653,6 +655,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             sign_as,
             overwrite,
             hide_recipient_count,
+            hybrid,
         } => {
             let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
             let signer = sign_as.map(|f| f.to_hex());
@@ -665,6 +668,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                     sign_as: signer.as_deref(),
                     overwrite,
                     hide_recipient_count,
+                    hybrid,
                 },
             )
             .map(Outcome::Encrypted)
@@ -676,6 +680,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             sign_as,
             overwrite,
             hide_recipient_count,
+            hybrid,
         } => {
             let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
             let signer = sign_as.map(|f| f.to_hex());
@@ -695,6 +700,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                         sign_as: signer.as_deref(),
                         overwrite,
                         hide_recipient_count,
+                        hybrid,
                     },
                 ) {
                     Ok(r) => batch.reports.push(r),
@@ -832,6 +838,7 @@ mod tests {
                 sign_as: Some(me),
                 overwrite: false,
                 hide_recipient_count: false,
+                hybrid: false,
             },
         );
         assert!(
@@ -1172,6 +1179,7 @@ mod tests {
                 sign_as: None,
                 overwrite: false,
                 hide_recipient_count: false,
+                hybrid: false,
             },
             || {},
         );
@@ -1230,6 +1238,7 @@ mod tests {
                 sign_as: None,
                 overwrite: false,
                 hide_recipient_count: false,
+                hybrid: false,
             },
         );
         let Ok(Outcome::EncryptedMany(b)) = d.result else {
@@ -1251,6 +1260,7 @@ mod tests {
                 sign_as: None,
                 overwrite: true,
                 hide_recipient_count: false,
+                hybrid: false,
             },
         );
         let Ok(Outcome::EncryptedMany(b)) = d.result else {

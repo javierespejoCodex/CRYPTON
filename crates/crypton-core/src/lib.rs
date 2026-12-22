@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crypton_auth::{LockoutPolicy, Operation};
-use crypton_format::{DecryptionKey, EncryptOptions, RecipientKey, Signer, SignerPublic};
+use crypton_format::{
+    DecryptionKey, EncryptOptions, RecipientKey, Signer, SignerPublic, WriteFormat,
+};
 use crypton_identity::{
     fingerprint_of, IdentityDocument, IdentityKeys, RevocationList, RevocationRecord,
 };
@@ -46,6 +48,9 @@ pub struct IdentitySummary {
     pub predecessor: Option<Fingerprint>,
     /// Quién la revocó, si no fue su titular con un registro firmado.
     pub revoked_by: Option<RevokedBy>,
+    /// Tiene clave X-Wing: puede recibir contenedores con protección
+    /// post-cuántica (ADR-0017). Las identidades v0 la obtienen al rotarse.
+    pub hybrid: bool,
 }
 
 /// Cuenta local (sin material secreto).
@@ -199,6 +204,9 @@ pub struct EncryptChoices<'a> {
     pub overwrite: bool,
     /// Añade destinatarios falsos para no revelar cuántos hay.
     pub hide_recipient_count: bool,
+    /// Suite híbrida post-cuántica, experimental (D-02). Si a algún
+    /// destinatario le falta la clave, se rechaza: nunca se degrada en silencio.
+    pub hybrid: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -212,6 +220,8 @@ pub struct EncryptReport {
     pub plaintext_len: u64,
     pub container_len: u64,
     pub blocks: u64,
+    /// Se cifró con la suite híbrida post-cuántica.
+    pub hybrid: bool,
     /// Avisos que no impidieron la operación (p. ej. ST-14).
     pub warnings: Vec<String>,
 }
@@ -681,6 +691,7 @@ impl Crypton {
                     successor: rev.and_then(|r| r.successor().ok().flatten()),
                     predecessor: None,
                     revoked_by: by.cloned(),
+                    hybrid: d.xwing_public.is_some(),
                 })
             })
             .collect();
@@ -911,6 +922,7 @@ impl Crypton {
         Ok(RecipientKey {
             fingerprint: id.fingerprint,
             x25519_public: public.x25519_public,
+            xwing_public: public.xwing_public,
         })
     }
 
@@ -928,6 +940,7 @@ impl Crypton {
             sign_as,
             overwrite,
             hide_recipient_count: false,
+            hybrid: false,
         };
         self.encrypt_file_with(credential, input, output, recipients, choices)
     }
@@ -945,6 +958,7 @@ impl Crypton {
             sign_as,
             overwrite,
             hide_recipient_count,
+            hybrid,
         } = choices;
         if recipients.is_empty() {
             return Err(Error::Policy("indica al menos un destinatario".into()));
@@ -986,6 +1000,17 @@ impl Crypton {
             .iter()
             .map(|i| self.recipient_key(i))
             .collect::<Result<Vec<_>>>()?;
+        let classic: Vec<_> = ids
+            .iter()
+            .filter(|i| !i.hybrid)
+            .map(|i| i.name.as_str())
+            .collect();
+        if hybrid && !classic.is_empty() {
+            return Err(Error::Policy(format!(
+                "sin clave post-cuántica: {}. Hay que rotar esas identidades e importar su documento nuevo, o cifrar sin esa protección",
+                classic.join(", ")
+            )));
+        }
         // ST-14: cifrar a un contacto confía en que no esté revocado.
         let warnings = if ids.iter().any(|i| !i.local) {
             self.revocation_check(true)?
@@ -1006,10 +1031,15 @@ impl Crypton {
                         block_size: self.profile().default_block_size(),
                         signer: signer_keys.as_ref().map(|k| Signer {
                             x25519_public: k.x25519.public_key(),
+                            xwing_digest: k.xwing_digest(),
                             ed25519: &k.ed25519,
                         }),
                         hide_recipient_count,
-                        ..EncryptOptions::default()
+                        format: if hybrid {
+                            WriteFormat::V1Hybrid
+                        } else {
+                            WriteFormat::V1
+                        },
                     },
                 )?;
                 w.flush()?;
@@ -1026,7 +1056,7 @@ impl Crypton {
                     "encrypt",
                     Outcome::Ok,
                     Some(&format!(
-                        "recipients={} blocks={} signed={}",
+                        "recipients={} blocks={} signed={} hybrid={hybrid}",
                         ids.len(),
                         s.blocks,
                         signer_id.is_some()
@@ -1040,6 +1070,7 @@ impl Crypton {
                     plaintext_len: s.plaintext_len,
                     container_len: s.container_len,
                     blocks: s.blocks,
+                    hybrid,
                     warnings,
                 })
             }
@@ -1088,7 +1119,11 @@ impl Crypton {
         match signer {
             None => SignatureStatus::Unsigned,
             Some(sp) => {
-                let fp = fingerprint_of(&sp.x25519_public, &sp.ed25519_public);
+                let fp = fingerprint_of(
+                    &sp.x25519_public,
+                    &sp.ed25519_public,
+                    sp.xwing_digest.as_ref(),
+                );
                 match self.identities().into_iter().find(|i| i.fingerprint == fp) {
                     Some(i) => SignatureStatus::Known(i),
                     None => SignatureStatus::Unknown(fp),
@@ -1109,6 +1144,7 @@ impl Crypton {
             .map(|k| DecryptionKey {
                 fingerprint: k.fingerprint(),
                 secret: &k.x25519,
+                xwing: k.xwing.as_ref(),
             })
             .collect();
         let reader = self.progress_reader(input)?;

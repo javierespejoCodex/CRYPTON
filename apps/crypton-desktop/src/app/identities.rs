@@ -142,6 +142,14 @@ impl CryptonApp {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&id.name).strong().color(theme::NAVY));
                         ui.label(trust_text(&id.trust));
+                        if !id.hybrid && id.trust.is_active() {
+                            ui.label(
+                                RichText::new(tr("sin clave post-cuántica"))
+                                    .small()
+                                    .color(theme::MUTED),
+                            )
+                            .on_hover_text(tr("Identidad anterior a la protección post-cuántica. Funciona igual; al rotarla obtiene la clave nueva."));
+                        }
                         if logic::has_namesake(&self.identities, id) {
                             ui.label(
                                 RichText::new(tr("⚠ nombre repetido"))

@@ -22,9 +22,13 @@
   contactos a partir de 30, en todos los perfiles. Sustituye a la antigüedad máxima y a la acción
   «avisar o rechazar»: `crypton revocation policy` usa ahora `--warn-days` y `--block-days` en lugar
   de `--max-age-days` y `--on-stale`. Descifrar lo propio nunca se bloquea, pero avisa.
-- **Decisiones registradas:** suite híbrida post-cuántica con X-Wing antes de congelar CRP 1.0 (D-02,
-  ADR-0017, sin implementar); límite para decidir el papel del token (D-03); HPKE como punto de
-  partida para la etapa 3 (D-05). El lector ya rechaza mezclar entradas clásicas e híbridas.
+- **Identidades v1, con huella nueva** (ADR-0017). Las identidades nuevas añaden una clave X-Wing y su
+  huella cubre las tres claves. Las anteriores siguen funcionando y pasan a v1 al rotarlas; los
+  contactos deben importar el documento nuevo. **Una versión anterior no lee un almacén con
+  identidades v1.**
+- Rust mínimo para compilar: 1.89 (antes 1.80).
+- **Decisiones registradas:** límite para decidir el papel del token (D-03); HPKE como punto de
+  partida para la etapa 3 (D-05).
 - **Formato CRP 1.0** (ADR-0016, `docs/specs/crp-v1.0.md`), candidato hasta su revisión externa. Es
   el que se escribe ahora; los contenedores 0.1 y 0.2 se siguen abriendo. **Una instalación anterior
   no abre los contenedores nuevos: hay que actualizarla.**
@@ -38,6 +42,9 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Protección post-cuántica, experimental** (D-02, ADR-0017): suite CRP `0x0002` con X-Wing
+  (X25519 + ML-KEM-768). Se pide con `--post-quantum` o con la casilla «Protección post-cuántica». Si
+  a un destinatario le falta la clave, no se cifra; nunca se pasa a la suite clásica en silencio.
 - **Ocultar cuántos destinatarios hay**: casilla en la revisión de *Cifrar* y
   `crypton encrypt --hide-recipient-count`; añade destinatarios falsos hasta 4, 8, 16, 32 o 64.
 - **Interfaz en inglés**: Configuración › Preferencias permite elegir español o inglés; el

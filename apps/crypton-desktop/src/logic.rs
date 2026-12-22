@@ -417,6 +417,7 @@ mod tests {
             successor: None,
             predecessor: None,
             revoked_by: None,
+            hybrid: true,
         }
     }
 

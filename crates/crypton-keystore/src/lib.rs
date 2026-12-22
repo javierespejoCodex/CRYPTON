@@ -1949,7 +1949,7 @@ mod tests {
         let params = Profile::Minimal.argon2();
         let salt = [7u8; 16];
         let kek = kdf::argon2id(c.as_bytes(), &salt, &params).unwrap();
-        let keys = IdentityKeys::generate();
+        let keys = IdentityKeys::generate_v0();
         let fp = keys.fingerprint();
         let doc = IdentityDocument::issue(&keys, "Ana", 1).unwrap();
         let v0 = serde_json::json!({
@@ -2283,6 +2283,36 @@ mod tests {
         assert!(validate_account_name("").is_err());
         assert!(validate_account_name("ana lópez").is_err());
         assert!(validate_account_name(&"a".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn rotating_a_v0_identity_gives_a_hybrid_successor() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("credencial-1");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let access = ks.unlock_account("admin", &c).unwrap();
+        let u = access.keys().unwrap();
+        // Sustituye la identidad recién creada por una v0 sellada igual.
+        ks.create_identity(u, "Ana", 1).unwrap();
+        let old = IdentityKeys::generate_v0();
+        let old_fp = old.fingerprint();
+        let mut file = ks.file.clone();
+        file.identities[0].document = IdentityDocument::issue(&old, "Ana", 1).unwrap();
+        file.identities[0].sealed_keys = seal(
+            u.kek.expose(),
+            &identity_aad(&old_fp),
+            old.to_secret_bytes().expose(),
+        )
+        .unwrap();
+        ks.commit_file(file).unwrap();
+
+        let mut ks = Keystore::open(d.path()).unwrap();
+        assert!(ks.identity_keys(u, &old_fp).unwrap().xwing.is_none());
+        let (new, record) = ks.rotate_identity(u, &old_fp, "Ana", 2).unwrap();
+        assert!(new.xwing_public.is_some());
+        assert_eq!(record.successor().unwrap(), Some(new.fingerprint()));
+        // La antigua sigue descifrando lo suyo.
+        assert!(ks.identity_keys(u, &old_fp).is_ok());
     }
 
     #[test]

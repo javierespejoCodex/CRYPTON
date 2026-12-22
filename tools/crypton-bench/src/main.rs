@@ -167,10 +167,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rk = [RecipientKey {
         fingerprint: bob.fp,
         x25519_public: bob.x.public_key(),
+        xwing_public: None,
     }];
     let dk = [DecryptionKey {
         fingerprint: bob.fp,
         secret: &bob.x,
+        xwing: None,
     }];
     println!("## 2. Cifrado y descifrado en memoria (coste criptográfico, D-10)");
     println!();
@@ -188,6 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 block_size: bs,
                 signer: signed.then(|| Signer {
                     x25519_public: alice.x.public_key(),
+                    xwing_digest: None,
                     ed25519: &alice.ed,
                 }),
                 ..EncryptOptions::default()
@@ -233,6 +236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     block_size: bs,
                     signer: signed.then(|| Signer {
                         x25519_public: alice.x.public_key(),
+                        xwing_digest: None,
                         ed25519: &alice.ed,
                     }),
                     ..EncryptOptions::default()

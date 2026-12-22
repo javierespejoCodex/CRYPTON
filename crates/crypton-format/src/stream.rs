@@ -6,13 +6,17 @@ use crypton_crypto::aead::{self, AeadKey, NONCE_LEN, TAG_LEN};
 use crypton_crypto::ed25519::{self, Ed25519Secret};
 use crypton_crypto::hash::Sha256Stream;
 use crypton_crypto::x25519::X25519Secret;
-use crypton_crypto::{hash, kdf, rng, suite_name};
+use crypton_crypto::xwing::{self, XWingSecret};
+use crypton_crypto::{
+    hash, kdf, rng, suite_name, SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 as SUITE_1,
+    SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305 as SUITE_2,
+};
 use crypton_types::{Error, Fingerprint, Result, Secret};
 use zeroize::Zeroize;
 
 use crate::header::{
-    Header, RecipientEntry, ENTRY_X25519, MAX_BLOCK_SIZE, MAX_RECIPIENTS, MIN_BLOCK_SIZE,
-    MIN_BLOCK_SIZE_V0, TRAILER_LEN, VERSION, VERSION_V0,
+    Header, RecipientEntry, ENTRY_X25519, ENTRY_XWING, MAX_BLOCK_SIZE, MAX_RECIPIENTS,
+    MIN_BLOCK_SIZE, MIN_BLOCK_SIZE_V0, TRAILER_LEN, VERSION, VERSION_V0,
 };
 use crate::io::{ChunkReader, DigestWriter, TailReader};
 
@@ -36,6 +40,15 @@ const LABELS_SUITE_1: Labels = Labels {
     signature: b"CRYPTON/CRP/suite-0001/signature",
 };
 
+const LABELS_SUITE_2: Labels = Labels {
+    wrap: b"CRYPTON/CRP/suite-0002/wrap",
+    header: b"CRYPTON/CRP/suite-0002/header",
+    blocks: b"CRYPTON/CRP/suite-0002/blocks",
+    signer: b"CRYPTON/CRP/suite-0002/signer",
+    trailer: b"CRYPTON/CRP/suite-0002/trailer",
+    signature: b"CRYPTON/CRP/suite-0002/signature",
+};
+
 const LABELS_V0: Labels = Labels {
     wrap: b"CRYPTON/CRP/v0.1/wrap",
     header: b"CRYPTON/CRP/v0.1/header",
@@ -49,10 +62,12 @@ const LABELS_V0: Labels = Labels {
 const MIN_PADDED_ENTRIES: usize = 4;
 
 /// Clave pública de un destinatario.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipientKey {
     pub fingerprint: Fingerprint,
     pub x25519_public: [u8; 32],
+    /// Necesaria para la suite híbrida; las identidades v0 no la tienen.
+    pub xwing_public: Option<Box<[u8; xwing::PUBLIC_LEN]>>,
 }
 
 /// Clave privada con la que se intenta abrir un contenedor.
@@ -60,6 +75,8 @@ pub struct RecipientKey {
 pub struct DecryptionKey<'a> {
     pub fingerprint: Fingerprint,
     pub secret: &'a X25519Secret,
+    /// Clave de la suite híbrida, si la identidad la tiene.
+    pub xwing: Option<&'a XWingSecret>,
 }
 
 /// Claves del remitente para firmar un contenedor (CU-02).
@@ -68,6 +85,8 @@ pub struct Signer<'a> {
     /// Clave pública X25519 de la identidad firmante (necesaria para que el
     /// destinatario calcule su huella).
     pub x25519_public: [u8; 32],
+    /// SHA-256 de su clave pública X-Wing, que también cubre la huella.
+    pub xwing_digest: Option<[u8; 32]>,
     pub ed25519: &'a Ed25519Secret,
 }
 
@@ -76,6 +95,8 @@ pub struct Signer<'a> {
 pub struct SignerPublic {
     pub x25519_public: [u8; 32],
     pub ed25519_public: [u8; 32],
+    /// SHA-256 de su clave X-Wing; `None` si es una identidad v0.
+    pub xwing_digest: Option<[u8; 32]>,
 }
 
 /// Formato en el que se escribe un contenedor.
@@ -83,6 +104,8 @@ pub struct SignerPublic {
 pub enum WriteFormat {
     #[default]
     V1,
+    /// CRP 1.0 con la suite híbrida `0x0002` (X-Wing). Experimental.
+    V1Hybrid,
     /// CRP 0.1/0.2. Solo para las pruebas de compatibilidad: revela a quién va
     /// dirigido el contenedor.
     LegacyV0,
@@ -230,12 +253,47 @@ fn wrap_cek(
     })
 }
 
+/// Encapsula la CEK con X-Wing (suite híbrida). La clave de envoltura es única
+/// por entrada, como en [`wrap_cek`].
+fn wrap_cek_hybrid(cek: &[u8; 32], recipient: &[u8; xwing::PUBLIC_LEN]) -> Result<RecipientEntry> {
+    let (ciphertext, shared) = xwing::encapsulate(recipient)?;
+    let key = hybrid_wrap_key(shared.expose(), &ciphertext, recipient);
+    let wrapped_cek = aead::seal(
+        key.expose(),
+        &[0u8; NONCE_LEN],
+        &hybrid_wrap_aad(&ciphertext),
+        cek,
+    )?
+    .try_into()
+    .map_err(|_| Error::Crypto("longitud de CEK envuelta"))?;
+    Ok(RecipientEntry::Hybrid {
+        ciphertext: Box::new(ciphertext),
+        wrapped_cek,
+    })
+}
+
+fn hybrid_wrap_key(
+    shared: &[u8; 32],
+    ciphertext: &[u8; xwing::CIPHERTEXT_LEN],
+    recipient: &[u8; xwing::PUBLIC_LEN],
+) -> Secret<[u8; 32]> {
+    let salt = hash::sha256_parts(&[ciphertext, recipient]);
+    kdf::hkdf_sha256(shared, &salt, LABELS_SUITE_2.wrap)
+}
+
+fn hybrid_wrap_aad(ciphertext: &[u8; xwing::CIPHERTEXT_LEN]) -> Vec<u8> {
+    [&ENTRY_XWING.to_be_bytes()[..], ciphertext].concat()
+}
+
 /// Entrada falsa: se construye igual que una real, pero con una clave
 /// aleatoria para un destinatario que se descarta. Rellenar con bytes al azar
 /// se podría distinguir, porque no toda cadena de 32 B es una clave X25519.
-fn decoy_entry() -> Result<RecipientEntry> {
-    let nobody = X25519Secret::generate().public_key();
+fn decoy_entry(hybrid: bool) -> Result<RecipientEntry> {
     let random = Secret::new(rng::random_array::<32>()?);
+    if hybrid {
+        return wrap_cek_hybrid(random.expose(), &XWingSecret::generate().public_key());
+    }
+    let nobody = X25519Secret::generate().public_key();
     wrap_cek(random.expose(), &nobody, None)
 }
 
@@ -267,18 +325,27 @@ fn unwrap_cek(e: &RecipientEntry, key: &DecryptionKey<'_>) -> Option<Secret<[u8;
             }
             (Some(key_ref), ephemeral_public, wrapped_cek, &LABELS_V0)
         }
+        RecipientEntry::Hybrid {
+            ciphertext,
+            wrapped_cek,
+        } => {
+            // ML-KEM no avisa si el cifrado no era para esta clave: lo dice la
+            // etiqueta de la CEK envuelta.
+            let sk = key.xwing?;
+            let shared = sk.decapsulate(ciphertext).ok()?;
+            let wk = hybrid_wrap_key(shared.expose(), ciphertext, &sk.public_key());
+            return open_cek(&wk, &hybrid_wrap_aad(ciphertext), wrapped_cek);
+        }
         RecipientEntry::Unknown { .. } => return None,
     };
     let own_pub = key.secret.public_key();
     let shared = key.secret.agree(ephemeral).ok()?;
     let wk = wrap_key(shared.expose(), ephemeral, &own_pub, labels.wrap);
-    let mut pt = aead::open(
-        wk.expose(),
-        &[0u8; NONCE_LEN],
-        &wrap_aad(key_ref, ephemeral),
-        wrapped,
-    )
-    .ok()?;
+    open_cek(&wk, &wrap_aad(key_ref, ephemeral), wrapped)
+}
+
+fn open_cek(key: &Secret<[u8; 32]>, aad: &[u8], wrapped: &[u8; 48]) -> Option<Secret<[u8; 32]>> {
+    let mut pt = aead::open(key.expose(), &[0u8; NONCE_LEN], aad, wrapped).ok()?;
     let cek = Secret::new(<[u8; 32]>::try_from(pt.as_slice()).ok()?);
     pt.zeroize();
     Some(cek)
@@ -308,11 +375,17 @@ pub fn encrypt<R: Read, W: Write>(
         }
     }
     let legacy = opts.format == WriteFormat::LegacyV0;
-    let (version, min_block, labels) = if legacy {
-        (VERSION_V0, MIN_BLOCK_SIZE_V0, &LABELS_V0)
-    } else {
-        (VERSION, MIN_BLOCK_SIZE, &LABELS_SUITE_1)
+    let hybrid = opts.format == WriteFormat::V1Hybrid;
+    let (version, suite, min_block, labels) = match opts.format {
+        WriteFormat::V1 => (VERSION, SUITE_1, MIN_BLOCK_SIZE, &LABELS_SUITE_1),
+        WriteFormat::V1Hybrid => (VERSION, SUITE_2, MIN_BLOCK_SIZE, &LABELS_SUITE_2),
+        WriteFormat::LegacyV0 => (VERSION_V0, SUITE_1, MIN_BLOCK_SIZE_V0, &LABELS_V0),
     };
+    if legacy && opts.signer.is_some_and(|s| s.xwing_digest.is_some()) {
+        return Err(Error::Policy(
+            "CRP 0.2 no admite firmantes con clave X-Wing".into(),
+        ));
+    }
     if !(min_block..=MAX_BLOCK_SIZE).contains(&opts.block_size) {
         return Err(Error::Policy("tamaño de bloque fuera de política".into()));
     }
@@ -322,6 +395,16 @@ pub fn encrypt<R: Read, W: Write>(
     let mut entries = recipients
         .iter()
         .map(|r| {
+            if hybrid {
+                // Nunca se degrada a la suite clásica: todos o ninguno.
+                let pk = r.xwing_public.as_deref().ok_or_else(|| {
+                    Error::Policy(format!(
+                        "el destinatario {} no tiene clave post-cuántica",
+                        r.fingerprint.display_short()
+                    ))
+                })?;
+                return wrap_cek_hybrid(cek.expose(), pk);
+            }
             wrap_cek(
                 cek.expose(),
                 &r.x25519_public,
@@ -333,25 +416,21 @@ pub fn encrypt<R: Read, W: Write>(
         if opts.hide_recipient_count {
             let target = entries.len().next_power_of_two().max(MIN_PADDED_ENTRIES);
             while entries.len() < target {
-                entries.push(decoy_entry()?);
+                entries.push(decoy_entry(hybrid)?);
             }
         }
         shuffle(&mut entries)?;
     }
 
-    let mut header = Header::new(version, entries, salt, opts.block_size);
+    let mut header = Header::new(version, suite, entries, salt, opts.block_size);
     let keys = derive_keys(cek.expose(), &salt, labels);
     if let Some(sg) = &opts.signer {
-        let mut pk = [0u8; 64];
-        pk[..32].copy_from_slice(&sg.x25519_public);
-        pk[32..].copy_from_slice(&sg.ed25519.public_key());
+        let mut pk = [sg.x25519_public, sg.ed25519.public_key()].concat();
+        if let Some(d) = &sg.xwing_digest {
+            pk.extend_from_slice(d);
+        }
         let key = kdf::hkdf_sha256(cek.expose(), &salt, labels.signer);
-        let sealed = aead::seal(key.expose(), &[0u8; NONCE_LEN], &[], &pk)?;
-        header.set_signer_box(
-            sealed
-                .try_into()
-                .map_err(|_| Error::Crypto("longitud del remitente cifrado"))?,
-        );
+        header.set_signer_box(aead::seal(key.expose(), &[0u8; NONCE_LEN], &[], &pk)?);
     }
     header.mac = hash::hmac_sha256(keys.header.expose(), &header.authenticated_bytes());
 
@@ -410,10 +489,10 @@ pub fn decrypt<R: Read, W: Write>(
     keys: &[DecryptionKey<'_>],
 ) -> Result<DecryptSummary> {
     let header = Header::read_from(&mut input)?;
-    let labels = if header.is_v0() {
-        &LABELS_V0
-    } else {
-        &LABELS_SUITE_1
+    let labels = match (header.is_v0(), header.suite) {
+        (true, _) => &LABELS_V0,
+        (false, SUITE_2) => &LABELS_SUITE_2,
+        (false, _) => &LABELS_SUITE_1,
     };
 
     // Las entradas de CRP 1.0 no dicen para quién son: se prueba cada una con
@@ -441,9 +520,12 @@ pub fn decrypt<R: Read, W: Write>(
         Some(sb) => {
             let key = kdf::hkdf_sha256(cek.expose(), &header.salt, labels.signer);
             let mut pk = aead::open(key.expose(), &[0u8; NONCE_LEN], &[], sb)?;
+            // 64 o 96 B: la cabecera ya comprobó la longitud del cifrado.
+            let part = |i: usize| -> Option<[u8; 32]> { pk.get(i..i + 32)?.try_into().ok() };
             let parsed = SignerPublic {
-                x25519_public: pk[..32].try_into().map_err(|_| Error::IntegrityFailure)?,
-                ed25519_public: pk[32..64].try_into().map_err(|_| Error::IntegrityFailure)?,
+                x25519_public: part(0).ok_or(Error::IntegrityFailure)?,
+                ed25519_public: part(32).ok_or(Error::IntegrityFailure)?,
+                xwing_digest: part(64),
             };
             pk.zeroize();
             Some(parsed)
@@ -560,7 +642,7 @@ mod tests {
             },
             wrap_cek(&cek, &sk.public_key(), None).unwrap(),
         ];
-        let mut h = Header::new(VERSION, entries, salt, MIN_BLOCK_SIZE);
+        let mut h = Header::new(VERSION, SUITE_1, entries, salt, MIN_BLOCK_SIZE);
         h.extensions.push(Extension {
             kind: if critical { 0x8abc } else { 0x0abc },
             value: b"futuro".to_vec(),
@@ -580,6 +662,7 @@ mod tests {
         let key = DecryptionKey {
             fingerprint: fp,
             secret: sk,
+            xwing: None,
         };
         decrypt(ct, &mut out, &[key]).map(|_| out)
     }
@@ -612,7 +695,7 @@ mod tests {
         let fp = Fingerprint::from_bytes([1; 32]);
         let (cek, salt) = ([5u8; 32], [6u8; 16]);
         let entry = wrap_cek(&cek, &sk.public_key(), None).unwrap();
-        let mut h = Header::new(VERSION, vec![entry], salt, MIN_BLOCK_SIZE);
+        let mut h = Header::new(VERSION, SUITE_1, vec![entry], salt, MIN_BLOCK_SIZE);
         let ck = derive_keys(&cek, &salt, &LABELS_SUITE_1);
         h.mac = hash::hmac_sha256(ck.header.expose(), &h.authenticated_bytes());
         let cipher = AeadKey::new(ck.blocks.expose());
@@ -643,6 +726,7 @@ mod tests {
         let key = DecryptionKey {
             fingerprint: Fingerprint::from_bytes([1; 32]),
             secret: &sk,
+            xwing: None,
         };
         assert!(unwrap_cek(&e, &key).is_none());
     }

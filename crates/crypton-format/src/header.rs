@@ -5,7 +5,11 @@
 
 use std::io::Read;
 
-use crypton_crypto::SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 as SUITE_1;
+use crypton_crypto::xwing;
+use crypton_crypto::{
+    SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 as SUITE_1,
+    SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305 as SUITE_2,
+};
 use crypton_types::{Error, Fingerprint, Result};
 
 pub const MAGIC: [u8; 4] = *b"CRPT";
@@ -34,6 +38,10 @@ const TLV_LEN: usize = 4;
 const X25519_DATA_LEN: usize = 32 + 48;
 /// Entrada X25519 de CRP 1.0, con su tipo y longitud.
 pub const ENTRY_LEN: usize = TLV_LEN + X25519_DATA_LEN;
+/// Datos de una entrada X-Wing: cifrado(1120) ‖ CEK envuelta(32 + etiqueta 16).
+const XWING_DATA_LEN: usize = xwing::CIPHERTEXT_LEN + 48;
+/// Entrada X-Wing, con su tipo y longitud.
+pub const ENTRY_XWING_LEN: usize = TLV_LEN + XWING_DATA_LEN;
 /// Entrada de CRP 0.x: referencia(16) ‖ efímera(32) ‖ CEK envuelta(48).
 pub const ENTRY_LEN_V0: usize = Fingerprint::SHORT_LEN + X25519_DATA_LEN;
 /// Máximo de datos de una entrada (cabe una entrada con ML-KEM-768).
@@ -45,14 +53,16 @@ pub(crate) const SALT_LEN: usize = 16;
 pub(crate) const MAC_LEN: usize = 32;
 /// Claves públicas del remitente (X25519 ‖ Ed25519) cifradas: 64 B + etiqueta.
 pub const SIGNER_BOX_LEN: usize = 64 + 16;
+/// Remitente con identidad v1: añade el SHA-256 de su clave X-Wing (32 B).
+pub const SIGNER_BOX_V1_LEN: usize = 96 + 16;
 /// Firma Ed25519 cifrada al final del contenedor: 64 B + etiqueta.
 pub const TRAILER_LEN: usize = 64 + 16;
 
 /// Tipo de entrada: X25519 efímero-estático, sin referencia al destinatario.
 pub const ENTRY_X25519: u16 = 0x0001;
-/// Tipo reservado para la suite híbrida (X-Wing, ADR-0017). No puede aparecer
-/// en un contenedor de la suite `0x0001`: mezclar destinatarios clásicos e
-/// híbridos dejaría la protección en la del más débil.
+/// Tipo de entrada de la suite híbrida `0x0002` (X-Wing, ADR-0017). Cada suite
+/// admite solo su tipo: mezclar destinatarios clásicos e híbridos dejaría la
+/// protección en la del más débil.
 pub const ENTRY_XWING: u16 = 0x0002;
 /// Bit que marca una extensión como crítica: quien no la conozca debe
 /// rechazar el contenedor.
@@ -86,6 +96,11 @@ pub enum RecipientEntry {
         ephemeral_public: [u8; 32],
         wrapped_cek: [u8; 48],
     },
+    /// CRP 1.0, suite híbrida: igual de anónima.
+    Hybrid {
+        ciphertext: Box<[u8; xwing::CIPHERTEXT_LEN]>,
+        wrapped_cek: [u8; 48],
+    },
     /// CRP 0.x: lleva los primeros bytes de la huella del destinatario.
     Referenced {
         key_ref: [u8; Fingerprint::SHORT_LEN],
@@ -114,7 +129,7 @@ pub struct Header {
     pub salt: [u8; SALT_LEN],
     pub block_size: u32,
     /// Remitente cifrado, si el contenedor está firmado.
-    pub signer_box: Option<[u8; SIGNER_BOX_LEN]>,
+    pub signer_box: Option<Vec<u8>>,
     /// Extensiones opcionales desconocidas, en orden creciente de tipo.
     pub extensions: Vec<Extension>,
     pub mac: [u8; MAC_LEN],
@@ -123,13 +138,14 @@ pub struct Header {
 impl Header {
     pub(crate) fn new(
         version: (u8, u8),
+        suite: u16,
         recipients: Vec<RecipientEntry>,
         salt: [u8; 16],
         block_size: u32,
     ) -> Self {
         Self {
             version,
-            suite: SUITE_1,
+            suite,
             flags: 0,
             recipients,
             salt,
@@ -141,7 +157,7 @@ impl Header {
     }
 
     /// Marca la cabecera como firmada.
-    pub(crate) fn set_signer_box(&mut self, signer_box: [u8; SIGNER_BOX_LEN]) {
+    pub(crate) fn set_signer_box(&mut self, signer_box: Vec<u8>) {
         if self.is_v0() {
             self.version = VERSION_V0_SIGNED;
             self.flags |= FLAG_SIGNED;
@@ -167,6 +183,7 @@ impl Header {
             .iter()
             .map(|r| match r {
                 RecipientEntry::Unknown { data, .. } => TLV_LEN + data.len(),
+                RecipientEntry::Hybrid { .. } => ENTRY_XWING_LEN,
                 _ => ENTRY_LEN,
             })
             .sum();
@@ -175,11 +192,7 @@ impl Header {
             .iter()
             .map(|e| TLV_LEN + e.value.len())
             .sum();
-        let signer = if self.is_signed() {
-            TLV_LEN + SIGNER_BOX_LEN
-        } else {
-            0
-        };
+        let signer = self.signer_box.as_ref().map_or(0, |b| TLV_LEN + b.len());
         PREFIX_LEN + entries + SALT_LEN + 4 + 2 + extensions + signer + MAC_LEN
     }
 
@@ -205,6 +218,14 @@ impl Header {
                 } => {
                     put_tlv_head(&mut b, ENTRY_X25519, X25519_DATA_LEN);
                     b.extend_from_slice(ephemeral_public);
+                    b.extend_from_slice(wrapped_cek);
+                }
+                RecipientEntry::Hybrid {
+                    ciphertext,
+                    wrapped_cek,
+                } => {
+                    put_tlv_head(&mut b, ENTRY_XWING, XWING_DATA_LEN);
+                    b.extend_from_slice(&ciphertext[..]);
                     b.extend_from_slice(wrapped_cek);
                 }
                 RecipientEntry::Referenced {
@@ -271,7 +292,7 @@ impl Header {
             });
         }
         let suite = u16::from_be_bytes([prefix[6], prefix[7]]);
-        if suite != SUITE_1 {
+        if suite != SUITE_1 && !(suite == SUITE_2 && version == VERSION) {
             return Err(Error::UnsupportedSuite(suite));
         }
         let flags = u16::from_be_bytes([prefix[8], prefix[9]]);
@@ -316,7 +337,7 @@ impl Header {
                     wrapped_cek: c.array()?,
                 }
             } else {
-                read_entry(&mut c)?
+                read_entry(&mut c, suite)?
             });
         }
         let salt: [u8; SALT_LEN] = c.array()?;
@@ -324,7 +345,7 @@ impl Header {
         let (extensions, signer_box) = if version == VERSION {
             read_extensions(&mut c)?
         } else if version == VERSION_V0_SIGNED {
-            (vec![], Some(c.array()?))
+            (vec![], Some(c.take(SIGNER_BOX_LEN)?.to_vec()))
         } else {
             (vec![], None)
         };
@@ -387,7 +408,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn read_entry(c: &mut Cursor<'_>) -> Result<RecipientEntry> {
+fn read_entry(c: &mut Cursor<'_>, suite: u16) -> Result<RecipientEntry> {
     let kind = c.u16()?;
     let len = c.u16()? as usize;
     if len > MAX_ENTRY_DATA {
@@ -395,21 +416,32 @@ fn read_entry(c: &mut Cursor<'_>) -> Result<RecipientEntry> {
             "entrada de destinatario fuera de política",
         ));
     }
-    if kind == ENTRY_XWING {
+    let (own, own_len) = if suite == SUITE_2 {
+        (ENTRY_XWING, XWING_DATA_LEN)
+    } else {
+        (ENTRY_X25519, X25519_DATA_LEN)
+    };
+    if kind != own && [ENTRY_X25519, ENTRY_XWING].contains(&kind) {
         return Err(Error::Malformed(
             "entrada de destinatario de otra suite criptográfica",
         ));
     }
-    if kind != ENTRY_X25519 {
+    if kind != own {
         return Ok(RecipientEntry::Unknown {
             kind,
             data: c.take(len)?.to_vec(),
         });
     }
-    if len != X25519_DATA_LEN {
+    if len != own_len {
         return Err(Error::Malformed(
             "entrada de destinatario con longitud incorrecta",
         ));
+    }
+    if kind == ENTRY_XWING {
+        return Ok(RecipientEntry::Hybrid {
+            ciphertext: Box::new(c.array()?),
+            wrapped_cek: c.array()?,
+        });
     }
     Ok(RecipientEntry::Anonymous {
         ephemeral_public: c.array()?,
@@ -417,7 +449,7 @@ fn read_entry(c: &mut Cursor<'_>) -> Result<RecipientEntry> {
     })
 }
 
-type Extensions = (Vec<Extension>, Option<[u8; SIGNER_BOX_LEN]>);
+type Extensions = (Vec<Extension>, Option<Vec<u8>>);
 
 fn read_extensions(c: &mut Cursor<'_>) -> Result<Extensions> {
     let count = c.u16()? as usize;
@@ -439,10 +471,10 @@ fn read_extensions(c: &mut Cursor<'_>) -> Result<Extensions> {
         }
         previous = Some(kind);
         if kind == EXTENSION_SIGNER {
-            if len != SIGNER_BOX_LEN {
+            if ![SIGNER_BOX_LEN, SIGNER_BOX_V1_LEN].contains(&len) {
                 return Err(Error::Malformed("extensión de firma no válida"));
             }
-            signer_box = Some(c.array()?);
+            signer_box = Some(c.take(len)?.to_vec());
         } else if kind & EXTENSION_CRITICAL != 0 {
             return Err(Error::UnsupportedExtension(kind));
         } else {
@@ -478,7 +510,17 @@ mod tests {
             ephemeral_public: [t; 32],
             wrapped_cek: [t + 1; 48],
         };
-        let mut h = Header::new(VERSION, vec![entry(2), entry(5)], [7; 16], 4096);
+        let mut h = Header::new(VERSION, SUITE_1, vec![entry(2), entry(5)], [7; 16], 4096);
+        h.mac = [8; 32];
+        h
+    }
+
+    fn sample_hybrid() -> Header {
+        let entry = |t: u8| RecipientEntry::Hybrid {
+            ciphertext: Box::new([t; xwing::CIPHERTEXT_LEN]),
+            wrapped_cek: [t + 1; 48],
+        };
+        let mut h = Header::new(VERSION, SUITE_2, vec![entry(2), entry(5)], [7; 16], 4096);
         h.mac = [8; 32];
         h
     }
@@ -489,7 +531,7 @@ mod tests {
             ephemeral_public: [t + 1; 32],
             wrapped_cek: [t + 2; 48],
         };
-        let mut h = Header::new(VERSION_V0, vec![entry(1), entry(4)], [7; 16], 1024);
+        let mut h = Header::new(VERSION_V0, SUITE_1, vec![entry(1), entry(4)], [7; 16], 1024);
         h.mac = [8; 32];
         h
     }
@@ -499,12 +541,13 @@ mod tests {
         for signed in [false, true] {
             for (mut h, len) in [
                 (sample(), 16 + 2 * 84 + 16 + 4 + 2 + 32),
+                (sample_hybrid(), 16 + 2 * 1172 + 16 + 4 + 2 + 32),
                 (sample_v0(), 68 + 2 * 96),
             ] {
                 let mut len = len;
                 if signed {
                     len += 80 + if h.is_v0() { 0 } else { 4 };
-                    h.set_signer_box([9; SIGNER_BOX_LEN]);
+                    h.set_signer_box(vec![9; SIGNER_BOX_LEN]);
                 }
                 let bytes = h.to_bytes();
                 assert_eq!(bytes.len(), len);
@@ -536,7 +579,7 @@ mod tests {
     fn v0_canonical_form() {
         // 0.2 sin flag, o 0.1 con flag: rechazados.
         let mut h = sample_v0();
-        h.set_signer_box([9; SIGNER_BOX_LEN]);
+        h.set_signer_box(vec![9; SIGNER_BOX_LEN]);
         let mut b = h.to_bytes();
         b[9] = 0;
         assert!(read(&b).is_err());
@@ -565,18 +608,42 @@ mod tests {
                 value: vec![1, 2, 3],
             },
         ];
-        h.set_signer_box([9; SIGNER_BOX_LEN]);
+        h.set_signer_box(vec![9; SIGNER_BOX_LEN]);
         assert_eq!(read(&h.to_bytes()).unwrap(), h);
     }
 
     #[test]
     fn hybrid_entries_cannot_be_mixed_with_classic_ones() {
-        let mut h = sample();
-        h.recipients.push(RecipientEntry::Unknown {
-            kind: ENTRY_XWING,
-            data: vec![3; 1168],
-        });
-        assert!(matches!(read(&h.to_bytes()), Err(Error::Malformed(_))));
+        for (mut h, other) in [(sample(), sample_hybrid()), (sample_hybrid(), sample())] {
+            h.recipients.push(other.recipients[0].clone());
+            assert!(matches!(read(&h.to_bytes()), Err(Error::Malformed(_))));
+            // Cambiar la suite tampoco vale: las entradas dejan de encajar.
+            let mut h = other.clone();
+            h.suite = if h.suite == SUITE_1 { SUITE_2 } else { SUITE_1 };
+            assert!(matches!(read(&h.to_bytes()), Err(Error::Malformed(_))));
+        }
+        // La suite híbrida no existe en CRP 0.x.
+        let mut h = sample_v0();
+        h.suite = SUITE_2;
+        assert!(matches!(
+            read(&h.to_bytes()),
+            Err(Error::UnsupportedSuite(2))
+        ));
+    }
+
+    #[test]
+    fn signer_box_has_two_valid_lengths() {
+        for (len, ok) in [
+            (80, true),
+            (112, true),
+            (79, false),
+            (96, false),
+            (113, false),
+        ] {
+            let mut h = sample();
+            h.set_signer_box(vec![9; len]);
+            assert_eq!(read(&h.to_bytes()).is_ok(), ok, "{len}");
+        }
     }
 
     #[test]

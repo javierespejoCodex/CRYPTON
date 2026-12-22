@@ -367,6 +367,29 @@ pub const TEXTS: &[(&str, &str)] = &[
         "El contenedor no dice para quién es: solo lo sabe quien puede abrirlo.",
         "The container does not say who it is for: only someone who can open it knows.",
     ),
+    (
+        "Protección post-cuántica (experimental)",
+        "Post-quantum protection (experimental)",
+    ),
+    (
+        "Añade ML-KEM-768 a X25519, para que quien copie hoy el contenedor no pueda abrirlo en el futuro con un ordenador cuántico. Usa un estándar en borrador y una biblioteca sin auditar.",
+        "Adds ML-KEM-768 to X25519, so that whoever copies the container today cannot open it in the future with a quantum computer. It uses a draft standard and an unaudited library.",
+    ),
+    (
+        "Sin clave post-cuántica: {}. Hay que rotar esas identidades e importar su documento nuevo, o desmarcar la protección post-cuántica.",
+        "No post-quantum key: {}. Rotate those identities and import their new document, or clear post-quantum protection.",
+    ),
+    (
+        "sin clave post-cuántica: {}. Hay que rotar esas identidades e importar su documento nuevo, o cifrar sin esa protección",
+        "no post-quantum key: {}. Rotate those identities and import their new document, or encrypt without that protection",
+    ),
+    ("Protección post-cuántica", "Post-quantum protection"),
+    ("sí (experimental)", "yes (experimental)"),
+    ("sin clave post-cuántica", "no post-quantum key"),
+    (
+        "Identidad anterior a la protección post-cuántica. Funciona igual; al rotarla obtiene la clave nueva.",
+        "Identity from before post-quantum protection. It works as usual; rotating it adds the new key.",
+    ),
     ("Ocultar cuántos destinatarios hay", "Hide how many recipients there are"),
     (
         "Añade destinatarios falsos hasta 4, 8, 16, 32 o 64. Nadie que no pueda abrir el contenedor distingue los verdaderos.",

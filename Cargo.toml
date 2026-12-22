@@ -8,7 +8,7 @@ exclude = ["fuzz"]
 [workspace.package]
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.89"
 authors = ["Javier Espejo Sánchez"]
 publish = false
 # Uso reservado: todos los derechos reservados (ver LICENSE).
@@ -45,6 +45,9 @@ sha2 = "0.10"
 argon2 = "0.5"
 x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+# Suite híbrida post-cuántica, experimental (D-02, ADR-0017). Sin auditar. Versión
+# exacta: sigue un borrador del IETF que aún puede cambiar.
+x-wing = { version = "=0.1.1", features = ["zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 zeroize = "1"
 

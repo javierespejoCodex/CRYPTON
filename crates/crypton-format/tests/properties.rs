@@ -4,24 +4,29 @@
 
 use crypton_crypto::ed25519::Ed25519Secret;
 use crypton_crypto::x25519::X25519Secret;
+use crypton_crypto::xwing::{self, XWingSecret};
 use crypton_format::*;
 use crypton_types::Fingerprint;
 use proptest::prelude::*;
 
-/// Las dos familias de formato que se leen: las reglas de rechazo son las
-/// mismas para la que se escribe (1.0) y para la experimental (0.x).
-const FORMATS: [WriteFormat; 2] = [WriteFormat::V1, WriteFormat::LegacyV0];
+/// Lo que se lee: las reglas de rechazo son las mismas para las dos suites de
+/// CRP 1.0 y para la familia experimental (0.x).
+const FORMATS: [WriteFormat; 3] = [
+    WriteFormat::V1,
+    WriteFormat::V1Hybrid,
+    WriteFormat::LegacyV0,
+];
 
 /// Tamaño mínimo de bloque de cada formato: muchos bloques con pocos datos.
 fn bs(f: WriteFormat) -> u32 {
     match f {
-        WriteFormat::V1 => MIN_BLOCK_SIZE,
+        WriteFormat::V1 | WriteFormat::V1Hybrid => MIN_BLOCK_SIZE,
         WriteFormat::LegacyV0 => MIN_BLOCK_SIZE_V0,
     }
 }
 
 struct Keys {
-    recipients: Vec<(Fingerprint, X25519Secret)>,
+    recipients: Vec<(Fingerprint, X25519Secret, XWingSecret)>,
     signer_x: X25519Secret,
     signer_ed: Ed25519Secret,
 }
@@ -33,6 +38,7 @@ fn keys(n: usize) -> Keys {
                 (
                     Fingerprint::from_bytes([i as u8 + 1; 32]),
                     X25519Secret::from_bytes([i as u8 + 0x40; 32]),
+                    XWingSecret::from_seed([i as u8 + 0x60; 32]),
                 )
             })
             .collect(),
@@ -45,9 +51,10 @@ fn seal(f: WriteFormat, k: &Keys, data: &[u8], block_size: u32, signed: bool) ->
     let rs: Vec<_> = k
         .recipients
         .iter()
-        .map(|(fp, sk)| RecipientKey {
+        .map(|(fp, sk, xw)| RecipientKey {
             fingerprint: *fp,
             x25519_public: sk.public_key(),
+            xwing_public: Some(Box::new(xw.public_key())),
         })
         .collect();
     let mut out = vec![];
@@ -59,6 +66,8 @@ fn seal(f: WriteFormat, k: &Keys, data: &[u8], block_size: u32, signed: bool) ->
             block_size,
             signer: signed.then(|| Signer {
                 x25519_public: k.signer_x.public_key(),
+                xwing_digest: (f == WriteFormat::V1Hybrid)
+                    .then(|| xwing::public_digest(&k.recipients[0].2.public_key())),
                 ed25519: &k.signer_ed,
             }),
             format: f,
@@ -73,9 +82,10 @@ fn open(k: &Keys, ct: &[u8]) -> Result<(Vec<u8>, DecryptSummary), crypton_types:
     let dks: Vec<_> = k
         .recipients
         .iter()
-        .map(|(fp, sk)| DecryptionKey {
+        .map(|(fp, sk, xw)| DecryptionKey {
             fingerprint: *fp,
             secret: sk,
+            xwing: Some(xw),
         })
         .collect();
     let mut out = vec![];
@@ -88,6 +98,10 @@ fn expected_len(f: WriteFormat, n: usize, data: usize, block: usize, signed: boo
     let header = match f {
         WriteFormat::V1 => {
             16 + n * ENTRY_LEN + 16 + 4 + 2 + if signed { 4 } else { 0 } + signer + 32
+        }
+        WriteFormat::V1Hybrid => {
+            let signer = if signed { 4 + SIGNER_BOX_V1_LEN } else { 0 };
+            16 + n * ENTRY_XWING_LEN + 16 + 4 + 2 + signer + 32
         }
         WriteFormat::LegacyV0 => 16 + n * ENTRY_LEN_V0 + 16 + 4 + signer + 32,
     };

@@ -21,6 +21,7 @@ validó el 2026-12-22 (§ 6): D-01 queda cerrada.**
 | `x25519-dalek` | 2.0.1 | Intercambio de claves (recepción) | dalek-cryptography |
 | `ed25519-dalek` | 2.2.0 | Firmas | dalek-cryptography |
 | `curve25519-dalek` | 4.1.3 | Base de las dos anteriores | dalek-cryptography |
+| `x-wing` (con `ml-kem` 0.3.8, `x25519-dalek` 3.0.0, `sha3` 0.12.0) | 0.1.1 | Suite híbrida post-cuántica, **experimental** (§ 7) | RustCrypto |
 | `rand_core` (`OsRng`) / `getrandom` | 0.6.4 / 0.2.17 | Aleatoriedad del sistema operativo | rust-random |
 | `zeroize` | 1.9.2 | Borrado de secretos en memoria | RustCrypto |
 | `subtle` | 2.6.1 | Comparaciones en tiempo constante | dalek-cryptography |
@@ -36,6 +37,7 @@ BSD-3-Clause (dalek y `subtle`), todas aceptadas por `deny.toml`. Todas declaran
 | `chacha20poly1305` | [NCC Group, 2020](https://www.nccgroup.com/research/public-report-rustcrypto-aesgcm-and-chacha20pluspoly1305-implementation-review/) (financiada por MobileCoin) | Ninguna vulnerabilidad; técnicas de tiempo constante correctas | Código de 2020 (versiones 0.x de entonces), 5 días-persona |
 | `curve25519-dalek` | [Quarkslab, 2019](https://blog.quarkslab.com/security-audit-of-dalek-libraries.html) (encargada por Tari Labs) | Solo problemas menores y recomendaciones | Foco principal |
 | `x25519-dalek`, `ed25519-dalek` | Misma auditoría de Quarkslab | — | Solo una revisión rápida |
+| `x-wing`, `ml-kem` | **Ninguna:** su documentación avisa de que no se han auditado | — | — |
 | `hkdf`, `hmac`, `sha2`, `argon2` | **No se ha encontrado ninguna auditoría independiente publicada** | — | — |
 
 **Limitación:** las auditorías encontradas son antiguas (2019 y 2020) y cubren versiones
@@ -84,3 +86,14 @@ decisión aparte que debe ir con sus pruebas.
 | Fecha | Validado por | Decisión |
 |---|---|---|
 | 2026-12-22 | Autor del proyecto | **Aceptadas** con los riesgos declarados; cierra D-01. No equivale a una auditoría ni a una certificación |
+
+## 7. Añadido posterior: X-Wing (D-02, ADR-0017)
+
+Se añadió el 2026-12-22, **después** de la validación del § 6, que no lo cubre. El autor decidió
+incorporar la suite sabiendo que es experimental.
+
+* Solo se usa si se pide expresamente al cifrar, y al abrir un contenedor de la suite `0x0002`.
+* Todas las identidades nuevas generan una clave X-Wing, aunque no se use.
+* La versión está fijada (`=0.1.1`): sigue un borrador que aún puede cambiar.
+* Comprobada con los tres vectores del borrador 11 y, desde fuera, con el ML-KEM de OpenSSL.
+* Convive una segunda versión de `x25519-dalek` (3.0.0), que usa solo `x-wing`.

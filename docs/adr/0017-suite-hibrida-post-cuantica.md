@@ -1,5 +1,5 @@
 # ADR-0017: Suite híbrida post-cuántica con X-Wing (D-02)
-Estado: decisión aceptada; **diseño pendiente de implementar** (suite `0x0002`, experimental)
+Estado: aceptada e implementada como **experimental** (suite `0x0002`); pendiente de revisión externa
 Fecha: 2026-12-22
 
 ## Contexto
@@ -42,38 +42,56 @@ CEK_env  = ChaCha20-Poly1305(K_env, nonce = 0¹², aad = 0x0002 ‖ ct, CEK)
 ```
 
 * Cada suite admite un único tipo de entrada conocido. El lector rechaza un contenedor con el tipo
-  de la otra suite: **esta regla ya está implementada** para `0x0002` dentro de la suite `0x0001`.
+  de la otra suite.
 * ML-KEM no avisa si el cifrado no era para esa clave (devuelve un secreto distinto): lo detecta la
   etiqueta de la CEK envuelta, igual que ahora con las entradas anónimas.
 * Las entradas falsas se hacen con claves X-Wing reales y descartadas.
 * 1172 B por destinatario en lugar de 84.
 
-**Identidades.** Hoy una identidad solo tiene claves X25519 y Ed25519. Hace falta una clave X-Wing
-**independiente** (no se reutiliza la X25519), guardada como semilla de 32 B:
+**Identidades: huella nueva (opción B, decisión del autor, 2026-12-22).** Una identidad v1
+(`crypton-identity/v1`) tiene una clave X-Wing **independiente** (no reutiliza la X25519), guardada
+como semilla de 32 B, y su huella cubre las tres claves públicas:
 
-| Opción | Ventajas | Inconvenientes |
-|---|---|---|
-| **A. Añadirla al documento, firmada con Ed25519; la huella no cambia** (recomendada) | Las identidades actuales la incorporan sin rotar y los contactos no vuelven a comparar huellas | La clave nueva se autentica con una firma clásica |
-| **B. Huella nueva que cubra todas las claves** | La huella compromete también la clave post-cuántica | Cambian todas las huellas; hay que rehacer contactos y la extensión del remitente |
+```
+huella = SHA-256("CRYPTON/v1/identity-fingerprint" ‖ pk_X25519 ‖ pk_Ed25519 ‖ SHA-256(pk_X-Wing))
+```
 
-La limitación de A es coherente con dejar ML-DSA para más adelante: el riesgo que se adelanta es
-que alguien descifre en el futuro lo copiado hoy, y ese atacante no altera documentos.
+* La alternativa A (añadir la clave al documento sin cambiar la huella) evitaba rehacer contactos,
+  pero dejaba la clave post-cuántica fuera de lo que las personas comparan.
+* Se usa el SHA-256 de la clave X-Wing, y no la clave, para que un contenedor firmado identifique
+  al remitente con 32 B más en lugar de 1216.
+* **Remitente cifrado:** 96 B (`pk_X25519 ‖ pk_Ed25519 ‖ SHA-256(pk_X-Wing)`) si firma una identidad
+  v1, 64 B si es v0. Vale en las dos suites.
+* **Identidades v0:** siguen funcionando con contenedores clásicos y no se crean más. Al rotarlas,
+  la sucesora es v1. La rotación va firmada por la clave antigua, así que un contacto que ya la
+  hubiera comprobado puede enlazar una con otra. Esa firma es clásica.
 
-**Contra la degradación.** Si un contacto ya tiene clave X-Wing, no se acepta un documento suyo
-sin ella. Al cifrar en modo híbrido, si algún destinatario no la tiene, la operación se rechaza y
-se dice quién falta; nunca se pasa a la suite clásica en silencio.
+**Contra la degradación.** Con la opción B, un documento sin la clave X-Wing tiene otra huella: no
+puede pasar por el de la misma identidad. Al cifrar con la suite híbrida, si a algún destinatario
+le falta la clave, la operación se rechaza y se dice a quién; nunca se pasa a la suite clásica en
+silencio.
 
-**Uso.** Mientras sea experimental, se elige expresamente al cifrar. Una versión sin la suite
-rechaza el contenedor con «suite no soportada».
+**Uso.** Mientras sea experimental, se elige al cifrar: `--post-quantum` o la casilla «Protección
+post-cuántica (experimental)».
 
 ## Consecuencias
 * **Positivas:** protege a largo plazo el contenido cifrado hoy.
 * **Negativas:** dependencia nueva sin auditar (se añade al inventario de D-01), cambian el
-  documento de identidad y el almacén, y aumenta el alcance de las dos revisiones externas
+  documento de identidad, la huella y el almacén, hay que rehacer los contactos, y aumenta el alcance de las dos revisiones externas
   pendientes.
-* CRP 1.0 no se declara estable hasta tener esta suite implementada y revisada (D-04).
+* Una versión anterior de CRYPTON no lee identidades v1 ni un almacén que las contenga.
+* La versión mínima de Rust sube de 1.80 a 1.89 (`ml-kem`).
+* CRP 1.0 no se declara estable hasta que se revise esta suite (D-04).
+
+## Verificación
+* Vectores del borrador 11 en `crates/crypton-crypto/src/xwing.rs`.
+* Vector fijo `crp-v1.0-hybrid-signed.crp`, abierto también por un lector independiente (Python con
+  ML-KEM de OpenSSL) escrito desde la [especificación](../specs/crp-v1.0.md).
+* Todas las pruebas de manipulación, firma, privacidad y propiedades se ejecutan con las dos suites.
+* *Fuzzing* de la cabecera, del descifrado y del documento de identidad.
 
 ## Pendiente
-Elegir entre A y B para las identidades, e implementar: `crypton-crypto`, `crypton-format`,
-`crypton-identity`, `crypton-keystore`, CLI e interfaz, con vectores del borrador, vector fijo
-propio, pruebas de manipulación y *fuzzing*.
+* Revisión externa, junto con la del formato (D-04).
+* Hacerla predeterminada cuando X-Wing sea un estándar y la biblioteca esté auditada. Si el
+  borrador cambia los bytes, será una suite nueva.
+* Firmas post-cuánticas (ML-DSA).

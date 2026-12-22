@@ -19,7 +19,7 @@ decisión o revisión) · **No iniciado**.
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Parcial** (adelantado) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Asistente de IA aislado, monitor y políticas (etapa 4) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
 | 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 17 ADR, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003 y 0005) y declarar estable el 0016 |
-| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 175 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
+| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 186 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
 
 ## 2. Etapas del plan maestro
 
@@ -60,7 +60,7 @@ cruzar la puerta G2 → 3.
 | D-10 | Mínimo de 4 KiB en el formato; 64 KiB / 16 KiB como valores provisionales | No: falta medir en un equipo modesto real | ADR-0003, 0016 |
 | G2 → 3 | Solicitar revisión independiente de identidad y autenticación | No cruzar aún | [Solicitud](../revision/identidad-autenticacion.md) |
 | D-03 | Mantener A y posponer B, con límite: antes de congelar el almacén, decidir si el token solo desbloquea la KEK o descifra en su interior | El alcance, sí; el papel del token, no: dentro de la etapa 2 | ADR-0015 |
-| D-02 | Suite híbrida experimental con X-Wing antes de congelar CRP 1.0; sin mezclar destinatarios; ML-DSA más adelante | Decidida y diseñada; sin implementar | ADR-0017 |
+| D-02 | Suite híbrida experimental con X-Wing antes de congelar CRP 1.0; sin mezclar destinatarios; ML-DSA más adelante | Implementada, con huella nueva (opción B); falta la revisión externa | ADR-0017 |
 | D-05 | Se cierra al preparar la etapa 3. De partida, HPKE con firma del remitente entre dos identidades; MLS para grupos (exige un orden común de los cambios, difícil sin conexión); si se requiere secreto adelantado, evaluar un diseño como el de Signal | No, por decisión | Esta tabla |
 | D-11 | Listas de revocación: aviso a partir de 7 días, bloqueo de cifrar a terceros a partir de 30; configurable; secuencia contra listas anteriores | Sí, implementada; los plazos se revisarán con el uso | ADR-0013 |
 
@@ -73,8 +73,8 @@ Lo que queda para cerrar las etapas 1 y 2:
 3. **Medición en un equipo modesto real** (cierra D-09 y D-10;
    Linux y ARM64 ya medidos).
 4. **Resultado de la revisión independiente** (cruza G2 → 3).
-   * **Suite híbrida X-Wing** (D-02, [ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)): implementarla antes
-     de la revisión del formato, para que se revise todo junto.
+   * ~~Suite híbrida X-Wing~~ **Hecha** (D-02, [ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)): se
+     revisa junto con el formato y las identidades.
    * **Papel del token** (D-03, ADR-0015): decidirlo antes de congelar el formato del almacén.
 
 Trabajo técnico en curso:

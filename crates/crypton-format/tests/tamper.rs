@@ -1,17 +1,22 @@
 //! Pruebas negativas del contenedor CRP (ST-06 a ST-09, RF-04, RNF-10).
 
 use crypton_crypto::x25519::X25519Secret;
+use crypton_crypto::xwing::XWingSecret;
 use crypton_format::*;
 use crypton_types::{Error, Fingerprint};
 
-/// Las dos familias de formato que se leen: las reglas de rechazo son las
-/// mismas para la que se escribe (1.0) y para la experimental (0.x).
-const FORMATS: [WriteFormat; 2] = [WriteFormat::V1, WriteFormat::LegacyV0];
+/// Lo que se lee: las reglas de rechazo son las mismas para las dos suites de
+/// CRP 1.0 y para la familia experimental (0.x).
+const FORMATS: [WriteFormat; 3] = [
+    WriteFormat::V1,
+    WriteFormat::V1Hybrid,
+    WriteFormat::LegacyV0,
+];
 
 /// Tamaño mínimo de bloque de cada formato: muchos bloques con pocos datos.
 fn bs(f: WriteFormat) -> u32 {
     match f {
-        WriteFormat::V1 => MIN_BLOCK_SIZE,
+        WriteFormat::V1 | WriteFormat::V1Hybrid => MIN_BLOCK_SIZE,
         WriteFormat::LegacyV0 => MIN_BLOCK_SIZE_V0,
     }
 }
@@ -19,6 +24,7 @@ fn bs(f: WriteFormat) -> u32 {
 struct Party {
     fp: Fingerprint,
     sk: X25519Secret,
+    xw: XWingSecret,
 }
 
 impl Party {
@@ -29,18 +35,21 @@ impl Party {
         Self {
             fp: Fingerprint::from_bytes(fp),
             sk,
+            xw: XWingSecret::generate(),
         }
     }
     fn public(&self) -> RecipientKey {
         RecipientKey {
             fingerprint: self.fp,
             x25519_public: self.sk.public_key(),
+            xwing_public: Some(Box::new(self.xw.public_key())),
         }
     }
     fn key(&self) -> DecryptionKey<'_> {
         DecryptionKey {
             fingerprint: self.fp,
             secret: &self.sk,
+            xwing: Some(&self.xw),
         }
     }
 }
@@ -74,6 +83,7 @@ fn open(ct: &[u8], p: &Party) -> Result<Vec<u8>, Error> {
 fn header_len(f: WriteFormat, n: usize) -> usize {
     match f {
         WriteFormat::V1 => 16 + n * ENTRY_LEN + 16 + 4 + 2 + 32,
+        WriteFormat::V1Hybrid => 16 + n * ENTRY_XWING_LEN + 16 + 4 + 2 + 32,
         WriteFormat::LegacyV0 => 16 + n * ENTRY_LEN_V0 + 16 + 4 + 32,
     }
 }
@@ -239,8 +249,9 @@ fn inspect_reveals_only_public_metadata() {
         let info = inspect(ct.as_slice()).unwrap();
         assert_eq!(info.recipient_entries, 2);
         assert_eq!(info.block_size, bs(f));
-        if f == WriteFormat::V1 {
+        if f != WriteFormat::LegacyV0 {
             assert_eq!(info.version, VERSION);
+            assert_eq!(info.suite, if f == WriteFormat::V1 { 1 } else { 2 });
             assert!(info.anonymous && info.recipient_refs.is_empty());
         } else {
             assert_eq!(info.version, VERSION_V0);
