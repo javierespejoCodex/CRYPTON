@@ -10,10 +10,10 @@ pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use crypton_core::{
     default_home, now_unix, AccountSummary, AuthoritySummary, BackupSummary, ContainerInfo,
     Credential, Crypton, DecryptReport, DiagnosticReport, EncryptReport, Error, Fingerprint,
-    IdentitySummary, InspectReport, KeyFile, PlatformInfo, Profile, Result, RevocationFreshness,
-    RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role, RotationReport,
-    Session, SessionState, SignatureStatus, StaleAction, TrustState, VerifyReport, DAY_SECS,
-    DEFAULT_ADMIN_ACCOUNT, MIN_CREDENTIAL_LEN,
+    IdentitySummary, InspectReport, KeyFile, PlatformInfo, Profile, Progress, Result,
+    RevocationFreshness, RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role,
+    RotationReport, Session, SessionState, SignatureStatus, StaleAction, TrustState, VerifyReport,
+    DAY_SECS, DEFAULT_ADMIN_ACCOUNT, MIN_CREDENTIAL_LEN,
 };
 
 /// Medio portable (etapa 2): integridad del software, instalación,

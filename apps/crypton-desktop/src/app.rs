@@ -373,6 +373,40 @@ impl CryptonApp {
         self.worker.busy().is_none()
     }
 
+    /// Operación en curso: barra de progreso, si se conoce, y botón para
+    /// cancelar. Cancelar no deja ningún archivo a medias.
+    fn running(&self, ui: &mut egui::Ui, label: &str) {
+        let Some(p) = self.worker.progress() else {
+            return;
+        };
+        ui.ctx().request_repaint_after(Duration::from_millis(150));
+        ui.label(label);
+        let fraction = p.fraction();
+        let bar = egui::ProgressBar::new(fraction.unwrap_or(0.0)).animate(true);
+        ui.add(match fraction {
+            Some(f) => bar.text(format!(
+                "{} / {} · {:.0} %",
+                logic::human_bytes(p.done()),
+                logic::human_bytes(p.total()),
+                f * 100.0
+            )),
+            None => bar,
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if p.is_cancelled() {
+                ui.spinner();
+                ui.label("Cancelando…");
+            } else if ui
+                .button("Cancelar")
+                .on_hover_text("Detiene la operación sin dejar ningún archivo a medias.")
+                .clicked()
+            {
+                p.cancel();
+            }
+        });
+    }
+
     fn role(&self) -> Option<Role> {
         self.me.as_ref().map(|m| m.role)
     }
@@ -600,6 +634,16 @@ impl CryptonApp {
                 if let Some(p) = self.pending_inspect.take() {
                     self.inspect = Some((p, Ok(r)));
                 }
+            }
+            Err(e @ crypton_api::Error::Cancelled) => {
+                // Cancelada por el usuario: se vuelve al paso anterior, sin error.
+                if self.enc.step == enc_step::RUNNING {
+                    self.enc.step = enc_step::REVIEW;
+                }
+                if self.dec.step == dec_step::RUNNING {
+                    self.dec.step = dec_step::DESTINATION;
+                }
+                self.push(Level::Info, logic::friendly_error(Op::Other, &e));
             }
             Err(e) => {
                 if done.was_unlock {

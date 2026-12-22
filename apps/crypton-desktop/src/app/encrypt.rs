@@ -67,13 +67,10 @@ impl CryptonApp {
             enc_step::REVIEW => self.enc_review(ui),
             enc_step::RUNNING => {
                 theme::card(ui, "Cifrando", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spinner();
-                        ui.label("Cifrando y escribiendo el contenedor…");
-                    });
+                    self.running(ui, "Cifrando y escribiendo el contenedor…");
                     theme::hint(
                         ui,
-                        "La operación no se puede cancelar a mitad. Si se interrumpe, no queda ningún contenedor parcial: el archivo solo aparece cuando está completo.",
+                        "Si cancelas o se interrumpe, no queda ningún contenedor parcial: el archivo solo aparece cuando está completo.",
                     );
                 });
             }

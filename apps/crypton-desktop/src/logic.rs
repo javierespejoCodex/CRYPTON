@@ -202,6 +202,7 @@ pub fn friendly_error(op: Op, e: &Error) -> String {
             format!("La información de revocación está obsoleta: {why}.")
         }
         Error::IdentityRevoked(who) => format!("La identidad {who} está revocada."),
+        Error::Cancelled => "Operación cancelada: no se ha guardado nada.".to_owned(),
         Error::OutputExists(_) => {
             "El archivo de destino ya existe. Marca «Sobrescribir» o elige otro nombre.".to_owned()
         }

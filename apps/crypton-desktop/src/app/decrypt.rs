@@ -30,10 +30,7 @@ impl CryptonApp {
             dec_step::DESTINATION => self.dec_destination(ui),
             dec_step::RUNNING => {
                 theme::card(ui, "Descifrando", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spinner();
-                        ui.label("Verificando cada bloque y descifrando…");
-                    });
+                    self.running(ui, "Verificando cada bloque y descifrando…");
                     theme::hint(
                         ui,
                         "El archivo en claro se escribe aparte y solo se coloca en su destino si todo el contenedor verifica.",
@@ -151,8 +148,7 @@ impl CryptonApp {
                 }
             }
             if self.dec.step == dec_step::VERIFY && !self.idle() {
-                ui.spinner();
-                ui.label("Verificando…");
+                ui.vertical(|ui| self.running(ui, "Verificando…"));
             }
         });
     }

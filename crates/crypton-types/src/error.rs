@@ -91,6 +91,10 @@ pub enum Error {
     #[error("el archivo de destino ya existe: {0} (usa --force para sobrescribir)")]
     OutputExists(String),
 
+    /// El usuario canceló la operación; no se ha escrito ningún resultado.
+    #[error("operación cancelada; no se ha guardado nada")]
+    Cancelled,
+
     #[error("error criptográfico interno: {0}")]
     Crypto(&'static str),
 

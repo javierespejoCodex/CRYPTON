@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crypton_core::{Crypton, Error, Profile, RevocationReason, Role, SignatureStatus, StaleAction};
+use crypton_core::{
+    Crypton, Error, Profile, Progress, RevocationReason, Role, SignatureStatus, StaleAction,
+};
 use crypton_testkit::{credential, dir_contains, sample_data, tempdir, TempDir, PLAINTEXT_MARKER};
 
 const ALICE_CRED: &str = "alice-credencial-1";
@@ -1048,4 +1050,43 @@ fn authority_list_revokes_without_holder_key() {
             .revoke_contact(&credential(USER_CRED), "Alice", RevocationReason::Retired),
         Err(Error::Forbidden { .. })
     ));
+}
+
+/// Progreso y cancelación: el progreso llega al total y una operación
+/// cancelada no deja resultado ni temporales.
+#[test]
+fn progress_and_cancel() {
+    let alice = User::new("Alice", ALICE_CRED);
+    let data = sample_data(300 * 1024, 7);
+    let input = alice.file("grande.bin");
+    fs::write(&input, &data).unwrap();
+
+    let p = Progress::new();
+    alice.c.set_progress(Some(p.clone()));
+    let crp = alice.file("grande.bin.crp");
+    alice.encrypt(&input, &crp, &["Alice"]).unwrap();
+    assert_eq!(p.total(), data.len() as u64);
+    assert_eq!(p.done(), data.len() as u64);
+    assert_eq!(p.fraction(), Some(1.0));
+
+    let out = alice.file("grande.dec");
+    assert_eq!(alice.decrypt(&crp, &out).unwrap(), data);
+    assert_eq!(p.total(), fs::metadata(&crp).unwrap().len());
+
+    // Cancelada antes de empezar: nada en disco.
+    p.cancel();
+    let crp2 = alice.file("cancelado.crp");
+    assert!(matches!(
+        alice.encrypt(&input, &crp2, &["Alice"]),
+        Err(Error::Cancelled)
+    ));
+    assert!(!crp2.exists());
+    let out2 = alice.file("cancelado.dec");
+    assert!(matches!(alice.decrypt(&crp, &out2), Err(Error::Cancelled)));
+    assert!(!out2.exists());
+    no_temp_leftovers(&alice.work);
+
+    // Sin seguimiento, todo vuelve a funcionar.
+    alice.c.set_progress(None);
+    alice.encrypt(&input, &crp2, &["Alice"]).unwrap();
 }

@@ -6,8 +6,10 @@
 //! evento sin secretos (RF-09).
 
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crypton_auth::{LockoutPolicy, Operation};
 use crypton_format::{DecryptionKey, EncryptOptions, RecipientKey, Signer, SignerPublic};
@@ -236,6 +238,78 @@ pub struct Crypton {
     log: EventLog,
     /// Cuenta con la que se autentican las operaciones; `None` = la única.
     account: Option<String>,
+    /// Progreso y cancelación de la próxima operación larga.
+    progress: Mutex<Option<Progress>>,
+}
+
+/// Progreso y cancelación de una operación larga (cifrar, descifrar,
+/// verificar). Se comparte entre el hilo que opera y la interfaz.
+#[derive(Clone, Debug, Default)]
+pub struct Progress(Arc<ProgressState>);
+
+#[derive(Debug, Default)]
+struct ProgressState {
+    done: AtomicU64,
+    total: AtomicU64,
+    cancelled: AtomicBool,
+}
+
+impl Progress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pide cancelar: la operación se detiene en el próximo bloque y no deja
+    /// ningún resultado en disco.
+    pub fn cancel(&self) {
+        self.0.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Bytes de entrada procesados.
+    pub fn done(&self) -> u64 {
+        self.0.done.load(Ordering::Relaxed)
+    }
+
+    /// Tamaño total de la entrada (0 si no se conoce).
+    pub fn total(&self) -> u64 {
+        self.0.total.load(Ordering::Relaxed)
+    }
+
+    /// Fracción completada entre 0 y 1, si se conoce el total.
+    pub fn fraction(&self) -> Option<f32> {
+        let total = self.total();
+        (total > 0).then(|| (self.done() as f64 / total as f64).min(1.0) as f32)
+    }
+
+    fn start(&self, total: u64) {
+        self.0.done.store(0, Ordering::Relaxed);
+        self.0.total.store(total, Ordering::Relaxed);
+    }
+}
+
+/// Lector que cuenta los bytes leídos y se detiene si se cancela.
+struct ProgressReader<R> {
+    inner: R,
+    progress: Option<Progress>,
+}
+
+impl<R: Read> Read for ProgressReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(p) = &self.progress {
+            if p.is_cancelled() {
+                return Err(io::Error::other("operación cancelada"));
+            }
+        }
+        let n = self.inner.read(buf)?;
+        if let Some(p) = &self.progress {
+            p.0.done.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        Ok(n)
+    }
 }
 
 impl Crypton {
@@ -267,11 +341,50 @@ impl Crypton {
             policy: LockoutPolicy::default(),
             log,
             account: None,
+            progress: Mutex::new(None),
         }
     }
 
     pub fn home(&self) -> &Path {
         self.keystore.home()
+    }
+
+    /// Indica dónde informar del progreso de las operaciones largas y dónde
+    /// mirar si se han cancelado. `None` lo desactiva.
+    pub fn set_progress(&self, progress: Option<Progress>) {
+        *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = progress;
+    }
+
+    /// Abre `input` para leerlo con seguimiento del progreso.
+    fn progress_reader(&self, input: &Path) -> Result<BufReader<ProgressReader<File>>> {
+        let file = File::open(input)?;
+        let progress = self
+            .progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(p) = &progress {
+            p.start(file.metadata().map(|m| m.len()).unwrap_or(0));
+        }
+        Ok(BufReader::new(ProgressReader {
+            inner: file,
+            progress,
+        }))
+    }
+
+    /// Convierte el error de una operación cancelada en `Error::Cancelled`.
+    fn cancelled_or(&self, e: Error) -> Error {
+        let cancelled = self
+            .progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(Progress::is_cancelled);
+        if cancelled {
+            Error::Cancelled
+        } else {
+            e
+        }
     }
 
     pub fn profile(&self) -> Profile {
@@ -817,7 +930,7 @@ impl Crypton {
         let warnings = self.revocation_check(ids.iter().any(|i| !i.local), true)?;
 
         let res = (|| -> Result<(PathBuf, crypton_format::EncryptSummary)> {
-            let reader = BufReader::new(File::open(input)?);
+            let reader = self.progress_reader(input)?;
             let mut out = AtomicOutput::create(output, overwrite)?;
             let summary = {
                 let mut w = BufWriter::new(out.file());
@@ -838,7 +951,8 @@ impl Crypton {
             };
             let path = out.commit()?;
             Ok((path, summary))
-        })();
+        })()
+        .map_err(|e| self.cancelled_or(e));
 
         match res {
             Ok((path, s)) => {
@@ -934,8 +1048,8 @@ impl Crypton {
                 secret: &k.x25519,
             })
             .collect();
-        let reader = BufReader::new(File::open(input)?);
-        crypton_format::decrypt(reader, output, &dks)
+        let reader = self.progress_reader(input)?;
+        crypton_format::decrypt(reader, output, &dks).map_err(|e| self.cancelled_or(e))
     }
 
     /// CU-03: descifra. El resultado solo aparece en `output` si todo el

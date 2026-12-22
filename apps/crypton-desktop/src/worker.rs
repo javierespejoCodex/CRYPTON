@@ -9,7 +9,7 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use crypton_api::{
     AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptReport, Error,
-    Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, RevocationReason,
+    Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, Progress, RevocationReason,
     RevocationStatus, Role, StaleAction, VerifyReport,
 };
 
@@ -270,6 +270,8 @@ pub struct Worker {
     tx: mpsc::Sender<Done>,
     rx: mpsc::Receiver<Done>,
     busy: Option<&'static str>,
+    /// Progreso y cancelación de la operación en curso.
+    progress: Progress,
 }
 
 impl std::fmt::Debug for Worker {
@@ -297,6 +299,7 @@ impl Worker {
                 tx,
                 rx,
                 busy: None,
+                progress: Progress::new(),
             },
             err,
         )
@@ -314,19 +317,32 @@ impl Worker {
         self.busy
     }
 
+    /// Progreso de la operación en curso (cifrar, descifrar, verificar).
+    pub fn progress(&self) -> Option<&Progress> {
+        self.busy.map(|_| &self.progress)
+    }
+
     /// Lanza una operación. Solo una a la vez.
     pub fn submit(&mut self, job: Job, repaint: impl Fn() + Send + 'static) {
         if self.busy.is_some() {
             return;
         }
         self.busy = Some(job.label());
+        self.progress = Progress::new();
+        let progress = self.progress.clone();
         let crypton = Arc::clone(&self.crypton);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let was_unlock = job.is_unlock();
             let session_auth = job.uses_session_credential();
             let mut slot = crypton.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(c) = slot.as_ref() {
+                c.set_progress(Some(progress));
+            }
             let result = run(job, &mut slot);
+            if let Some(c) = slot.as_ref() {
+                c.set_progress(None);
+            }
             let (identities, profile, view) = match slot.as_ref() {
                 Some(c) => (c.identities(), Some(c.profile()), View::of(c)),
                 None => (vec![], None, View::default()),
@@ -1059,6 +1075,55 @@ mod tests {
             Ok(Outcome::Diagnosed(r)) => assert_eq!(r.accounts.len(), 2),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn cancel_encrypt_through_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home: home.clone(),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Ana".into(),
+            },
+        );
+        let (_, ids, _, _) = w.snapshot();
+        let input = dir.path().join("grande.bin");
+        std::fs::write(&input, vec![7u8; 4 << 20]).unwrap();
+        let output = dir.path().join("grande.bin.crp");
+        assert!(w.progress().is_none());
+        w.submit(
+            Job::Encrypt {
+                credential: cred(),
+                input,
+                output: output.clone(),
+                recipients: vec![ids[0].fingerprint],
+                sign_as: None,
+                overwrite: false,
+            },
+            || {},
+        );
+        // La autenticación (Argon2id) va antes de leer: la cancelación llega a tiempo.
+        w.progress().expect("operación en curso").cancel();
+        let d = loop {
+            if let Some(d) = w.poll() {
+                break d;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(matches!(d.result, Err(Error::Cancelled)), "{:?}", d.result);
+        assert!(!output.exists());
+        assert!(w.progress().is_none());
     }
 
     #[test]
