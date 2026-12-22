@@ -4,6 +4,9 @@
 //! destino → descifrar → resultado. El núcleo solo escribe el archivo en
 //! claro si todo verifica; si algo falla no queda ningún archivo.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
 use eframe::egui::{self, RichText};
 
 use super::{
@@ -27,6 +30,9 @@ impl CryptonApp {
             ui.add_space(3.0);
         }
         match self.dec.step {
+            dec_step::SELECT | dec_step::VERIFY if !self.dec.extra.is_empty() => {
+                self.dec_batch_select(ui)
+            }
             dec_step::SELECT | dec_step::VERIFY => self.dec_select_and_verify(ui),
             dec_step::DESTINATION => self.dec_destination(ui),
             dec_step::RUNNING => {
@@ -38,6 +44,7 @@ impl CryptonApp {
                     );
                 });
             }
+            _ if self.dec.batch.is_some() => self.dec_batch_result(ui),
             _ => self.dec_result(ui),
         }
     }
@@ -57,15 +64,18 @@ impl CryptonApp {
                 let label = if input.is_some() {
                     tr("Cambiar contenedor…")
                 } else {
-                    tr("Seleccionar contenedor…")
+                    tr("Seleccionar contenedores…")
                 };
                 if ui
                     .add_enabled(self.idle(), egui::Button::new(label))
                     .clicked()
                 {
-                    self.open_dialog(Target::DecryptInput, false);
+                    self.pick_containers();
                 }
-                theme::hint(ui, tr("o arrástralo a esta ventana."));
+                theme::hint(
+                    ui,
+                    tr("Uno o varios, o una carpeta (sus .crp, sin subcarpetas). También puedes arrastrarlos aquí."),
+                );
             });
         });
         let Some(input) = input else {
@@ -156,6 +166,170 @@ impl CryptonApp {
                 ui.vertical(|ui| self.running(ui, tr("Verificando…")));
             }
         });
+    }
+
+    fn pick_containers(&mut self) {
+        self.target = Some(Target::DecryptInput);
+        self.dialog.pick_multiple();
+    }
+
+    /// Lote: contenedores, destino y autorización en una sola pantalla. Cada
+    /// contenedor se verifica entero antes de que aparezca su archivo.
+    fn dec_batch_select(&mut self, ui: &mut egui::Ui) {
+        let files: Vec<PathBuf> = self
+            .dec
+            .input
+            .iter()
+            .chain(self.dec.extra.iter())
+            .cloned()
+            .collect();
+        theme::card(ui, tr("Contenedores"), |ui| {
+            ui.label(RichText::new(trf("{} contenedores", &[&files.len()])).strong());
+            const SHOWN: usize = 8;
+            for p in files.iter().take(SHOWN) {
+                theme::path_label(ui, p);
+            }
+            if files.len() > SHOWN {
+                theme::hint(ui, &trf("y {} más.", &[&(files.len() - SHOWN)]));
+            }
+            if ui.button(tr("Cambiar…")).clicked() {
+                self.pick_containers();
+            }
+        });
+        ui.add_space(4.0);
+        theme::card(ui, tr("Destino"), |ui| {
+            match &self.dec.out_dir {
+                Some(d) => theme::path_label(ui, d),
+                None => {
+                    ui.label(tr("Cada archivo, junto a su contenedor."));
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Elegir carpeta…")).clicked() {
+                    self.target = Some(Target::DecryptDir);
+                    self.dialog.pick_directory();
+                }
+                if self.dec.out_dir.is_some() && ui.button(tr("Junto a cada contenedor")).clicked()
+                {
+                    self.dec.out_dir = None;
+                }
+            });
+            ui.checkbox(
+                &mut self.dec.overwrite,
+                tr("Sobrescribir el destino si ya existe"),
+            );
+            ui.checkbox(
+                &mut self.dec.require_signature,
+                tr("Abrir solo los firmados por una identidad conocida y activa"),
+            );
+            theme::hint(
+                ui,
+                tr("El contenido en claro quedará en este equipo: guárdalo solo en un lugar de confianza."),
+            );
+        });
+        ui.add_space(4.0);
+        theme::hint(
+            ui,
+            tr("Cada contenedor se verifica por completo antes de escribir su archivo. Si uno falla, de él no se escribe nada y se sigue con los demás. La autoría de cada uno se muestra al terminar."),
+        );
+        if ui
+            .add_enabled(
+                self.idle(),
+                theme::primary(tr("Autorizar, verificar y descifrar")),
+            )
+            .clicked()
+        {
+            if let Some(credential) = self.session_credential() {
+                let dir = self.dec.out_dir.clone();
+                let items = files
+                    .into_iter()
+                    .map(|p| {
+                        let out = logic::batch_decrypt_output(&p, dir.as_deref());
+                        (p, out)
+                    })
+                    .collect();
+                self.dec.error = None;
+                self.dec.step = dec_step::RUNNING;
+                let job = Job::DecryptMany {
+                    credential,
+                    items,
+                    overwrite: self.dec.overwrite,
+                    require_signature: self.dec.require_signature,
+                };
+                self.submit_from(ui.ctx(), Section::Decrypt, job);
+            }
+        }
+    }
+
+    fn dec_batch_result(&mut self, ui: &mut egui::Ui) {
+        let Some(b) = self.dec.batch.clone() else {
+            return;
+        };
+        let total = b.reports.len() + b.failed.len() + b.pending;
+        theme::notice(
+            ui,
+            if b.reports.len() == total {
+                Level::Ok
+            } else {
+                Level::Warn
+            },
+            trf(
+                "{} de {} contenedores descifrados.",
+                &[&b.reports.len(), &total],
+            ),
+        );
+        if b.pending > 0 {
+            theme::notice(
+                ui,
+                Level::Info,
+                trf("Cancelado: {} contenedor(es) sin procesar.", &[&b.pending]),
+            );
+        }
+        if !b.failed.is_empty() {
+            ui.add_space(3.0);
+            theme::card(ui, tr("No se abrieron (no se ha escrito nada)"), |ui| {
+                for (p, why) in &b.failed {
+                    theme::path_label(ui, p);
+                    ui.label(RichText::new(why).small().color(theme::ERR));
+                }
+            });
+        }
+        if !b.reports.is_empty() {
+            ui.add_space(3.0);
+            theme::card(ui, tr("Archivos descifrados"), |ui| {
+                for r in &b.reports {
+                    theme::path_label(ui, &r.output);
+                    ui.horizontal_wrapped(|ui| {
+                        theme::badge(
+                            ui,
+                            signature_level(&r.signature),
+                            &i18n::signature(&r.signature),
+                        );
+                        theme::hint(
+                            ui,
+                            &format!(
+                                "{} · {}",
+                                logic::human_bytes(r.plaintext_len),
+                                r.recipient.name
+                            ),
+                        );
+                    });
+                }
+                // El mismo aviso (p. ej. lista obsoleta) sale una sola vez.
+                let warnings: BTreeSet<&String> =
+                    b.reports.iter().flat_map(|r| &r.warnings).collect();
+                for w in warnings {
+                    theme::notice(ui, Level::Warn, tr_dyn(w));
+                }
+            });
+        }
+        ui.add_space(4.0);
+        if ui
+            .add(theme::primary(tr("Descifrar otros contenedores")))
+            .clicked()
+        {
+            self.dec = DecryptForm::default();
+        }
     }
 
     fn dec_destination(&mut self, ui: &mut egui::Ui) {

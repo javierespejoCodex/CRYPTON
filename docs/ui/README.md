@@ -58,7 +58,7 @@ Configuración (100 %, 115 %, 130 %).
 Idioma: español (por defecto) o inglés, a elegir en Configuración › Preferencias; el cambio
 se aplica al momento, sin reiniciar. El idioma y el tamaño del texto se guardan en
 `interfaz.conf`, en la carpeta de datos y fuera del almacén de claves (no son secretos y se
-leen antes de iniciar sesión).
+leen antes de iniciar sesión). Los grupos de destinatarios van en `grupos.conf`, en la misma carpeta.
 
 La ruta del almacén solo se muestra en Configuración › Acerca de; la pantalla de acceso
 muestra la cuenta con la que se entra (la cuenta, p. ej. `admin`, no es el nombre de la
@@ -142,7 +142,8 @@ lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
 1. **Archivo**: seleccionar o arrastrar; se muestran nombre, tamaño y ubicación; se puede
    cambiar. No se cifra nada todavía.
 2. **Destinatarios**: lista con tipo, huella corta y confianza; las revocadas no se pueden
-   marcar; buscador por nombre o huella; aviso de nombres repetidos. Errores (ninguno, alguno
+   marcar; buscador por nombre o huella; atajos para marcar los de la última vez (solo en memoria)
+   o un grupo guardado; aviso de nombres repetidos. Errores (ninguno, alguno
    revocado) impiden seguir; avisos (no te incluyes, nombres repetidos) se muestran.
 3. **Revisión**: archivo, destinatarios, identidad emisora (o sin firma, explicando qué
    implica), formato de salida (CRP 1.0) y destino; sobrescribir es explícito y se puede
@@ -158,13 +159,19 @@ lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
 
 ## 7. Flujo de descifrado
 
-1. **Contenedor**: seleccionar o arrastrar.
+1. **Contenedor**: seleccionar, arrastrar o abrir con doble clic (se elige al iniciar sesión).
 2. **Verificación**: se leen estructura y versión (metadatos públicos) y se identifica si una
    identidad propia activa es destinataria («Identidad no autorizada» si no). *Verificar
    autenticidad* comprueba todo el contenedor y la firma sin escribir nada.
 3. **Destino**: autoría verificada y avisos; elegir dónde guardar.
 4. **Descifrar**: *Autorizar y descifrar*; el núcleo verifica cada bloque.
 5. **Resultado**: archivo, tamaño, identidad receptora y autoría.
+
+**Varios contenedores** (o una carpeta): una sola pantalla con la lista, el destino (junto a cada
+uno o una carpeta), sobrescribir y «Abrir solo los firmados por una identidad conocida y activa».
+La autoría de cada uno se ve en el resultado, después de escribir; quien necesite decidirlo antes
+usa esa casilla o abre los contenedores de uno en uno. Los que fallan se listan con su motivo y no
+detienen al resto; cancelar conserva los ya terminados.
 
 Si algo falla en cualquier paso, el mensaje dice **«No se ha escrito ningún archivo en
 claro»**: el núcleo nunca entrega texto en claro sin verificar (RNF-05).
@@ -225,6 +232,9 @@ porque no dependen del estado de la aplicación.
 | Arrastrar archivos, atajos, tamaño de texto | Actual |
 | Cancelar una operación a mitad | Actual: cifrar, descifrar y verificar, con barra de progreso |
 | Cifrar varios archivos o una carpeta | Actual: un contenedor por archivo |
+| Descifrar varios contenedores o una carpeta | Actual |
+| Grupos de destinatarios | Actual: `grupos.conf`, sin secretos |
+| Abrir un `.crp` con doble clic | Actual: con el instalador de Windows; una sola ventana por carpeta de datos |
 | Interfaz en inglés | Actual: español o inglés, a elegir en Configuración; se aplica sin reiniciar |
 | Restaurar copia desde la interfaz | Actual: pantalla de primer uso, «Restaurar una copia» |
 | Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
@@ -240,6 +250,8 @@ crypton-desktop
  ├─ logic.rs     reglas de presentación comprobables (secciones por rol, mensajes, avisos)
  ├─ i18n.rs      idioma: tr / trf / tr_dyn; i18n/en.rs, tabla «español → inglés»
  ├─ prefs.rs     preferencias de la interfaz (interfaz.conf, fuera del almacén)
+ ├─ groups.rs    grupos de destinatarios (grupos.conf, fuera del almacén)
+ ├─ instance.rs  una sola ventana por carpeta de datos
  ├─ app.rs       estado, armazón, teclado, arrastrar, despacho de resultados
  ├─ app/*.rs     una sección por archivo
  └─ worker.rs    hilo que llama a crypton-api (Job → Outcome)

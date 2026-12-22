@@ -153,9 +153,17 @@ jobs:
           & "$dir\crypton.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'la CLI instalada no arranca' }
           if (-not (Test-Path "$dir\crypton-desktop.exe")) { throw 'falta la aplicación de escritorio' }
+          # Doble clic en un .crp: tipo asociado, con la ruta entre comillas.
+          $classes = 'HKCU:\Software\Classes'
+          if ((Get-ItemProperty "$classes\.crp").'(default)' -ne 'CRYPTON.Container') { throw 'los .crp no quedan asociados' }
+          $open = (Get-ItemProperty "$classes\CRYPTON.Container\shell\open\command").'(default)'
+          if ($open -ne "`"$dir\crypton-desktop.exe`" `"%1`"") { throw "orden de apertura inesperada: $open" }
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
           Start-Sleep -Seconds 3
           if (Test-Path "$dir\crypton.exe") { throw 'la desinstalación dejó los ejecutables' }
+          foreach ($k in '.crp', 'CRYPTON.Container') {
+            if (Test-Path "$classes\$k") { throw "la desinstalación dejó la asociación: $k" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: instalador-windows-x86_64

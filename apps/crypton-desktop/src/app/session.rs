@@ -284,6 +284,20 @@ impl CryptonApp {
             access_card(ui, |ui| {
                 ui.label(RichText::new(tr("Iniciar sesión")).heading().color(theme::NAVY));
                 ui.add_space(2.0);
+        if let Some(p) = self.pending_open.first() {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            theme::notice(
+                ui,
+                Level::Info,
+                match self.pending_open.len() {
+                    1 => trf("Inicia sesión para abrir «{}».", &[&name]),
+                    n => trf(
+                        "Inicia sesión para abrir «{}» y {} más.",
+                        &[&name, &(n - 1)],
+                    ),
+                },
+            );
+        }
                 if self.safe_error {
                     theme::notice(
                         ui,

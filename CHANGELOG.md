@@ -3,6 +3,10 @@
 ## [Sin publicar]
 
 ### Corregido
+- Escritorio: **una sola ventana por carpeta de datos**. Con dos abiertas, guardar en una podía borrar
+  lo creado en la otra (incluida una identidad). La segunda pasa sus archivos a la primera y termina.
+- Escritorio: el bloqueo por inactividad también actúa con la ventana minimizada; antes esperaba a que
+  se volviera a mostrar.
 - Medición de rastros en Windows: el informe ya no confunde «cero entradas» de Prefetch o BAM con
   «hace falta administrador», y detecta valores nuevos del registro en claves que ya existían
   (MuiCache guarda la ruta de la aplicación de escritorio).
@@ -42,6 +46,14 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Abrir un `.crp` con doble clic** (instalador de Windows, opción marcada por defecto; no cambia la
+  asociación si `.crp` ya es de otro programa y se retira al desinstalar). `crypton-desktop` admite
+  archivos como argumentos: los selecciona tras iniciar sesión y no descifra nada por sí solo.
+- **Descifrar varios contenedores o una carpeta** en la aplicación de escritorio, junto a cada uno o en
+  otra carpeta. Uno que falle no detiene al resto; se puede exigir firma válida, y un resultado nunca
+  pisa otro archivo ni contenedor del mismo lote.
+- **Grupos de destinatarios** y «Los de la última vez» en *Cifrar*. Los grupos se guardan en
+  `grupos.conf` (solo nombres y huellas); al usarlos solo se marcan identidades conocidas y activas.
 - **Protección post-cuántica, experimental** (D-02, ADR-0017): suite CRP `0x0002` con X-Wing
   (X25519 + ML-KEM-768). Se pide con `--post-quantum` o con la casilla «Protección post-cuántica». Si
   a un destinatario le falta la clave, no se cifra; nunca se pasa a la suite clásica en silencio.

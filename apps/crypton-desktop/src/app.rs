@@ -31,11 +31,13 @@ use crypton_api::{
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
 
+use crate::groups::Groups;
 use crate::i18n::{self, tr, tr_dyn, trf, Lang};
+use crate::instance::{self, Claim};
 use crate::logic::{self, Availability, Op, Section, INACTIVITY_TIMEOUT_SECS};
 use crate::prefs::UiPrefs;
 use crate::theme::{self, Level};
-use crate::worker::{BatchReport, Done, Job, Outcome, Worker};
+use crate::worker::{BatchReport, DecryptBatch, Done, Job, Outcome, Worker};
 
 /// Para qué se abrió el diálogo de archivos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,8 @@ enum Target {
     EncryptOutput,
     DecryptInput,
     DecryptOutput,
+    /// Carpeta de destino de un lote.
+    DecryptDir,
     InspectContainer,
     ImportToMedium,
     ExportContainer,
@@ -121,6 +125,8 @@ struct EncryptForm {
     output: Option<PathBuf>,
     selected: BTreeSet<Fingerprint>,
     filter: String,
+    /// Nombre del grupo que guardar, actualizar o eliminar.
+    group_name: String,
     /// Identidad propia con la que firmar (CU-02); `None`: sin firma.
     sign_as: Option<Fingerprint>,
     /// La firma toma la identidad activa una sola vez; luego manda el usuario.
@@ -142,6 +148,12 @@ struct EncryptForm {
 struct DecryptForm {
     step: usize,
     input: Option<PathBuf>,
+    /// Lote: contenedores además de `input`.
+    extra: Vec<PathBuf>,
+    /// Carpeta de destino del lote; `None`: junto a cada contenedor.
+    out_dir: Option<PathBuf>,
+    require_signature: bool,
+    batch: Option<DecryptBatch>,
     output: Option<PathBuf>,
     overwrite: bool,
     verified: Option<VerifyReport>,
@@ -273,6 +285,15 @@ pub struct CryptonApp {
     /// Metadatos públicos del último contenedor inspeccionado.
     inspect: Option<(PathBuf, Result<InspectReport, String>)>,
     pending_inspect: Option<PathBuf>,
+    /// Archivos indicados al arrancar (doble clic), hasta poder abrirlos.
+    pending_open: Vec<PathBuf>,
+    /// Bloqueo que evita dos ventanas con la misma carpeta de datos.
+    window: Claim,
+    last_poll: Option<std::time::Instant>,
+    /// Grupos de destinatarios (fuera del almacén de claves).
+    groups: Groups,
+    /// Destinatarios del último cifrado de esta sesión; no se guarda en disco.
+    last_recipients: BTreeSet<Fingerprint>,
 
     cred_input: String,
     cred_confirm: String,
@@ -317,6 +338,7 @@ impl CryptonApp {
         let (has_keystore, identities, profile, view) = worker.snapshot();
         let last_check = (!matches!(startup, Startup::NotPortable))
             .then(|| (now_unix(), "integridad del software al arrancar"));
+        let groups = Groups::load(&home);
         let mut app = Self {
             home,
             platform: PlatformInfo::detect(),
@@ -340,6 +362,11 @@ impl CryptonApp {
             origin: None,
             inspect: None,
             pending_inspect: None,
+            pending_open: vec![],
+            window: Claim::Unknown,
+            last_poll: None,
+            groups,
+            last_recipients: BTreeSet::new(),
             cred_input: String::new(),
             cred_confirm: String::new(),
             new_identity_name: String::new(),
@@ -381,6 +408,80 @@ impl CryptonApp {
             }
         }
         app
+    }
+
+    /// Archivos que abrir en cuanto haya sesión.
+    pub fn open_after_unlock(&mut self, paths: Vec<PathBuf>) {
+        self.pending_open = paths;
+    }
+
+    pub fn keep_window(&mut self, window: Claim) {
+        self.window = window;
+    }
+
+    fn lock_if_inactive(&mut self, now: u64) {
+        let was_active = self.active();
+        self.session.tick(now);
+        if was_active && !self.active() {
+            self.on_locked(tr("Sesión bloqueada por inactividad."));
+        }
+    }
+
+    /// Atiende, una vez por segundo, a los procesos que han querido abrir otra
+    /// ventana: recoge sus archivos y pasa esta al frente.
+    fn poll_other_windows(&mut self, ctx: &egui::Context) {
+        if self
+            .last_poll
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(900))
+        {
+            return;
+        }
+        self.last_poll = Some(std::time::Instant::now());
+        // En el primer uso la carpeta de datos no existía al arrancar.
+        if matches!(self.window, Claim::Unknown) && self.has_keystore {
+            self.window = instance::claim(&self.home);
+        }
+        if !matches!(self.window, Claim::Mine(_)) {
+            return;
+        }
+        if let Some(paths) = instance::collect(&self.home) {
+            for p in paths {
+                if !self.pending_open.contains(&p) {
+                    self.pending_open.push(p);
+                }
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    /// Abre los archivos pendientes en la sección que les corresponde. Solo
+    /// los selecciona: nunca descifra ni cifra nada por sí solo.
+    fn open_pending(&mut self, ctx: &egui::Context) {
+        if self.pending_open.is_empty()
+            || !self.active()
+            || !self.idle()
+            || self.identities.is_empty()
+        {
+            return;
+        }
+        let paths = std::mem::take(&mut self.pending_open);
+        if !paths.iter().any(|p| p.exists()) {
+            self.push(
+                Level::Warn,
+                trf("No se encuentra el archivo: {}", &[&paths[0].display()]),
+            );
+        } else if !self.has_keys() {
+            // Un operador solo puede ver los metadatos públicos.
+            self.section = Section::Containers;
+            self.inspect_container(ctx, paths[0].clone());
+        } else if logic::all_containers(&paths) {
+            self.section = Section::Decrypt;
+            self.set_decrypt_inputs(ctx, &paths);
+        } else {
+            self.section = Section::Encrypt;
+            self.set_encrypt_inputs(&paths);
+        }
     }
 
     /// Cambia el idioma de la interfaz al momento, sin reiniciar.
@@ -553,6 +654,8 @@ impl CryptonApp {
         }
         self.dec.verified = None;
         self.dec.result = None;
+        self.dec.batch = None;
+        self.last_recipients.clear();
         if self.dec.step > dec_step::VERIFY {
             self.dec.step = dec_step::SELECT;
         }
@@ -668,6 +771,7 @@ impl CryptonApp {
                 for w in &r.warnings {
                     self.push(Level::Warn, tr_dyn(w));
                 }
+                self.last_recipients = r.recipients.iter().map(|i| i.fingerprint).collect();
                 self.enc.result = Some(r);
                 self.enc.batch = None;
                 self.enc.error = None;
@@ -681,6 +785,9 @@ impl CryptonApp {
                         trf("El lote se detuvo en {}: {}", &[&p.display(), &why]),
                     );
                 }
+                if let Some(r) = b.reports.first() {
+                    self.last_recipients = r.recipients.iter().map(|i| i.fingerprint).collect();
+                }
                 self.enc.result = None;
                 self.enc.batch = Some(b);
                 self.enc.error = None;
@@ -689,6 +796,25 @@ impl CryptonApp {
             Ok(Outcome::Decrypted(r)) => {
                 self.push(Level::Ok, tr("Contenedor verificado y descifrado."));
                 self.dec.result = Some(r);
+                self.dec.error = None;
+                self.dec.step = dec_step::RESULT;
+            }
+            Ok(Outcome::DecryptedMany(b)) => {
+                self.push(
+                    if b.failed.is_empty() && b.pending == 0 {
+                        Level::Ok
+                    } else {
+                        Level::Warn
+                    },
+                    trf(
+                        "{} de {} contenedores descifrados.",
+                        &[
+                            &b.reports.len(),
+                            &(b.reports.len() + b.failed.len() + b.pending),
+                        ],
+                    ),
+                );
+                self.dec.batch = Some(b);
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
             }
@@ -1035,18 +1161,21 @@ impl CryptonApp {
         if !self.active() {
             return;
         }
-        // Cifrar admite varios archivos y carpetas; lo demás, un archivo.
+        // Cifrar y Descifrar admiten varios archivos y carpetas; lo demás, uno.
         if self.section == Section::Encrypt && self.enc.step <= enc_step::REVIEW {
             self.set_encrypt_inputs(&paths);
+            return;
+        }
+        if self.section == Section::Decrypt {
+            if self.dec.step != dec_step::RUNNING && self.idle() {
+                self.set_decrypt_inputs(ctx, &paths);
+            }
             return;
         }
         if !path.is_file() {
             return;
         }
         match self.section {
-            Section::Decrypt if self.dec.step != dec_step::RUNNING => {
-                self.set_decrypt_input(ctx, path)
-            }
             Section::Containers => self.inspect_container(ctx, path),
             _ => self.push(
                 Level::Info,
@@ -1079,13 +1208,32 @@ impl CryptonApp {
         self.enc.step = enc_step::FILE;
     }
 
+    /// Contenedores elegidos para descifrar: uno sigue el asistente completo;
+    /// varios forman un lote.
+    fn set_decrypt_inputs(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+        let mut files = logic::expand_containers(paths);
+        if files.is_empty() {
+            self.push(Level::Info, tr("No hay contenedores en lo elegido."));
+            return;
+        }
+        let first = files.remove(0);
+        if files.is_empty() {
+            self.set_decrypt_input(ctx, first);
+        } else {
+            self.dec = DecryptForm {
+                input: Some(first),
+                extra: files,
+                ..DecryptForm::default()
+            };
+        }
+    }
+
     fn set_decrypt_input(&mut self, ctx: &egui::Context, path: PathBuf) {
-        self.dec.output = Some(logic::default_decrypt_output(&path));
-        self.dec.verified = None;
-        self.dec.result = None;
-        self.dec.error = None;
-        self.dec.step = dec_step::SELECT;
-        self.dec.input = Some(path.clone());
+        self.dec = DecryptForm {
+            output: Some(logic::default_decrypt_output(&path)),
+            input: Some(path.clone()),
+            ..DecryptForm::default()
+        };
         self.submit_from(ctx, Section::Decrypt, Job::Inspect { input: path });
     }
 
@@ -1140,6 +1288,7 @@ impl CryptonApp {
                 self.dec.overwrite = path.exists();
                 self.dec.output = Some(path);
             }
+            Target::DecryptDir => self.dec.out_dir = Some(path),
             Target::InspectContainer => self.inspect_container(ctx, path),
             Target::ImportToMedium => {
                 if let Some(dir) = containers::medium_containers_dir() {
@@ -1256,6 +1405,14 @@ impl CryptonApp {
 }
 
 impl eframe::App for CryptonApp {
+    /// También se ejecuta con la ventana minimizada.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_other_windows(ctx);
+        // El bloqueo por inactividad no puede depender de que se dibuje.
+        self.lock_if_inactive(now_unix());
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
@@ -1279,10 +1436,7 @@ impl CryptonApp {
         if was_active && ctx.input(|i| !i.events.is_empty()) {
             let _ = self.session.use_material(now);
         }
-        self.session.tick(now);
-        if was_active && !self.active() {
-            self.on_locked(tr("Sesión bloqueada por inactividad."));
-        }
+        self.lock_if_inactive(now);
         while let Some(done) = self.worker.poll() {
             self.handle(done);
         }
@@ -1293,6 +1447,7 @@ impl CryptonApp {
         }
         self.shortcuts(&ctx);
         self.dropped_file(&ctx);
+        self.open_pending(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
 
         // Ancho lógico de la ventana: por debajo de este umbral la barra
@@ -1367,9 +1522,12 @@ impl CryptonApp {
         self.repair_window(&ctx);
         self.dialog.update(&ctx);
         if let Some(paths) = self.dialog.take_picked_multiple() {
-            self.target = None;
+            let target = self.target.take();
             if self.active() {
-                self.set_encrypt_inputs(&paths);
+                match target {
+                    Some(Target::DecryptInput) => self.set_decrypt_inputs(&ctx, &paths),
+                    _ => self.set_encrypt_inputs(&paths),
+                }
             }
         }
         if let Some(path) = self.dialog.take_picked() {

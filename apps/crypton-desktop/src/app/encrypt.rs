@@ -6,6 +6,7 @@ use crypton_api::Fingerprint;
 use eframe::egui::{self, RichText};
 
 use super::{enc_step, kind_text, trust_text, CryptonApp, EncryptForm, Section, Target};
+use crate::groups;
 use crate::i18n::{tr, tr_dyn, trf};
 use crate::logic;
 use crate::theme::{self, Level};
@@ -186,6 +187,7 @@ impl CryptonApp {
                         .desired_width(220.0),
                 );
             });
+            changed |= self.enc_groups(ui);
             ui.add_space(4.0);
             let filter = self.enc.filter.trim().to_lowercase();
             // Una fila por identidad: se parte en varias líneas si no cabe.
@@ -262,6 +264,112 @@ impl CryptonApp {
                 theme::hint(ui, &check.errors.join(" "));
             }
         });
+    }
+
+    /// Atajos de selección: los últimos destinatarios y los grupos guardados.
+    /// Solo marcan casillas; la revisión sigue mostrando a cada persona.
+    fn enc_groups(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut add: Option<Vec<Fingerprint>> = None;
+        let mut missing = vec![];
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("Marcar:"));
+            if ui
+                .add_enabled(
+                    !self.last_recipients.is_empty(),
+                    egui::Button::new(tr("Los de la última vez")).small(),
+                )
+                .on_hover_text(tr(
+                    "Destinatarios del último cifrado de esta sesión. No se guardan en disco.",
+                ))
+                .clicked()
+            {
+                add = Some(self.last_recipients.iter().copied().collect());
+            }
+            for g in self.groups.iter() {
+                if ui
+                    .small_button(format!("{} ({})", g.name, g.members.len()))
+                    .on_hover_text(tr("Marca a los miembros de este grupo"))
+                    .clicked()
+                {
+                    let a = g.apply(&self.identities);
+                    add = Some(a.usable);
+                    missing = a.missing;
+                    chosen = Some(g.name.clone());
+                }
+            }
+            if ui
+                .add_enabled(
+                    !self.enc.selected.is_empty(),
+                    egui::Button::new(tr("Quitar todos")).small(),
+                )
+                .clicked()
+            {
+                self.enc.selected.clear();
+                add = Some(vec![]);
+            }
+        });
+        if let Some(name) = chosen {
+            if !missing.is_empty() {
+                self.push(
+                    Level::Warn,
+                    trf(
+                        "Del grupo «{}» no se marcaron, porque ya no están disponibles: {}.",
+                        &[&name, &missing.join(", ")],
+                    ),
+                );
+            }
+            self.enc.group_name = name;
+        }
+        let changed = add.is_some();
+        self.enc.selected.extend(add.into_iter().flatten());
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("Grupo:"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.enc.group_name)
+                    .hint_text(tr("nombre del grupo"))
+                    .char_limit(groups::MAX_NAME)
+                    .desired_width(160.0),
+            );
+            let name = self.enc.group_name.trim().to_owned();
+            let exists = self.groups.get(&name).is_some();
+            let ready = groups::valid_name(&name) && !self.enc.selected.is_empty();
+            let label = if exists {
+                tr("Actualizar con lo marcado")
+            } else {
+                tr("Guardar lo marcado")
+            };
+            if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                let mut g = self.groups.clone();
+                if g.set(&name, self.enc.selected.iter().copied().collect()) {
+                    self.store_groups(g, trf("Grupo «{}» guardado.", &[&name]));
+                }
+            }
+            if exists && ui.button(tr("Eliminar grupo")).clicked() {
+                let mut g = self.groups.clone();
+                g.remove(&name);
+                self.store_groups(g, trf("Grupo «{}» eliminado.", &[&name]));
+                self.enc.group_name.clear();
+            }
+        });
+        changed
+    }
+
+    fn store_groups(&mut self, groups: groups::Groups, done: String) {
+        match groups.save(&self.home) {
+            Ok(()) => {
+                self.groups = groups;
+                self.push(Level::Ok, done);
+            }
+            Err(e) => self.push(
+                Level::Warn,
+                trf(
+                    "No se pudieron guardar los grupos: {}",
+                    &[&tr_dyn(&e.to_string())],
+                ),
+            ),
+        }
     }
 
     fn enc_review(&mut self, ui: &mut egui::Ui) {

@@ -212,7 +212,10 @@ fn all_screens(out: Option<&Path>) {
                 a.restore.backup = Some(dir.path().join("copia de seguridad del almacén.json"));
             });
             let locked = CryptonApp::new(home.clone(), Profile::Minimal, Startup::NotPortable);
-            shot(out, "00-acceso", width, locked, |_, _| {});
+            let c = ct.clone();
+            shot(out, "00-acceso", width, locked, |a, _| {
+                a.open_after_unlock(vec![c]);
+            });
 
             let mut app = unlocked(home.clone());
             for s in Section::ALL {
@@ -231,6 +234,11 @@ fn all_screens(out: Option<&Path>) {
                 a.section = Section::Encrypt;
                 a.set_encrypt_input(i);
                 a.enc.step = enc_step::RECIPIENTS;
+                let all: Vec<_> = a.identities.iter().map(|i| i.fingerprint).collect();
+                a.groups.set("Equipo de proyecto", all.clone());
+                a.groups.set("Familia", all.clone());
+                a.enc.group_name = "Familia".into();
+                a.last_recipients.extend(all);
             });
             app = shot(out, "21-cifrar-revision", width, app, |a, _| {
                 a.section = Section::Encrypt;
@@ -255,6 +263,38 @@ fn all_screens(out: Option<&Path>) {
                     },
                 );
             });
+            let c = ct.clone();
+            app = shot(out, "32-descifrar-varios", width, app, |a, _| {
+                a.section = Section::Decrypt;
+                a.dec = crate::app::DecryptForm {
+                    input: Some(c.clone()),
+                    extra: vec![c],
+                    ..Default::default()
+                };
+            });
+            // Uno se abre y el otro falla: un archivo que no es un contenedor.
+            let items = vec![
+                (ct.clone(), dir.path().join(format!("{lang:?}-{width}.txt"))),
+                (input.clone(), dir.path().join("no.txt")),
+            ];
+            app = shot(
+                out,
+                "33-descifrar-varios-resultado",
+                width,
+                app,
+                |a, ctx| {
+                    a.submit_from(
+                        ctx,
+                        Section::Decrypt,
+                        Job::DecryptMany {
+                            credential: cred(),
+                            items,
+                            overwrite: false,
+                            require_signature: false,
+                        },
+                    );
+                },
+            );
             let c = ct.clone();
             let _ = shot(out, "40-contenedores", width, app, |a, ctx| {
                 a.section = Section::Containers;
@@ -330,4 +370,34 @@ fn language_switch_is_immediate_and_saved_outside_the_keystore() {
     assert_eq!(again.lang, Lang::En);
     assert_eq!(i18n::lang(), Lang::En);
     i18n::set_lang(Lang::Es);
+}
+
+/// Doble clic en un contenedor: se abre en su sección al iniciar sesión, solo
+/// seleccionado; descifrar sigue siendo decisión del usuario.
+#[test]
+fn files_given_at_startup_open_after_unlock() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, input, ct) = fixture(dir.path());
+    i18n::set_lang(Lang::Es);
+    let ctx = egui::Context::default();
+    let mut app = CryptonApp::new(home.clone(), Profile::Minimal, Startup::NotPortable);
+    app.open_after_unlock(vec![ct.clone()]);
+    app.open_pending(&ctx);
+    assert!(app.dec.input.is_none(), "sin sesión no se abre nada");
+
+    let mut app = unlocked(home);
+    app.open_after_unlock(vec![ct.clone()]);
+    app.open_pending(&ctx);
+    assert_eq!(app.section, Section::Decrypt);
+    assert_eq!(app.dec.input.as_ref(), Some(&ct));
+    assert!(app.pending_open.is_empty() && app.dec.result.is_none());
+    settle(&mut app);
+    assert!(app.inspection_of(Some(&ct)).is_some_and(|r| r.is_ok()));
+
+    app.open_after_unlock(vec![ct.clone(), ct.with_extension("no")]);
+    app.open_pending(&ctx);
+    assert_eq!(app.section, Section::Encrypt, "no todos son contenedores");
+    app.open_after_unlock(vec![input.clone()]);
+    app.open_pending(&ctx);
+    assert_eq!(app.enc.input.as_ref(), Some(&input));
 }

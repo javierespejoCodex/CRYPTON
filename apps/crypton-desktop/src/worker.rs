@@ -99,6 +99,14 @@ pub enum Job {
         output: PathBuf,
         overwrite: bool,
     },
+    /// Varios contenedores (entrada, salida). Uno que falle no detiene al resto.
+    DecryptMany {
+        credential: Credential,
+        items: Vec<(PathBuf, PathBuf)>,
+        overwrite: bool,
+        /// Solo con firma válida de una identidad conocida y activa.
+        require_signature: bool,
+    },
     Verify {
         credential: Credential,
         input: PathBuf,
@@ -204,7 +212,7 @@ impl Job {
             Job::Diagnose { .. } => tr("Diagnosticando…"),
             Job::Encrypt { .. } => tr("Cifrando…"),
             Job::EncryptMany { .. } => tr("Cifrando los archivos…"),
-            Job::Decrypt { .. } => tr("Verificando y descifrando…"),
+            Job::Decrypt { .. } | Job::DecryptMany { .. } => tr("Verificando y descifrando…"),
             Job::Verify { .. } => tr("Verificando…"),
             Job::Inspect { .. } => tr("Leyendo metadatos…"),
             Job::CopyFile { .. } => tr("Copiando el contenedor…"),
@@ -247,6 +255,7 @@ pub enum Outcome {
     /// Lote: contenedores creados y, si se detuvo, el archivo que falló.
     EncryptedMany(BatchReport),
     Decrypted(DecryptReport),
+    DecryptedMany(DecryptBatch),
     Verified(VerifyReport),
     Inspected(InspectReport),
 }
@@ -259,6 +268,16 @@ pub struct BatchReport {
     /// cifrados y completos.
     pub failed: Option<(PathBuf, String)>,
     /// Archivos que no llegaron a procesarse.
+    pub pending: usize,
+}
+
+/// Resultado de descifrar varios contenedores.
+#[derive(Debug, Clone, Default)]
+pub struct DecryptBatch {
+    pub reports: Vec<DecryptReport>,
+    /// Contenedores que no se abrieron y motivo; de ellos no se escribe nada.
+    pub failed: Vec<(PathBuf, String)>,
+    /// No procesados porque se canceló.
     pub pending: usize,
 }
 
@@ -723,6 +742,50 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         } => c
             .decrypt_file(&credential, &input, &output, overwrite)
             .map(Outcome::Decrypted),
+        Job::DecryptMany {
+            credential,
+            items,
+            overwrite,
+            require_signature,
+        } => {
+            let progress = c.progress();
+            let n = items.len();
+            let mut batch = DecryptBatch::default();
+            // Rutas que nunca se sobrescriben: los propios contenedores del lote
+            // y lo que se va escribiendo (dos pueden tener el mismo destino).
+            let key = |p: &PathBuf| p.to_string_lossy().to_lowercase();
+            let mut keep: Vec<String> = items.iter().map(|(i, _)| key(i)).collect();
+            for (k, (input, output)) in items.iter().enumerate() {
+                if let Some(p) = &progress {
+                    p.set_item(k as u64 + 1, n as u64);
+                }
+                let overwrite = overwrite && !keep.contains(&key(output));
+                let res = if require_signature {
+                    c.decrypt_file_signed_only(&credential, input, output, overwrite)
+                } else {
+                    c.decrypt_file(&credential, input, output, overwrite)
+                };
+                match res {
+                    Ok(r) => {
+                        keep.push(key(output));
+                        batch.reports.push(r);
+                    }
+                    Err(Error::Cancelled) if batch.reports.is_empty() => {
+                        return Err(Error::Cancelled)
+                    }
+                    Err(Error::Cancelled) => {
+                        batch.pending = n - k;
+                        break;
+                    }
+                    // Credencial, rol o bloqueo: afecta a todos, no a este archivo.
+                    Err(e) if e.is_authentication() || matches!(e, Error::Forbidden { .. }) => {
+                        return Err(e)
+                    }
+                    Err(e) => batch.failed.push((input.clone(), tr_dyn(&e.to_string()))),
+                }
+            }
+            Ok(Outcome::DecryptedMany(batch))
+        }
         Job::Verify { credential, input } => {
             c.verify_file(&credential, &input).map(Outcome::Verified)
         }
@@ -1268,6 +1331,99 @@ mod tests {
         };
         assert_eq!(b.reports.len(), 3);
         assert!(b.failed.is_none());
+    }
+
+    #[test]
+    fn decrypt_many_continues_after_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home: home.clone(),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Ana".into(),
+            },
+        );
+        let me = w.snapshot().1[0].fingerprint;
+        let out = dir.path().join("salida");
+        std::fs::create_dir_all(&out).unwrap();
+        // Dos archivos con el mismo nombre en carpetas distintas; el segundo, sin firma.
+        let mut items = vec![];
+        for (sub, sign_as) in [("uno", Some(me)), ("dos", None)] {
+            let d = dir.path().join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("nota.txt"), sub).unwrap();
+            let ct = d.join("nota.txt.crp");
+            run_job(
+                &mut w,
+                Job::Encrypt {
+                    credential: cred(),
+                    input: d.join("nota.txt"),
+                    output: ct.clone(),
+                    recipients: vec![me],
+                    sign_as,
+                    overwrite: false,
+                    hide_recipient_count: false,
+                    hybrid: false,
+                },
+            );
+            items.push((ct, out.join("nota.txt")));
+        }
+        let bad = dir.path().join("malo.crp");
+        std::fs::write(&bad, b"no es un contenedor").unwrap();
+        items.insert(0, (bad.clone(), out.join("malo")));
+        let mut run = |items: &[(PathBuf, PathBuf)], credential, require_signature| {
+            run_job(
+                &mut w,
+                Job::DecryptMany {
+                    credential,
+                    items: items.to_vec(),
+                    overwrite: true,
+                    require_signature,
+                },
+            )
+            .result
+        };
+
+        // El malo no detiene al resto, y el segundo no pisa al primero aunque
+        // se permita sobrescribir.
+        let Ok(Outcome::DecryptedMany(b)) = run(&items, cred(), false) else {
+            panic!()
+        };
+        assert_eq!((b.reports.len(), b.failed.len(), b.pending), (1, 2, 0));
+        assert_eq!(b.failed[0].0, bad);
+        assert_eq!(std::fs::read(out.join("nota.txt")).unwrap(), b"uno");
+        assert!(!out.join("malo").exists());
+
+        // Exigiendo firma, el que no la lleva no escribe nada.
+        items[2].1 = out.join("otra.txt");
+        let Ok(Outcome::DecryptedMany(b)) = run(&items, cred(), true) else {
+            panic!()
+        };
+        assert_eq!((b.reports.len(), b.failed.len()), (1, 2));
+        assert!(!out.join("otra.txt").exists());
+
+        // Un destino que coincide con otro contenedor del lote no lo pisa.
+        let original = std::fs::read(&items[2].0).unwrap();
+        let clash = [(items[1].0.clone(), items[2].0.clone()), items[2].clone()];
+        let Ok(Outcome::DecryptedMany(b)) = run(&clash, cred(), false) else {
+            panic!()
+        };
+        assert_eq!((b.reports.len(), b.failed.len()), (1, 1));
+        assert_eq!(std::fs::read(&items[2].0).unwrap(), original);
+
+        // Una credencial que ya no vale detiene el lote entero.
+        let wrong = Credential::new("otra-credencial-mala".to_owned());
+        assert!(run(&items, wrong, false).is_err_and(|e| e.is_authentication()));
     }
 
     #[test]

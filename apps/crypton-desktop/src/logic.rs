@@ -24,8 +24,7 @@ pub fn default_encrypt_output(input: &Path) -> PathBuf {
 pub fn expand_inputs(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf| {
-        let is_crp = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("crp"));
-        if !is_crp && !out.contains(&p) {
+        if !is_container(&p) && !out.contains(&p) {
             out.push(p);
         }
     };
@@ -46,6 +45,54 @@ pub fn expand_inputs(paths: &[PathBuf]) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+fn is_container(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("crp"))
+}
+
+/// Contenedores que descifrar a partir de lo elegido o arrastrado: los
+/// archivos tal cual y, de cada carpeta, sus `.crp` directos.
+pub fn expand_containers(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        let mut found = if p.is_dir() {
+            std::fs::read_dir(p)
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .filter(|f| f.is_file() && is_container(f))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else if p.is_file() {
+            vec![p.clone()]
+        } else {
+            vec![]
+        };
+        found.sort();
+        for f in found {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// Destino de cada contenedor de un lote: junto a él o en `dir`.
+pub fn batch_decrypt_output(input: &Path, dir: Option<&Path>) -> PathBuf {
+    let out = default_decrypt_output(input);
+    match (dir, out.file_name()) {
+        (Some(d), Some(name)) => d.join(name),
+        _ => out,
+    }
+}
+
+/// Los archivos indicados al arrancar son contenedores (se descifran) o no
+/// (se cifran).
+pub fn all_containers(paths: &[PathBuf]) -> bool {
+    paths.iter().all(|p| is_container(p))
 }
 
 pub fn default_decrypt_output(input: &Path) -> PathBuf {
@@ -372,7 +419,30 @@ pub fn seconds_to_autolock(last_activity: u64, now: u64) -> u64 {
 }
 
 #[cfg(test)]
+pub fn test_identity(byte: u8, name: &str, local: bool, active: bool) -> IdentitySummary {
+    tests::id(byte, name, local, active)
+}
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn expand_containers_and_batch_outputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        for n in ["b.txt.crp", "a.txt.CRP", "nota.txt"] {
+            std::fs::write(d.join(n), "x").unwrap();
+        }
+        let got = super::expand_containers(&[d.to_path_buf(), d.join("b.txt.crp")]);
+        assert_eq!(got, [d.join("a.txt.CRP"), d.join("b.txt.crp")]);
+        assert!(super::all_containers(&got));
+        assert!(!super::all_containers(&[d.join("nota.txt")]));
+        assert_eq!(super::batch_decrypt_output(&got[1], None), d.join("b.txt"));
+        assert_eq!(
+            super::batch_decrypt_output(&got[1], Some(&d.join("otra"))),
+            d.join("otra").join("b.txt")
+        );
+    }
+
     #[test]
     fn expand_inputs_files_and_folders() {
         let dir = tempfile::tempdir().unwrap();
@@ -400,7 +470,7 @@ mod tests {
     use super::*;
     use crypton_api::{RevocationReason, TrustState};
 
-    fn id(byte: u8, name: &str, local: bool, active: bool) -> IdentitySummary {
+    pub(super) fn id(byte: u8, name: &str, local: bool, active: bool) -> IdentitySummary {
         IdentitySummary {
             fingerprint: Fingerprint::from_bytes([byte; 32]),
             name: name.into(),

@@ -242,6 +242,14 @@ crypton-desktop                         # directorio de datos por defecto
 crypton-desktop --home D:\datos --profile portable
 ```
 
+**Doble clic en un `.crp`:** el instalador lo asocia a CRYPTON (puedes desmarcarlo). Se abre la
+aplicación, inicias sesión y el contenedor aparece elegido en *Descifrar*; no se descifra nada hasta
+que lo autorizas. Si la aplicación ya estaba abierta, se usa esa ventana. Desde un medio portable no
+se asocia nada, para no dejar rastros: arrastra el archivo a la ventana.
+
+No cambies identidades o contactos con la CLI mientras la aplicación esté abierta: cada una guarda
+lo que leyó al empezar y podría deshacer los cambios de la otra.
+
 Usa el mismo directorio de datos que la CLI. Al abrirla:
 
 * **Sin almacén**: crea uno eligiendo perfil y credencial (cuenta `admin`), o elige
@@ -268,9 +276,15 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   verifica, una **barra de progreso** muestra cuánto lleva, y **Cancelar** lo detiene sin dejar
   ningún archivo a medias. Si un archivo de un lote falla, el lote se detiene ahí y los
   anteriores quedan cifrados y completos.
+  **Grupos**: marca a varias personas, escribe un nombre y pulsa *Guardar lo marcado*; la próxima vez
+  basta con pulsar el grupo. *Los de la última vez* repite el último cifrado de la sesión. Comprueba
+  siempre los destinatarios en la revisión: quien pueda modificar tu carpeta de datos podría cambiar
+  un grupo. `grupos.conf` guarda nombres y huellas sin cifrar.
 * **Descifrar**: contenedor → estructura y versión (si es para ti se sabe al verificar) → *Verificar autenticidad* →
   destino → *Autorizar y descifrar* → resultado. Si algo falla no se escribe ningún archivo
-  en claro.
+  en claro. También **varios contenedores o una carpeta** a la vez: se guardan junto a cada uno o en
+  la carpeta que elijas, y si uno falla se sigue con los demás. La autoría se ve al terminar; para no
+  abrir nada sin firma conocida, marca *Abrir solo los firmados por una identidad conocida y activa*.
 * **Contenedores**: metadatos públicos (versión, algoritmo, tamaño, número máximo de destinatarios), verificación
   de integridad sin escribir nada, exportar una copia y, en un medio portable, ver e importar
   contenedores de `containers/`.

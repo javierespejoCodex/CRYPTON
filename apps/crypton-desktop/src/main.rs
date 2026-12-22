@@ -2,40 +2,64 @@
 //!
 //! Usa exclusivamente `crypton-api`, igual que la CLI.
 //! Opciones: `--home <carpeta>` y `--profile <desktop|portable|minimal>`
-//! (también la variable `CRYPTON_HOME`). Desde un medio CRYPTON el perfil
+//! (también la variable `CRYPTON_HOME`). Los archivos indicados detrás se abren
+//! tras iniciar sesión (doble clic en un `.crp`). Desde un medio CRYPTON el perfil
 //! por defecto es portable y, antes de nada, se comprueba la integridad del
 //! software del medio (SC-02).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod groups;
 mod i18n;
+mod instance;
 mod logic;
 mod prefs;
 mod theme;
 mod worker;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crypton_api::portable::{self, Startup};
 use crypton_api::{default_home, Profile};
 use eframe::egui;
+use instance::Claim;
 
-fn parse_args() -> Result<(PathBuf, Profile), String> {
+/// Opciones de arranque.
+#[derive(Debug)]
+struct Args {
+    home: PathBuf,
+    profile: Profile,
+    /// Archivos que abrir al iniciar sesión, con la ruta completa.
+    open: Vec<PathBuf>,
+}
+
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
     let mut home: Option<PathBuf> = None;
     let mut profile = if portable::portable_root().is_some() {
         Profile::Portable
     } else {
         Profile::Desktop
     };
-    let mut args = std::env::args().skip(1);
+    let mut open = vec![];
+    let mut only_files = false;
+    let mut args = args.into_iter();
     while let Some(a) = args.next() {
-        match a.as_str() {
+        // Las rutas pueden no ser UTF-8; las opciones sí lo son.
+        let text = a.to_string_lossy().into_owned();
+        if only_files || !text.starts_with('-') {
+            open.push(std::path::absolute(&a).unwrap_or_else(|_| a.into()));
+            continue;
+        }
+        match text.as_str() {
+            "--" => only_files = true,
             "--home" => home = Some(args.next().ok_or("falta la carpeta tras --home")?.into()),
             "--profile" => {
                 profile = args
                     .next()
                     .ok_or("falta el perfil tras --profile")?
+                    .to_string_lossy()
                     .parse()
                     .map_err(|e: crypton_api::Error| e.to_string())?
             }
@@ -46,7 +70,11 @@ fn parse_args() -> Result<(PathBuf, Profile), String> {
         Some(h) => h,
         None => default_home(profile).map_err(|e| e.to_string())?,
     };
-    Ok((home, profile))
+    Ok(Args {
+        home,
+        profile,
+        open,
+    })
 }
 
 /// Mensaje cuando la ventana no se puede abrir: sin GPU ni controlador
@@ -92,13 +120,28 @@ fn report_start_failure(detail: &str) {
 }
 
 fn main() -> std::process::ExitCode {
-    let (home, profile) = match parse_args() {
+    let Args {
+        home,
+        profile,
+        open,
+    } = match parse_args(std::env::args_os().skip(1)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(1);
         }
     };
+    // Con una ventana ya abierta se le pasan los archivos, en lugar de abrir otra.
+    let window = instance::claim(&home);
+    if matches!(window, Claim::Taken) {
+        return match instance::hand_over(&home, &open) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: CRYPTON ya está abierto y no se le puede avisar: {e}");
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
     if let Some(root) = portable::portable_root() {
         let _ = portable::cleanup_leftovers(&root);
     }
@@ -127,7 +170,12 @@ fn main() -> std::process::ExitCode {
         eframe::run_native(
             "CRYPTON",
             options,
-            Box::new(move |_cc| Ok(Box::new(app::CryptonApp::new(home, profile, startup)))),
+            Box::new(move |_cc| {
+                let mut app = app::CryptonApp::new(home, profile, startup);
+                app.open_after_unlock(open);
+                app.keep_window(window);
+                Ok(Box::new(app))
+            }),
         )
     }));
     let detail = match run {
@@ -141,4 +189,26 @@ fn main() -> std::process::ExitCode {
     };
     report_start_failure(&detail);
     std::process::ExitCode::from(3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(a: &[&str]) -> Result<Args, String> {
+        parse_args(a.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn files_to_open_are_separated_from_options() {
+        let a = parse(&["--home", "datos", "informe final.pdf.crp"]).unwrap();
+        assert_eq!(a.home, PathBuf::from("datos"));
+        assert_eq!(a.open.len(), 1);
+        assert!(a.open[0].is_absolute() && a.open[0].ends_with("informe final.pdf.crp"));
+        // Tras «--», todo son archivos.
+        let a = parse(&["--home", "d", "--", "--raro.crp"]).unwrap();
+        assert!(a.open[0].ends_with("--raro.crp"));
+        assert!(parse(&["--desconocida"]).is_err());
+        assert!(parse(&["--home"]).is_err());
+    }
 }
