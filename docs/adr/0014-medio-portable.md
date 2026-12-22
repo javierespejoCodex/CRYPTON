@@ -123,4 +123,5 @@ factor y la derivación depende de él.
 * Medición de rastros en el anfitrión: hecha en Windows sin administrador
   ([informe](../measurements/2026-12-22-rastros-windows.md), `scripts/rastros-anfitrion.ps1`).
   Falta repetirla como administrador, en Linux y con una memoria USB real.
-* Decidir si se añade la firma de código del sistema operativo (Authenticode) a los binarios.
+* Decidir si se añade la firma de código del sistema operativo (Authenticode) a los binarios:
+  preparada en el CI, falta el certificado ([firma-de-codigo.md](../revision/firma-de-codigo.md)).

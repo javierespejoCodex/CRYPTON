@@ -99,6 +99,54 @@ jobs:
           cat rastros.md >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=rastros ${{ matrix.os }}::$(sed 's/%/%25/g' rastros.md | awk '{printf "%s%%0A", $0}')"
 
+  installer-windows:
+    # Instalador de Windows x86-64 (Inno Setup). Se instala, se ejecuta y se
+    # desinstala en silencio para comprobarlo. Solo se firma si hay
+    # certificado en los secretos (docs/revision/firma-de-codigo.md).
+    runs-on: windows-latest
+    env:
+      SIGN_PFX: ${{ secrets.CRYPTON_SIGN_PFX }}
+      SIGN_PASSWORD: ${{ secrets.CRYPTON_SIGN_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p crypton-cli -p crypton-desktop
+      - name: Firmar los ejecutables
+        if: env.SIGN_PFX != ''
+        shell: pwsh
+        run: ./scripts/sign-windows.ps1 target/release/crypton.exe, target/release/crypton-desktop.exe
+      - name: Crear el instalador
+        shell: pwsh
+        run: |
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          $v = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'crypton-desktop').version
+          & $iscc.FullName "/DAppVersion=$v" packaging/windows/crypton.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup falló' }
+      - name: Firmar el instalador
+        if: env.SIGN_PFX != ''
+        shell: pwsh
+        run: ./scripts/sign-windows.ps1 (Get-ChildItem target/installer/*.exe).FullName
+      - name: Instalar, ejecutar y desinstalar
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem target/installer/*.exe | Select-Object -First 1).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/NORESTART' -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\CRYPTON'
+          & "$dir\crypton.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'la CLI instalada no arranca' }
+          if (-not (Test-Path "$dir\crypton-desktop.exe")) { throw 'falta la aplicación de escritorio' }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\crypton.exe") { throw 'la desinstalación dejó los ejecutables' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows-x86_64
+          path: target/installer/*.exe
+
   dependencies:
     runs-on: ubuntu-latest
     steps:
