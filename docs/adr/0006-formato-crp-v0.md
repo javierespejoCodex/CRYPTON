@@ -27,3 +27,5 @@ CRP 1.0 hay que resolver tres cuestiones que cambian bytes del formato:
 
 Los vectores fijos 0.1 y 0.2 se mantienen: CRP 1.0 deberá seguir abriéndolos o declarar la
 migración.
+
+Propuesta de diseño para resolverlas (2026-12-22): [propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md), pendiente de decisión del autor.

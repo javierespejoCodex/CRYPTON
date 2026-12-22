@@ -35,3 +35,5 @@ un PC, 4 KiB rinde claramente peor. Hay que decidir si 4 KiB pasa a ser el míni
 **formato** (un lector 1.0 rechazaría bloques menores) o solo una **recomendación** del
 escritor, teniendo en cuenta el perfil `embedded`. También faltan las mediciones de Linux y
 ARM64.
+
+Propuesta (2026-12-22): mínimo de 4 KiB en CRP 1.0, manteniendo 1 KiB para leer 0.x ([propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md), § 4).
