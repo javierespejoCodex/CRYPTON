@@ -965,6 +965,9 @@ fn st14_stale_revocation_information_warns_or_rejects() {
     let p = bob.file("nota.txt");
     fs::write(&p, b"nota").unwrap();
     let admin = credential(BOB_CRED);
+    bob.c
+        .set_contact_verified(&admin, "Carol", true, None)
+        .unwrap();
 
     // Autoridad configurada pero ninguna lista aplicada: obsoleta.
     let st = bob.c.revocation_status();
@@ -1176,4 +1179,178 @@ fn progress_and_cancel() {
     // Sin seguimiento, todo vuelve a funcionar.
     alice.c.set_progress(None);
     alice.encrypt(&input, &crp2, &["Alice"]).unwrap();
+}
+
+/// Huella comprobada: se recuerda, exige coincidencia completa, avisa al
+/// cifrar y pasa a la sucesora que conserva el nombre.
+#[test]
+fn verified_fingerprint_is_remembered_and_inherited() {
+    let (mut alice, mut bob, _, _) = exchange();
+    let cred = credential(ALICE_CRED);
+    let warn = |u: &User, out: &str| {
+        u.c.encrypt_file(
+            &credential(u.cred),
+            &u.file("informe.pdf"),
+            &u.file(out),
+            &["Bob".into()],
+            None,
+            false,
+        )
+        .unwrap()
+        .warnings
+    };
+    assert!(warn(&alice, "1.crp")[0].contains("comprobado con su titular la huella de «Bob»"));
+
+    let bob_fp = bob.c.resolve("Bob").unwrap().fingerprint;
+    let own = alice.c.resolve("Alice").unwrap().fingerprint;
+    // Lo que dicta otra persona (o media huella) no vale.
+    for claim in [own.words_text(), bob_fp.to_hex()[..32].to_owned()] {
+        let r = alice
+            .c
+            .set_contact_verified(&cred, "Bob", true, Some(&claim));
+        assert!(matches!(r, Err(Error::Policy(m)) if m.contains("NO coincide")));
+        assert!(!alice.c.resolve("Bob").unwrap().verified);
+    }
+    let id = alice
+        .c
+        .set_contact_verified(&cred, "Bob", true, Some(&bob_fp.words_text()))
+        .unwrap();
+    assert!(id.verified);
+    assert!(warn(&alice, "2.crp").is_empty());
+    assert!(
+        Crypton::open(&alice.home)
+            .unwrap()
+            .resolve("Bob")
+            .unwrap()
+            .verified
+    );
+    assert!(alice
+        .c
+        .set_contact_verified(&cred, "Alice", true, None)
+        .is_err());
+
+    // Bob rota: un solo archivo, y la comprobación se conserva.
+    let rot = bob
+        .c
+        .rotate_identity(&credential(BOB_CRED), "Bob", None)
+        .unwrap();
+    assert_eq!(
+        bob.c.export_identity_change(&bob_fp.to_hex()).unwrap(),
+        rot.change_json
+    );
+    let got = alice.c.import_received(&cred, &rot.change_json).unwrap();
+    assert_eq!(got.contact.fingerprint, rot.new.fingerprint);
+    assert!(got.contact.verified);
+    let old = got.replaced.unwrap();
+    assert_eq!(old.fingerprint, bob_fp);
+    assert!(!old.trust.is_active());
+    // Quitar la marca vale para toda la cadena, no solo para la última.
+    let undone = alice
+        .c
+        .set_contact_verified(&cred, &rot.new.fingerprint.to_hex(), false, None)
+        .unwrap();
+    assert!(!undone.verified);
+    alice
+        .c
+        .set_contact_verified(&cred, &rot.new.fingerprint.to_hex(), true, None)
+        .unwrap();
+    assert!(matches!(
+        alice.c.import_revocation(&rot.change_json),
+        Err(Error::Policy(_))
+    ));
+    // Repetirlo no cambia nada.
+    alice.c.import_received(&cred, &rot.change_json).unwrap();
+    assert_eq!(alice.c.identities().len(), 3);
+
+    // Con otro nombre, hay que volver a comprobar.
+    let rot = bob
+        .c
+        .rotate_identity(
+            &credential(BOB_CRED),
+            &rot.new.fingerprint.to_hex(),
+            Some("Alicia"),
+        )
+        .unwrap();
+    let got = alice.c.import_received(&cred, &rot.change_json).unwrap();
+    assert!(!got.contact.verified && got.contact.predecessor.is_some());
+}
+
+#[test]
+fn identity_change_must_be_signed_by_a_known_identity() {
+    let (mut alice, mut bob, _, _) = exchange();
+    let cred = credential(ALICE_CRED);
+    let mut eve = User::new("Bob", "eva-credencial-333");
+    let evil = eve
+        .c
+        .rotate_identity(&credential("eva-credencial-333"), "Bob", None)
+        .unwrap();
+    let rot = bob
+        .c
+        .rotate_identity(&credential(BOB_CRED), "Bob", None)
+        .unwrap();
+    // Desconocida: no hay nadie que avale.
+    assert!(matches!(
+        alice.c.import_received(&cred, &evil.change_json),
+        Err(Error::Policy(_))
+    ));
+    // El documento de Eva con el registro de Bob, y al revés.
+    let part = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap();
+    for (doc, rev) in [
+        (&evil.change_json, &rot.change_json),
+        (&rot.change_json, &evil.change_json),
+    ] {
+        let mut mixed = part(doc);
+        mixed["revocation"] = part(rev)["revocation"].clone();
+        assert!(alice.c.import_received(&cred, &mixed.to_string()).is_err());
+    }
+    let id = alice.c.resolve("Bob").unwrap();
+    assert!(id.trust.is_active(), "un archivo malo no revoca a nadie");
+
+    // Si Bob ya consta como comprometida, su firma no avala a nadie.
+    alice
+        .c
+        .revoke_contact(&cred, "Bob", RevocationReason::Compromised)
+        .unwrap();
+    assert!(matches!(
+        alice.c.import_received(&cred, &rot.change_json),
+        Err(Error::IdentityRevoked(_))
+    ));
+}
+
+#[test]
+fn backup_reminder_follows_what_would_be_lost() {
+    let mut u = User::new("Ana", ALICE_CRED);
+    let cred = credential(ALICE_CRED);
+    let now = crypton_core::now_unix();
+    let why = |u: &User, at| u.c.backup_status().reminder(at).unwrap_or_default();
+    assert!(why(&u, now).contains("no consta ninguna copia"));
+    u.c.backup(&cred, &u.file("a.json"), false).unwrap();
+    assert_eq!(why(&u, now), "");
+    assert!(why(&u, now + 91 * 86_400).contains("días"));
+    u.c.create_identity(&cred, "Trabajo").unwrap();
+    assert!(why(&u, now).contains("no incluye 1"));
+    u.c.backup(&cred, &u.file("b.json"), false).unwrap();
+    assert_eq!(why(&u, now), "");
+    u.c.change_credential(&cred, &credential("otra-credencial-44"))
+        .unwrap();
+    assert!(why(&u, now).contains("credencial anterior"));
+}
+
+#[test]
+fn common_credentials_are_refused_only_when_new() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("h");
+    for bad in ["12345678", "Contraseña2024!", "qwertyuiop"] {
+        assert!(matches!(
+            Crypton::init(&home, Profile::Minimal, &credential(bad)),
+            Err(Error::Policy(_))
+        ));
+        assert!(!Crypton::exists(&home));
+    }
+    let phrase = crypton_core::suggest_passphrase().unwrap();
+    assert_eq!(
+        crypton_core::check_credential(phrase.expose()),
+        Ok(crypton_core::Strength::Good)
+    );
+    Crypton::init(&home, Profile::Minimal, &credential(phrase.expose())).unwrap();
 }

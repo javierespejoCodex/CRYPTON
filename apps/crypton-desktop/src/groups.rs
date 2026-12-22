@@ -126,8 +126,24 @@ impl Group {
     pub fn apply(&self, known: &[IdentitySummary]) -> Applied {
         let mut a = Applied::default();
         for m in &self.members {
-            match known.iter().find(|i| i.fingerprint == *m) {
-                Some(i) if i.trust.is_active() => a.usable.push(*m),
+            let find = |f: Fingerprint| known.iter().find(|i| i.fingerprint == f);
+            let mut now = find(*m);
+            // Si renovó su identidad, el grupo sigue a la sucesora avalada.
+            for _ in 0..known.len() {
+                match now
+                    .filter(|i| !i.trust.is_active())
+                    .and_then(|i| i.successor)
+                {
+                    Some(next) if find(next).is_some() => now = find(next),
+                    _ => break,
+                }
+            }
+            match now {
+                Some(i) if i.trust.is_active() => {
+                    if !a.usable.contains(&i.fingerprint) {
+                        a.usable.push(i.fingerprint);
+                    }
+                }
                 Some(i) => a.missing.push(i.name.clone()),
                 None => a.missing.push(m.display_short()),
             }
@@ -192,5 +208,17 @@ mod tests {
         let a = g.apply(&known);
         assert_eq!(a.usable, [fp(1)]);
         assert_eq!(a.missing, ["Luis".to_owned(), fp(3).display_short()]);
+
+        // Luis renovó su identidad: el grupo pasa a la nueva, una sola vez.
+        let mut known = known.to_vec();
+        known[1].successor = Some(fp(4));
+        known.push(crate::logic::test_identity(4, "Luis", false, true));
+        let g = Group {
+            name: "g".into(),
+            members: vec![fp(2), fp(4)],
+        };
+        let a = g.apply(&known);
+        assert_eq!(a.usable, [fp(4)]);
+        assert!(a.missing.is_empty());
     }
 }

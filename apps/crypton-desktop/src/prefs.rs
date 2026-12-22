@@ -1,4 +1,5 @@
-//! Preferencias de la interfaz: idioma y tamaño del texto.
+//! Preferencias de la interfaz: idioma, tamaño del texto, aspecto, tiempo de
+//! bloqueo y primeros pasos.
 //!
 //! Se guardan en un archivo de texto aparte (`interfaz.conf`) dentro de la
 //! carpeta de datos, nunca en el almacén de claves: no son secretas, se leen
@@ -8,17 +9,29 @@
 use std::path::{Path, PathBuf};
 
 use crate::i18n::Lang;
+use crate::theme::Appearance;
 
 pub const FILE: &str = "interfaz.conf";
 
 /// Tamaños de texto que ofrece Configuración.
 pub const ZOOMS: [f32; 3] = [1.0, 1.15, 1.3];
 
+/// Minutos sin actividad que ofrece Configuración. Un valor fuera de la lista
+/// se ignora: este archivo no está protegido y no debe servir para desactivar el
+/// bloqueo.
+pub const LOCK_MINUTES: [u64; 5] = [1, 2, 5, 10, 15];
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct UiPrefs {
     /// `None`: no se ha elegido (se usa el idioma por defecto).
     pub lang: Option<Lang>,
     pub zoom: Option<f32>,
+    pub appearance: Option<Appearance>,
+    pub lock_minutes: Option<u64>,
+    /// Ya se ha cifrado algo desde esta carpeta de datos.
+    pub tested: bool,
+    /// El usuario ha ocultado los primeros pasos.
+    pub steps_hidden: bool,
 }
 
 fn path(home: &Path) -> PathBuf {
@@ -47,6 +60,16 @@ impl UiPrefs {
                         .ok()
                         .filter(|z| ZOOMS.iter().any(|k| (k - z).abs() < 0.001))
                 }
+                "aspecto" => p.appearance = Appearance::from_code(value),
+                "bloqueo" => {
+                    p.lock_minutes = value
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|m| LOCK_MINUTES.contains(m))
+                }
+                "cifrado_probado" => p.tested = value.trim() == "si",
+                "primeros_pasos" => p.steps_hidden = value.trim() == "ocultos",
                 _ => {}
             }
         }
@@ -60,6 +83,18 @@ impl UiPrefs {
         }
         if let Some(z) = self.zoom {
             s.push_str(&format!("texto = {z}\n"));
+        }
+        if let Some(a) = self.appearance {
+            s.push_str(&format!("aspecto = {}\n", a.code()));
+        }
+        if let Some(m) = self.lock_minutes {
+            s.push_str(&format!("bloqueo = {m}\n"));
+        }
+        if self.tested {
+            s.push_str("cifrado_probado = si\n");
+        }
+        if self.steps_hidden {
+            s.push_str("primeros_pasos = ocultos\n");
         }
         s
     }
@@ -83,11 +118,16 @@ mod tests {
         let p = UiPrefs {
             lang: Some(Lang::En),
             zoom: Some(1.15),
+            appearance: Some(Appearance::Dark),
+            lock_minutes: Some(10),
+            tested: true,
+            steps_hidden: true,
         };
         p.save(dir.path()).unwrap();
         assert_eq!(UiPrefs::load(dir.path()), p);
         // Valores desconocidos: se ignoran.
-        let q = UiPrefs::parse("idioma = fr\ntexto = 9\notra = 1\n");
+        let q =
+            UiPrefs::parse("idioma = fr\ntexto = 9\notra = 1\nbloqueo = 9999999\naspecto = x\n");
         assert_eq!(q, UiPrefs::default());
         // Nunca en el almacén de claves.
         assert!(!dir.path().join("keystore.json").exists());

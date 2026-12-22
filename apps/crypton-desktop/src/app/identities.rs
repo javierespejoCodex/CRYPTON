@@ -8,6 +8,7 @@
 use crypton_api::{Fingerprint, IdentitySummary, RevocationReason};
 use eframe::egui::{self, RichText};
 
+use super::fingerprint::{unverified_label, FingerprintDialog};
 use super::{trust_text, CryptonApp, RevokeDialog, RotateDialog, Target};
 use crate::i18n::{tr, trf};
 use crate::logic::{self, Availability};
@@ -93,7 +94,7 @@ impl CryptonApp {
             if admin
                 && ui
                     .add_enabled(idle, egui::Button::new(tr("Importar contacto…")))
-                    .on_hover_text(tr("Documento público (.cid.json) de otra persona"))
+                    .on_hover_text(tr("Documento público (.cid.json) de otra persona o su cambio de identidad (.cambio.json)"))
                     .clicked()
             {
                 self.open_dialog(Target::ImportContact, false);
@@ -110,7 +111,23 @@ impl CryptonApp {
         });
         ui.add_space(4.0);
 
+        let old: Vec<&str> = self
+            .own_active()
+            .iter()
+            .filter(|i| !i.hybrid)
+            .map(|i| i.name.as_str())
+            .collect();
+        if admin && !old.is_empty() {
+            theme::notice(
+                ui,
+                Level::Info,
+                trf("Sin clave post-cuántica: {}. Con «Renovar…» la obtiene y se crea un solo archivo que enviar a tus contactos.", &[&old.join(", ")]),
+            );
+            ui.add_space(4.0);
+        }
+
         let mut action: Option<(Target, bool)> = None;
+        let mut show: Option<Fingerprint> = None;
         let mut remove: Option<Fingerprint> = None;
         let mut revoke: Option<RevokeDialog> = None;
         let mut rotate: Option<RotateDialog> = None;
@@ -140,21 +157,30 @@ impl CryptonApp {
                     // Fila adaptable: nombre y estado, huella completa (que
                     // se parte en varias líneas si no cabe) y acciones.
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&id.name).strong().color(theme::NAVY));
+                        ui.label(RichText::new(&id.name).strong().color(theme::heading()));
                         ui.label(trust_text(&id.trust));
                         if !id.hybrid && id.trust.is_active() {
                             ui.label(
                                 RichText::new(tr("sin clave post-cuántica"))
                                     .small()
-                                    .color(theme::MUTED),
+                                    .color(theme::muted()),
                             )
                             .on_hover_text(tr("Identidad anterior a la protección post-cuántica. Funciona igual; al rotarla obtiene la clave nueva."));
+                        }
+                        if !id.verified && id.trust.is_active() {
+                            unverified_label(ui);
+                        } else if !id.local && id.trust.is_active() {
+                            ui.label(
+                                RichText::new(tr("✔ huella comprobada"))
+                                    .small()
+                                    .color(theme::ok()),
+                            );
                         }
                         if logic::has_namesake(&self.identities, id) {
                             ui.label(
                                 RichText::new(tr("⚠ nombre repetido"))
                                     .small()
-                                    .color(theme::WARN),
+                                    .color(theme::warn()),
                             );
                         }
                     });
@@ -163,7 +189,7 @@ impl CryptonApp {
                             RichText::new(id.fingerprint.to_hex())
                                 .monospace()
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         )
                         .wrap()
                         .selectable(true),
@@ -173,14 +199,14 @@ impl CryptonApp {
                         ui.label(
                             RichText::new(revoked_by_text(by))
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                     }
                     if let Some(next) = id.successor {
                         ui.label(
                             RichText::new(trf("→ sustituida por {}", &[&next.display_short()]))
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                     }
                     if let Some(prev) = id.predecessor {
@@ -190,16 +216,30 @@ impl CryptonApp {
                                 &[&prev.display_short()],
                             ))
                             .small()
-                            .color(theme::OK),
+                            .color(theme::ok()),
                         );
                     }
                     ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .small_button(tr("Huella…"))
+                                .on_hover_text(tr("En palabras y en QR, para compararla con su titular"))
+                                .clicked()
+                            {
+                                show = Some(id.fingerprint);
+                            }
                             if ui
                                 .small_button(tr("Exportar pública…"))
                                 .on_hover_text(tr("Documento público para compartir. No incluye la clave privada"))
                                 .clicked()
                             {
                                 action = Some((Target::Export(id.fingerprint), true));
+                            }
+                            if id.local && id.successor.is_some() && ui
+                                .small_button(tr("Exportar cambio…"))
+                                .on_hover_text(tr("El archivo para tus contactos: la identidad nueva y la firma que la avala"))
+                                .clicked()
+                            {
+                                action = Some((Target::ExportChange(id.fingerprint), true));
                             }
                             if !admin || !id.trust.is_active() {
                                 if admin && !id.local && ui.small_button(tr("Eliminar")).clicked() {
@@ -228,7 +268,7 @@ impl CryptonApp {
                                 }
                             }
                             if ui
-                                .add(egui::Button::new(RichText::new(tr("Revocar…")).color(theme::ERR)).small())
+                                .add(egui::Button::new(RichText::new(tr("Revocar…")).color(theme::err())).small())
                                 .on_hover_text(if id.local {
                                     tr("Revoca tu identidad con un registro firmado")
                                 } else {
@@ -251,6 +291,9 @@ impl CryptonApp {
                 }
             });
             ui.add_space(4.0);
+        }
+        if let Some(fp) = show {
+            self.fingerprint = Some(FingerprintDialog::new(fp));
         }
         if let Some((t, save)) = action {
             self.open_dialog(t, save);

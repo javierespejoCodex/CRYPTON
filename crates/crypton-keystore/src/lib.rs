@@ -26,11 +26,14 @@ use std::path::{Path, PathBuf};
 
 use crypton_crypto::{aead, hash, kdf, rng};
 use crypton_identity::{
-    IdentityDocument, IdentityKeys, PublicIdentity, RevocationList, RevocationListEntry,
-    RevocationReason, RevocationRecord, TrustState,
+    IdentityChange, IdentityDocument, IdentityKeys, PublicIdentity, RevocationList,
+    RevocationListEntry, RevocationReason, RevocationRecord, TrustState, CHANGE_FORMAT,
 };
 use crypton_storage::{ensure_private_dir, read_json, write_json_atomic, EventLog, WriteLock};
-use crypton_types::{Argon2Params, Credential, Error, Fingerprint, Profile, Result, Role, Secret};
+use crypton_types::words::WORDS;
+use crypton_types::{
+    credential_check, Argon2Params, Credential, Error, Fingerprint, Profile, Result, Role, Secret,
+};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -249,7 +252,45 @@ pub struct Contact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_by: Option<RevokedBy>,
     pub imported_at_unix: u64,
+    /// Cuándo comparó un administrador la huella con su titular. No está
+    /// autenticado: quien pueda escribir en la carpeta puede falsearlo, igual
+    /// que el propio documento.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_unix: Option<u64>,
 }
+
+/// Lo que puede contener un archivo de identidad recibido.
+#[derive(Debug)]
+pub enum ReceivedIdentity {
+    Document(Box<IdentityDocument>),
+    Change(Box<IdentityChange>),
+}
+
+impl ReceivedIdentity {
+    pub fn parse(json: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Kind {
+            format: String,
+        }
+        const WHAT: &str = "documento de identidad";
+        let kind: Kind = crypton_storage::read_json_str(json, WHAT)?;
+        Ok(if kind.format == CHANGE_FORMAT {
+            Self::Change(Box::new(crypton_storage::read_json_str(json, WHAT)?))
+        } else {
+            Self::Document(Box::new(crypton_storage::read_json_str(json, WHAT)?))
+        })
+    }
+}
+
+/// Frase aleatoria para proponer como credencial: 8 bits por palabra.
+pub fn suggest_passphrase() -> Result<Secret<String>> {
+    let mut b = rng::random_array::<SUGGESTED_WORDS>()?;
+    let s = b.map(|x| WORDS[usize::from(x)]).join(" ");
+    b.zeroize();
+    Ok(Secret::new(s))
+}
+
+const SUGGESTED_WORDS: usize = 7;
 
 /// Autoridad de revocación en la que confía esta instalación.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1324,9 +1365,94 @@ impl Keystore {
             revocation: None,
             revoked_by: None,
             imported_at_unix: now,
+            verified_unix: None,
         });
         self.commit_contacts(contacts)?;
         Ok(public)
+    }
+
+    /// Marca (o desmarca) la huella de un contacto como comprobada.
+    pub fn set_contact_verified(&mut self, fp: &Fingerprint, at: Option<u64>) -> Result<()> {
+        let i = self
+            .find_contact(fp)
+            .ok_or_else(|| Error::IdentityNotFound(fp.display_short()))?;
+        if at.is_some() && !self.contacts.contacts[i].trust.is_active() {
+            return Err(Error::IdentityRevoked(fp.display_short()));
+        }
+        let mut contacts = self.contacts.clone();
+        contacts.contacts[i].verified_unix = at;
+        self.commit_contacts(contacts)
+    }
+
+    /// Cambio de identidad propio, para (volver a) enviarlo a los contactos.
+    pub fn identity_change(&self, old: &Fingerprint) -> Result<IdentityChange> {
+        let rec = self.file.identities[self.find_identity(old)?]
+            .revocation
+            .clone();
+        let next = rec.as_ref().and_then(|r| r.successor().ok().flatten());
+        let (Some(rec), Some(next)) = (rec, next) else {
+            return Err(Error::Policy(
+                "esa identidad no se ha sustituido por otra".into(),
+            ));
+        };
+        let new = &self.file.identities[self.find_identity(&next)?];
+        Ok(IdentityChange::new(new.document.clone(), rec))
+    }
+
+    /// Aplica el cambio de identidad de un contacto: revoca la anterior e
+    /// importa la nueva en una sola escritura. Exige conocer la anterior: es su
+    /// firma la que avala a la nueva. Repetirlo no cambia nada.
+    pub fn apply_identity_change(
+        &mut self,
+        change: IdentityChange,
+        now: u64,
+    ) -> Result<(Fingerprint, Fingerprint)> {
+        let old = change.revocation.fingerprint()?;
+        if self.find_identity(&old).is_ok() {
+            return Err(Error::Policy(
+                "es el cambio de una identidad propia: envíalo a tus contactos".into(),
+            ));
+        }
+        let i = self.find_contact(&old).ok_or_else(|| {
+            Error::Policy(format!(
+                "no tienes como contacto la identidad anterior ({}): pide el documento público de la nueva y comprueba su huella",
+                old.display_short()
+            ))
+        })?;
+        let new = change
+            .verify(&self.contacts.contacts[i].document.verify()?)?
+            .fingerprint();
+        let mut contacts = self.contacts.clone();
+        let c = &mut contacts.contacts[i];
+        if c.trust.is_active() {
+            c.trust.revoke(
+                change.revocation.reason,
+                change.revocation.revoked_at_unix,
+                &old,
+            )?;
+            c.revocation = Some(change.revocation);
+        } else {
+            // Ya revocada por otra vía (p. ej. comprometida): su firma no avala.
+            let same = c
+                .revocation
+                .as_ref()
+                .and_then(|r| r.successor().ok().flatten());
+            if same != Some(new) {
+                return Err(Error::IdentityRevoked(old.display_short()));
+            }
+        }
+        if self.find_contact(&new).is_none() {
+            contacts.contacts.push(Contact {
+                document: change.document,
+                trust: TrustState::Active,
+                revocation: None,
+                revoked_by: None,
+                imported_at_unix: now,
+                verified_unix: None,
+            });
+        }
+        self.commit_contacts(contacts)?;
+        Ok((old, new))
     }
 
     /// Elimina un contacto. Uno que sea autoridad de revocación no se puede
@@ -1807,7 +1933,9 @@ fn check_credential_policy(credential: &Credential) -> Result<()> {
             crypton_types::MIN_CREDENTIAL_LEN
         )));
     }
-    Ok(())
+    credential_check::check(credential.expose())
+        .map(|_| ())
+        .map_err(|why| Error::Policy(format!("credencial rechazada: {why}")))
 }
 
 fn corrupt_sealed(e: Error) -> Error {
@@ -2439,7 +2567,7 @@ mod tests {
     #[test]
     fn rotating_a_v0_identity_gives_a_hybrid_successor() {
         let d = tempfile::tempdir().unwrap();
-        let c = cred("credencial-1");
+        let c = cred("almendra-renovada-1");
         let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
         let access = ks.unlock_account("admin", &c).unwrap();
         let u = access.keys().unwrap();

@@ -18,6 +18,8 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
+| Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
+| Credencial previsible | Se rechazan las más usadas, secuencias y repeticiones; medidor y frase sugerida al azar (56 bits). La estimación es orientativa | IT |
 | Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra | ST-13 |
 | Pérdida de claves o de la credencial (R08) | Copia sellada comprobable, certificado de revocación anticipado y rotación con sucesora firmada (ADR-0011) | IT |
 | Credencial expuesta | Cambio de credencial: nueva sal y nueva clave de cuenta que vuelve a envolver la KEK del almacén; la credencial antigua deja de abrirlo | IT |

@@ -35,11 +35,18 @@ Código: `apps/crypton-desktop/src/theme.rs` (identidad visual y componentes),
 | Bordes, separadores | Gris neutro | `#D9DEE5` |
 | Texto | Gris oscuro | `#303844` |
 
+**Modo oscuro** (Configuración › Aspecto: claro, por defecto; oscuro; o el del sistema): cambian el fondo
+(`#11161D`), los paneles (`#1B222C`), los bordes (`#374250`), el texto (`#D9DFE7`) y los títulos (`#C3D5F3`).
+La cabecera, la barra lateral y la acción principal son iguales en los dos. Los colores de estado se
+aclaran y conservan su significado. `theme::tests::text_is_readable_in_both_modes` exige un
+contraste de 4,5 (WCAG 2.1 AA) en los dos modos. En el código, los colores del contenido son
+funciones (`theme::ink()`…) y los de marca, constantes.
+
 Colores funcionales, siempre con **símbolo y texto** (no dependen solo del color):
 
 | Significado | Símbolo | Color |
 | --- | --- | --- |
-| Completado o verificado | ✔ | verde `#2E7D32` |
+| Completado o verificado | ✔ | verde `#2A752E` |
 | Aviso | ⚠ | ámbar `#A86200` |
 | Error, bloqueo o crítico | ✖ | rojo `#B71C1C` |
 | Información | ℹ | azul `#1F5FA8` |
@@ -56,8 +63,8 @@ en lugar de recortarse. El tamaño del texto se puede ampliar en
 Configuración (100 %, 115 %, 130 %).
 
 Idioma: español (por defecto) o inglés, a elegir en Configuración › Preferencias; el cambio
-se aplica al momento, sin reiniciar. El idioma y el tamaño del texto se guardan en
-`interfaz.conf`, en la carpeta de datos y fuera del almacén de claves (no son secretos y se
+se aplica al momento, sin reiniciar. Todas las preferencias (también el aspecto, el
+tiempo de bloqueo y los primeros pasos) se guardan en `interfaz.conf`, en la carpeta de datos y fuera del almacén de claves (no son secretos y se
 leen antes de iniciar sesión). Los grupos de destinatarios van en `grupos.conf`, en la misma carpeta.
 
 La ruta del almacén solo se muestra en Configuración › Acerca de; la pantalla de acceso
@@ -106,7 +113,9 @@ Sesión activa:
 cuenta, rol, segundo factor), *Identidad activa* (nombre, huella, confianza), *Software*
 (íntegro y firmado / íntegro sin firma comprobada / no íntegro / instalación local sin
 manifiesto), *Revocación* (frescura) y *Sistema* (SO y arquitectura, perfil, última
-comprobación). Debajo, *Servicios*: disponibilidad de cada sección.
+comprobación). Debajo, *Servicios*: disponibilidad de cada sección. Arriba, para el administrador,
+*Primeros pasos* (identidad, copia y archivo de prueba) hasta acabarlos u ocultarlos; después, solo el
+recordatorio de copia cuando haga falta.
 
 **Cifrar.** Asistente de cinco pasos (§ 6).
 
@@ -124,7 +133,11 @@ claves con nombre; la *clave pública* se comparte (*Exportar pública…*); la 
 nunca se muestra; la *confianza* es el estado (activa, revocada, sustituida, avalada). Elegir
 la *identidad activa* (la que firma por defecto). Administrador: aprovisionar, importar
 contactos, *Renovar…* (rotación, CU-15), *Certificado…*, *Revocar…* y eliminar contactos.
-Las huellas completas se muestran y los nombres repetidos se marcan.
+Las huellas completas se muestran y los nombres repetidos se marcan. *Huella…* abre la comparación: 16
+palabras, QR y huella completa; en un contacto, un campo para lo que diga su titular y *Marcar como
+comprobada* (solo si coincide por completo o si se declara haberla comparado de viva voz). Se abre sola
+al importar un contacto sin comprobar (ADR-0018). *Exportar cambio…* vuelve a generar el archivo de una
+renovación.
 
 **Guardian.** *Estado de los componentes* (software, sesión, almacén, revocación,
 plataforma); *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones* generadas por
@@ -132,8 +145,8 @@ plataforma); *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones
 controlada*: reparar el software del medio desde su copia firmada (verifica la firma antes,
 con confirmación), aplicar listas de revocación, ir a copias de seguridad.
 
-**Configuración.** Preferencias (idioma, tamaño del texto, perfil, almacén, bloqueo, atajos);
-credencial; archivo de clave (segundo factor); para el administrador: copias de seguridad
+**Configuración.** Preferencias (idioma, tamaño del texto, aspecto, tiempo de bloqueo, perfil, almacén,
+atajos); credencial (con medidor y sugerencia de frase); archivo de clave (segundo factor); para el administrador: copias de seguridad
 (guardar y comprobar), cuentas y roles, revocación (plazos de aviso y bloqueo, autoridades, emitir
 lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
 
@@ -240,7 +253,8 @@ porque no dependen del estado de la aplicación.
 | Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
 | Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
 | Interfaz Portable separada | Futuro: hoy la misma app detecta el medio |
-| Tema oscuro | No previsto |
+| Modo oscuro | Actual: claro, oscuro o el del sistema |
+| Leer un QR con la cámara | No previsto |
 
 ## 13. Arquitectura de la interfaz
 
@@ -278,12 +292,12 @@ tiene traducción o no tiene los mismos huecos.
 
 `apps/crypton-desktop/src/app/snapshots.rs` crea un almacén temporal (identidades y contactos
 con nombres largos y un contenedor) y recorre todas las pantallas, en español y en inglés, a
-540, 700, 900 y 1200 px de ancho. `screens_fit_in_both_languages` (sin GPU, en el CI)
-comprueba con el árbol de accesibilidad que ningún elemento pasa del borde derecho; la prueba
-`snapshots` guarda además las capturas (`es-…png`, `en-…png`):
+540, 700, 900 y 1200 px de ancho. `screens_fit_in_spanish` y `screens_fit_in_english` (sin GPU, en el CI)
+comprueban con el árbol de accesibilidad que ningún elemento pasa del borde derecho; las pruebas
+`snapshots_es` y `snapshots_en` guardan además las capturas (`es-…png`, `en-…png`), también en oscuro:
 
 ```
-CRYPTON_SNAPSHOT_DIR=<carpeta> cargo test -p crypton-desktop snapshots -- --ignored
+CRYPTON_SNAPSHOT_DIR=<carpeta> cargo test -p crypton-desktop snapshots_ -- --ignored
 ```
 
 Regla de maquetación: nada de tablas de ancho fijo en las pantallas. Se usan filas

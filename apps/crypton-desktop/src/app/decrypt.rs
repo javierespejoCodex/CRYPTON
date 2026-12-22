@@ -100,7 +100,7 @@ impl CryptonApp {
                         theme::kv(
                             ui,
                             tr("Estructura"),
-                            RichText::new(tr("✔ cabecera válida")).color(theme::OK),
+                            RichText::new(tr("✔ cabecera válida")).color(theme::ok()),
                         );
                         theme::kv(ui, tr("Versión"), logic::crp_version_text(&r.info));
                         theme::kv(ui, tr("Tamaño"), logic::human_bytes(r.container_len));
@@ -290,7 +290,7 @@ impl CryptonApp {
             theme::card(ui, tr("No se abrieron (no se ha escrito nada)"), |ui| {
                 for (p, why) in &b.failed {
                     theme::path_label(ui, p);
-                    ui.label(RichText::new(why).small().color(theme::ERR));
+                    ui.label(RichText::new(why).small().color(theme::err()));
                 }
             });
         }

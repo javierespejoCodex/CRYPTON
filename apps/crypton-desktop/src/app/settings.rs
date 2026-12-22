@@ -4,10 +4,11 @@
 use crypton_api::{now_unix, Credential, Fingerprint, Role, DAY_SECS, MIN_CREDENTIAL_LEN};
 use eframe::egui::{self, RichText};
 
+use super::credential::new_credential_fields;
 use super::{clear, guardian::freshness_text, CryptonApp, Target};
-use crate::i18n::{self, tr, trf, Lang};
-use crate::prefs::ZOOMS;
-use crate::theme::{self, Level};
+use crate::i18n::{self, tr, tr_dyn, trf, Lang};
+use crate::prefs::{LOCK_MINUTES, ZOOMS};
+use crate::theme::{self, Appearance, Level};
 use crate::worker::Job;
 
 impl CryptonApp {
@@ -55,14 +56,43 @@ impl CryptonApp {
                     ui.radio_value(&mut self.zoom, z, label);
                 }
             });
+            let before = self.prefs;
+            let mut look = before.appearance.unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Aspecto:"));
+                for (a, label) in Appearance::ALL.into_iter().zip([
+                    tr("Claro"),
+                    tr("Oscuro"),
+                    tr("El del sistema"),
+                ]) {
+                    ui.radio_value(&mut look, a, label);
+                }
+            });
+            if look != before.appearance.unwrap_or_default() {
+                self.prefs.appearance = Some(look);
+            }
+            let mut minutes = self.session.inactivity_timeout() / 60;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Bloquear sin actividad tras:"))
+                    .on_hover_text(tr(
+                    "Con más tiempo, más rato queda abierta tu sesión si te levantas del equipo",
+                ));
+                for m in LOCK_MINUTES {
+                    ui.radio_value(&mut minutes, m, format!("{m} min"));
+                }
+            });
+            if minutes * 60 != self.session.inactivity_timeout() {
+                self.session.set_inactivity_timeout(minutes * 60);
+                self.prefs.lock_minutes = Some(minutes);
+            }
             if lang != self.lang {
                 self.set_language(lang);
-            } else if zoom != self.zoom {
+            } else if zoom != self.zoom || before != self.prefs {
                 self.save_prefs();
             }
             theme::hint(
                 ui,
-                tr("El idioma y el tamaño del texto se guardan en esta carpeta de datos, fuera del almacén de claves."),
+                tr("Las preferencias se guardan en esta carpeta de datos, fuera del almacén de claves."),
             );
             theme::kv_grid(ui, "prefs", |ui| {
                 theme::kv(
@@ -74,7 +104,6 @@ impl CryptonApp {
                     ),
                 );
                 theme::kv(ui, tr("Carpeta de datos"), self.home.display().to_string());
-                theme::kv(ui, tr("Bloqueo por inactividad"), tr("5 minutos"));
             });
             ui.add_space(4.0);
             ui.label(RichText::new(tr("Atajos de teclado")).strong());
@@ -100,25 +129,20 @@ impl CryptonApp {
         theme::card(ui, tr("Credencial de la cuenta"), |ui| {
             ui.label(trf("Cambia la credencial de tu cuenta «{}». Las demás cuentas, tus identidades y tus datos no cambian.", &[&self.me.as_ref().map(|m| m.name.as_str()).unwrap_or("?")]));
             theme::password_field(ui, &mut self.keys.current, tr("Credencial actual"));
-            theme::password_field(
+            let usable = new_credential_fields(
                 ui,
                 &mut self.keys.new,
-                &trf(
-                    "Credencial nueva (mínimo {} caracteres)",
-                    &[&MIN_CREDENTIAL_LEN],
-                ),
+                &mut self.keys.confirm,
+                &mut self.suggested,
+                [
+                    &trf(
+                        "Credencial nueva (mínimo {} caracteres)",
+                        &[&MIN_CREDENTIAL_LEN],
+                    ),
+                    tr("Repite la credencial nueva"),
+                ],
             );
-            theme::password_field(ui, &mut self.keys.confirm, tr("Repite la credencial nueva"));
-            let long_enough = self.keys.new.chars().count() >= MIN_CREDENTIAL_LEN;
-            let same = self.keys.new == self.keys.confirm;
-            if !self.keys.confirm.is_empty() && !same {
-                theme::notice(
-                    ui,
-                    Level::Error,
-                    tr("Las credenciales nuevas no coinciden."),
-                );
-            }
-            let ready = idle && !self.keys.current.is_empty() && long_enough && same;
+            let ready = idle && !self.keys.current.is_empty() && usable;
             if ui
                 .add_enabled(ready, theme::primary(tr("Cambiar credencial")))
                 .clicked()
@@ -128,6 +152,7 @@ impl CryptonApp {
                     new: Credential::new(std::mem::take(&mut self.keys.new)),
                 };
                 clear(&mut self.keys.confirm);
+                clear(&mut self.suggested);
                 self.submit(ui.ctx(), job);
             }
         });
@@ -183,6 +208,20 @@ impl CryptonApp {
         let idle = self.idle();
         theme::card(ui, tr("Copias de seguridad"), |ui| {
             ui.label(tr("Guarda en un archivo el almacén completo: identidades, contactos y claves privadas. Las claves siguen selladas con la credencial, así que la copia no sirve sin ella; guárdala igualmente en un lugar seguro y separado de la credencial."));
+            let now = now_unix();
+            match (self.backup.reminder(now), self.backup.last_unix) {
+                (Some(why), _) => {
+                    theme::notice(ui, Level::Warn, trf("Recordatorio: {}.", &[&tr_dyn(&why)]))
+                }
+                (None, Some(t)) => theme::hint(
+                    ui,
+                    &trf(
+                        "Última copia desde esta carpeta: hace {} días.",
+                        &[&(now.saturating_sub(t) / DAY_SECS)],
+                    ),
+                ),
+                (None, None) => {}
+            }
             if ui
                 .add_enabled(idle, theme::primary(tr("Guardar copia…")))
                 .clicked()
@@ -241,7 +280,7 @@ impl CryptonApp {
                             }
                         ))
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                     match a.locked_until_unix {
                         Some(t) => theme::badge(
@@ -258,8 +297,10 @@ impl CryptonApp {
                     if a.name != me
                         && ui
                             .add(
-                                egui::Button::new(RichText::new(tr("Eliminar")).color(theme::ERR))
-                                    .small(),
+                                egui::Button::new(
+                                    RichText::new(tr("Eliminar")).color(theme::err()),
+                                )
+                                .small(),
                             )
                             .on_hover_text(tr("Doble clic para eliminar la cuenta"))
                             .double_clicked()
@@ -292,23 +333,20 @@ impl CryptonApp {
                     ui.radio_value(&mut self.admin.new_role, r, i18n::role(r));
                 }
             });
-            theme::password_field(
+            let usable = new_credential_fields(
                 ui,
                 &mut self.admin.new_credential,
-                &trf(
-                    "Credencial de la cuenta (mínimo {} caracteres)",
-                    &[&MIN_CREDENTIAL_LEN],
-                ),
+                &mut self.admin.new_confirm,
+                &mut self.suggested,
+                [
+                    &trf(
+                        "Credencial de la cuenta (mínimo {} caracteres)",
+                        &[&MIN_CREDENTIAL_LEN],
+                    ),
+                    tr("Repítela"),
+                ],
             );
-            theme::password_field(ui, &mut self.admin.new_confirm, tr("Repítela"));
-            let same = self.admin.new_credential == self.admin.new_confirm;
-            if !self.admin.new_confirm.is_empty() && !same {
-                theme::notice(ui, Level::Error, tr("Las credenciales no coinciden."));
-            }
-            let ready = idle
-                && !self.admin.new_name.trim().is_empty()
-                && self.admin.new_credential.chars().count() >= MIN_CREDENTIAL_LEN
-                && same;
+            let ready = idle && !self.admin.new_name.trim().is_empty() && usable;
             if ui
                 .add_enabled(ready, egui::Button::new(tr("Crear cuenta")))
                 .clicked()
@@ -321,6 +359,7 @@ impl CryptonApp {
                         new: Credential::new(std::mem::take(&mut self.admin.new_credential)),
                     };
                     clear(&mut self.admin.new_confirm);
+                    clear(&mut self.suggested);
                     self.admin.new_name.clear();
                     self.submit(ui.ctx(), job);
                 }
@@ -365,7 +404,7 @@ impl CryptonApp {
                                 _ => tr("sin listas aplicadas").into(),
                             })
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                         if ui.small_button(tr("Quitar")).clicked() {
                             remove = Some(a.fingerprint);

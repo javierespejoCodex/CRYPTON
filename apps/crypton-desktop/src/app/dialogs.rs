@@ -9,12 +9,16 @@ use crate::i18n::{self, tr, trf};
 use crate::theme::{self, Level};
 use crate::worker::Job;
 
-fn modal(title: &str) -> egui::Window<'static> {
-    egui::Window::new(RichText::new(title.to_owned()).strong().color(theme::NAVY))
-        .collapsible(false)
-        .resizable(false)
-        .default_width(440.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+pub(super) fn modal(title: &str) -> egui::Window<'static> {
+    egui::Window::new(
+        RichText::new(title.to_owned())
+            .strong()
+            .color(theme::heading()),
+    )
+    .collapsible(false)
+    .resizable(false)
+    .default_width(440.0)
+    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
 }
 
 impl CryptonApp {
@@ -30,12 +34,12 @@ impl CryptonApp {
                 tr("La anterior seguirá descifrando lo que ya se te cifró, pero nadie podrá cifrarle contenedores nuevos."),
             );
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr("Nombre de la nueva:"));
-                ui.text_edit_singleline(&mut r.new_name);
+                let label = ui.label(tr("Nombre de la nueva:")).id;
+                ui.text_edit_singleline(&mut r.new_name).labelled_by(label);
             });
             theme::hint(
                 ui,
-                tr("Después elige una carpeta: se guardarán allí el documento público nuevo y el registro de revocación firmado, para enviarlos a tus contactos."),
+                tr("Después elige una carpeta: se guardará allí un solo archivo con la identidad nueva y la firma de la anterior que la avala. Envíalo a tus contactos: al importarlo se hace el cambio completo."),
             );
             ui.horizontal_wrapped(|ui| {
                 let ok = !r.new_name.trim().is_empty();
@@ -102,8 +106,11 @@ impl CryptonApp {
                     .response
                     .labelled_by(label);
             });
-            ui.label(trf("Escribe «{}» para confirmar:", &[&r.name]));
-            ui.text_edit_singleline(&mut r.confirm_text);
+            let label = ui
+                .label(trf("Escribe «{}» para confirmar:", &[&r.name]))
+                .id;
+            ui.text_edit_singleline(&mut r.confirm_text)
+                .labelled_by(label);
             ui.horizontal_wrapped(|ui| {
                 let ok = r.confirm_text == r.name;
                 let label = if r.local {

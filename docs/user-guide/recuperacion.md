@@ -40,15 +40,21 @@ Comprobar copia…*.
 | Cuándo | Qué hacer |
 |---|---|
 | Crees que alguien vio tu credencial, o toca renovarla | `crypton credential change`. Después haz una copia nueva: las anteriores siguen abriéndose con la credencial antigua |
-| Renovación periódica de la identidad o cambio de equipo | `crypton identity rotate "Ana" --out-dir para-contactos` y envía los dos archivos generados |
+| Renovación periódica de la identidad o cambio de equipo | `crypton identity rotate "Ana" --out-dir para-contactos` y envía `<huella-nueva>.cambio.json` |
 | Tras cualquier cambio en identidades o contactos | Haz una copia nueva y compruébala |
 
-**Rotación.** Genera dos archivos:
+**Rotación.** Genera `<huella-nueva>.cambio.json`, con todo lo necesario. Tus contactos lo aplican de una vez:
+
+```powershell
+crypton contact import <huella-nueva>.cambio.json
+```
+
+Para contactos que aún usen la versión 1.0.0, la CLI genera además las dos partes por separado:
 - `<huella-nueva>.cid.json`: el documento público de la identidad nueva;
 - `<huella-antigua>.revocation.json`: la revocación de la antigua, firmada por ella y con el nombre
   de la nueva.
 
-Tus contactos importan los dos:
+Esos contactos importan las dos:
 
 ```powershell
 crypton contact import-revocation <huella-antigua>.revocation.json

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use crypton_api::Fingerprint;
 use eframe::egui::{self, RichText};
 
+use super::fingerprint::unverified_label;
 use super::{enc_step, kind_text, trust_text, CryptonApp, EncryptForm, Section, Target};
 use crate::groups;
 use crate::i18n::{tr, tr_dyn, trf};
@@ -201,7 +202,7 @@ impl CryptonApp {
                 let mut on = self.enc.selected.contains(&id.fingerprint);
                 let enabled = id.trust.is_active();
                 let label = if on {
-                    RichText::new(&id.name).strong().color(theme::NAVY)
+                    RichText::new(&id.name).strong().color(theme::heading())
                 } else {
                     RichText::new(&id.name)
                 };
@@ -224,14 +225,17 @@ impl CryptonApp {
                             id.fingerprint.display_short()
                         ))
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                     ui.label(trust_text(&id.trust));
+                    if !id.verified && id.trust.is_active() {
+                        unverified_label(ui);
+                    }
                     if logic::has_namesake(&self.identities, id) {
                         ui.label(
                             RichText::new(tr("⚠ nombre repetido: comprueba la huella"))
                                 .small()
-                                .color(theme::WARN),
+                                .color(theme::warn()),
                         );
                     }
                 });

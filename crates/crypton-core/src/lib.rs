@@ -18,16 +18,19 @@ use crypton_format::{
 use crypton_identity::{
     fingerprint_of, IdentityDocument, IdentityKeys, RevocationList, RevocationRecord,
 };
-use crypton_keystore::{Access, Keystore, Unlocked};
+use crypton_keystore::{Access, Keystore, ReceivedIdentity, Unlocked};
 use crypton_storage::{AtomicOutput, EventLog, Outcome};
+use serde::{Deserialize, Serialize};
 
 pub use crypton_auth::{Session, SessionState};
 pub use crypton_format::ContainerInfo;
 pub use crypton_identity::{RevocationReason, TrustState};
 pub use crypton_keystore::{
-    BackupSummary, KeyFile, RevocationFreshness, RevokedBy, DEFAULT_ADMIN_ACCOUNT,
+    suggest_passphrase, BackupSummary, KeyFile, RevocationFreshness, RevokedBy,
+    DEFAULT_ADMIN_ACCOUNT,
 };
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
+pub use crypton_types::credential_check::{check as check_credential, Strength};
 pub use crypton_types::{
     Credential, Error, Fingerprint, Profile, Result, Role, DAY_SECS, MIN_CREDENTIAL_LEN,
 };
@@ -51,6 +54,67 @@ pub struct IdentitySummary {
     /// Tiene clave X-Wing: puede recibir contenedores con protección
     /// post-cuántica (ADR-0017). Las identidades v0 la obtienen al rotarse.
     pub hybrid: bool,
+    /// Se comparó su huella con el titular. Vale también para la sucesora de
+    /// una identidad comprobada, avalada por su firma. Las propias, siempre.
+    pub verified: bool,
+}
+
+/// Contacto importado y, si llegó como cambio de identidad, el que sustituye.
+#[derive(Debug, Clone)]
+pub struct ContactImport {
+    pub contact: IdentitySummary,
+    pub replaced: Option<IdentitySummary>,
+}
+
+const BACKUP_STATE_FILE: &str = "backup-state.json";
+/// Antigüedad a partir de la que se recuerda hacer otra copia.
+const BACKUP_REMIND_DAYS: u64 = 90;
+
+/// Qué contenía la última copia hecha desde esta carpeta. Sin secretos.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct BackupState {
+    last_unix: u64,
+    /// Huellas de las identidades propias que incluía.
+    identities: Vec<String>,
+    /// La credencial o el archivo de clave cambiaron después.
+    #[serde(default)]
+    credential_changed: bool,
+}
+
+/// Estado de la copia de seguridad, para recordarla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BackupStatus {
+    pub last_unix: Option<u64>,
+    /// Identidades propias que la última copia no contiene.
+    pub missing: usize,
+    pub credential_changed: bool,
+    /// Hay algo que perder: al menos una identidad propia.
+    pub needed: bool,
+}
+
+impl BackupStatus {
+    /// Motivo para hacer una copia ahora, si lo hay.
+    pub fn reminder(&self, now: u64) -> Option<String> {
+        if !self.needed {
+            return None;
+        }
+        let Some(last) = self.last_unix else {
+            return Some("no consta ninguna copia de seguridad: si pierdes el almacén, pierdes el acceso a tus archivos cifrados".into());
+        };
+        let days = now.saturating_sub(last) / DAY_SECS;
+        if self.missing > 0 {
+            Some(format!(
+                "la última copia de seguridad no incluye {} de tus identidades",
+                self.missing
+            ))
+        } else if self.credential_changed {
+            Some("la última copia de seguridad sigue usando la credencial anterior".into())
+        } else if days >= BACKUP_REMIND_DAYS {
+            Some(format!("la última copia de seguridad tiene {days} días"))
+        } else {
+            None
+        }
+    }
 }
 
 /// Cuenta local (sin material secreto).
@@ -194,6 +258,8 @@ pub struct RotationReport {
     pub revocation_json: String,
     /// Documento público de la nueva identidad (JSON).
     pub document_json: String,
+    /// Los dos anteriores en un solo archivo (JSON).
+    pub change_json: String,
 }
 
 /// Opciones al cifrar un archivo.
@@ -530,6 +596,7 @@ impl Crypton {
                     Outcome::Ok,
                     Some(&format!("account={}", access.account)),
                 );
+                self.note_credential_change();
                 Ok(())
             }
             Err(e) => {
@@ -677,6 +744,7 @@ impl Crypton {
                 i.revocation.as_ref(),
                 i.revoked_by.as_ref(),
                 true,
+                true,
             )
         });
         let others = self.keystore.contacts().iter().map(|c| {
@@ -686,11 +754,12 @@ impl Crypton {
                 c.revocation.as_ref(),
                 c.revoked_by.as_ref(),
                 false,
+                c.verified_unix.is_some(),
             )
         });
         let mut out: Vec<IdentitySummary> = own
             .chain(others)
-            .filter_map(|(d, trust, rev, by, local)| {
+            .filter_map(|(d, trust, rev, by, local, verified)| {
                 Some(IdentitySummary {
                     fingerprint: d.fingerprint().ok()?,
                     name: d.name.clone(),
@@ -702,6 +771,7 @@ impl Crypton {
                     predecessor: None,
                     revoked_by: by.cloned(),
                     hybrid: d.xwing_public.is_some(),
+                    verified,
                 })
             })
             .collect();
@@ -712,6 +782,30 @@ impl Crypton {
         for (pred, succ) in links {
             if let Some(i) = out.iter_mut().find(|i| i.fingerprint == succ) {
                 i.predecessor = Some(pred);
+            }
+        }
+        // La comprobación pasa a la sucesora: la anterior la firmó. Solo si
+        // conserva el nombre: un contacto no puede avalar a «otra persona». En
+        // cadena, como mucho tantos pasos como identidades.
+        for _ in 0..out.len() {
+            let inherited: Vec<(Fingerprint, String)> = out
+                .iter()
+                .filter(|i| i.verified)
+                .filter_map(|i| Some((i.successor?, i.name.clone())))
+                .collect();
+            let mut changed = false;
+            for i in &mut out {
+                if !i.verified
+                    && inherited
+                        .iter()
+                        .any(|(f, n)| *f == i.fingerprint && n.eq_ignore_ascii_case(&i.name))
+                {
+                    i.verified = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
         out
@@ -793,20 +887,104 @@ impl Crypton {
         credential: &Credential,
         document_json: &str,
     ) -> Result<IdentitySummary> {
-        let doc: IdentityDocument =
-            crypton_storage::read_json_str(document_json, "documento de identidad")?;
+        Ok(self.import_received(credential, document_json)?.contact)
+    }
+
+    /// Como [`Crypton::import_contact`], pero dice si el archivo era un cambio
+    /// de identidad y a quién sustituye. Reconoce los dos tipos por su formato.
+    pub fn import_received(
+        &mut self,
+        credential: &Credential,
+        json: &str,
+    ) -> Result<ContactImport> {
+        let received = ReceivedIdentity::parse(json)?;
         self.authorize(credential, Operation::ImportContact)?;
-        match self.keystore.add_contact(doc, now_unix()) {
-            Ok(p) => {
-                let fp = p.fingerprint();
+        let res = match received {
+            ReceivedIdentity::Document(d) => self
+                .keystore
+                .add_contact(*d, now_unix())
+                .map(|p| (None, p.fingerprint())),
+            ReceivedIdentity::Change(c) => self
+                .keystore
+                .apply_identity_change(*c, now_unix())
+                .map(|(old, new)| (Some(old), new)),
+        };
+        match res {
+            Ok((old, fp)) => {
                 self.event("contact.import", Outcome::Ok, Some(&fp.display_short()));
-                self.resolve(&fp.to_hex())
+                Ok(ContactImport {
+                    contact: self.resolve(&fp.to_hex())?,
+                    replaced: old.map(|o| self.resolve(&o.to_hex())).transpose()?,
+                })
             }
             Err(e) => {
                 self.event("contact.import", Outcome::Denied, None);
                 Err(e)
             }
         }
+    }
+
+    /// Marca la huella de un contacto como comprobada con su titular (o quita la
+    /// marca). `claim`, si se indica, es lo que la otra persona leyó o envió: si
+    /// no coincide por completo, no se marca.
+    pub fn set_contact_verified(
+        &mut self,
+        credential: &Credential,
+        selector: &str,
+        verified: bool,
+        claim: Option<&str>,
+    ) -> Result<IdentitySummary> {
+        let id = self.resolve(selector)?;
+        if id.local {
+            return Err(Error::Policy(
+                "es una identidad propia: no hace falta comprobarla".into(),
+            ));
+        }
+        self.authorize(credential, Operation::VerifyContact)?;
+        if claim.is_some_and(|c| !id.fingerprint.matches_claim(c)) {
+            self.event(
+                "contact.verify",
+                Outcome::Denied,
+                Some(&id.fingerprint.display_short()),
+            );
+            return Err(Error::Policy(format!(
+                "la huella NO coincide con la de «{}»: no le cifres nada y vuelve a pedirle su documento",
+                id.name
+            )));
+        }
+        self.keystore
+            .set_contact_verified(&id.fingerprint, verified.then(now_unix))?;
+        // La marca se hereda de la identidad anterior: quitarla incluye a toda
+        // la cadena, o seguiría constando.
+        let mut prev = id.predecessor.filter(|_| !verified);
+        while let Some(fp) = prev {
+            self.keystore.set_contact_verified(&fp, None)?;
+            prev = self
+                .resolve(&fp.to_hex())?
+                .predecessor
+                .filter(|p| *p != id.fingerprint);
+        }
+        self.event(
+            if verified {
+                "contact.verify"
+            } else {
+                "contact.unverify"
+            },
+            Outcome::Ok,
+            Some(&id.fingerprint.display_short()),
+        );
+        self.resolve(&id.fingerprint.to_hex())
+    }
+
+    /// Cambio de una identidad propia ya sustituida (JSON), en un solo archivo.
+    pub fn export_identity_change(&self, old: &str) -> Result<String> {
+        let id = self.resolve(old)?;
+        if !id.local {
+            return Err(Error::Policy(
+                "solo se exporta el cambio de identidades propias".into(),
+            ));
+        }
+        crypton_storage::to_json_pretty(&self.keystore.identity_change(&id.fingerprint)?)
     }
 
     pub fn remove_contact(
@@ -904,6 +1082,14 @@ impl Crypton {
     /// No exige autenticación: solo puede quitar confianza y su firma se
     /// comprueba con la clave de la identidad revocada (ADR-0013).
     pub fn import_revocation(&mut self, record_json: &str) -> Result<IdentitySummary> {
+        if matches!(
+            ReceivedIdentity::parse(record_json),
+            Ok(ReceivedIdentity::Change(_))
+        ) {
+            return Err(Error::Policy(
+                "es un cambio de identidad completo: impórtalo como contacto".into(),
+            ));
+        }
         let rec: RevocationRecord =
             crypton_storage::read_json_str(record_json, "registro de revocación")?;
         match self.keystore.apply_revocation(rec) {
@@ -1022,11 +1208,22 @@ impl Crypton {
             )));
         }
         // ST-14: cifrar a un contacto confía en que no esté revocado.
-        let warnings = if ids.iter().any(|i| !i.local) {
+        let mut warnings = if ids.iter().any(|i| !i.local) {
             self.revocation_check(true)?
         } else {
             vec![]
         };
+        let unchecked: Vec<_> = ids
+            .iter()
+            .filter(|i| !i.verified)
+            .map(|i| format!("«{}»", i.name))
+            .collect();
+        if !unchecked.is_empty() {
+            warnings.push(format!(
+                "no consta que hayas comprobado con su titular la huella de {}",
+                unchecked.join(", ")
+            ));
+        }
 
         let res = (|| -> Result<(PathBuf, crypton_format::EncryptSummary)> {
             let reader = self.progress_reader(input)?;
@@ -1317,6 +1514,7 @@ impl Crypton {
         match self.keystore.change_credential(&access, new, params) {
             Ok(_) => {
                 self.event("credential.change", Outcome::Ok, None);
+                self.note_credential_change();
                 Ok(())
             }
             Err(e) => {
@@ -1362,6 +1560,7 @@ impl Crypton {
                     new: self.resolve(&new_fp.to_hex())?,
                     revocation_json: crypton_storage::to_json_pretty(&record)?,
                     document_json: self.export_identity(&new_fp.to_hex())?,
+                    change_json: self.export_identity_change(&old.fingerprint.to_hex())?,
                 })
             }
             Err(e) => {
@@ -1424,7 +1623,58 @@ impl Crypton {
         out.file().write_all(json.as_bytes())?;
         let p = out.commit()?;
         self.event("backup", Outcome::Ok, None);
+        self.save_backup_state();
         Ok(p)
+    }
+
+    /// Anota qué contiene la copia recién hecha. Un fallo no la invalida: solo
+    /// se seguirá recordando hacerla.
+    fn save_backup_state(&self) {
+        let st = BackupState {
+            last_unix: now_unix(),
+            identities: self.own_fingerprints(),
+            credential_changed: false,
+        };
+        let _ = crypton_storage::write_json_atomic(&self.home().join(BACKUP_STATE_FILE), &st);
+    }
+
+    fn own_fingerprints(&self) -> Vec<String> {
+        self.keystore
+            .identities()
+            .iter()
+            .filter_map(|i| i.document.fingerprint().ok())
+            .map(|f| f.to_hex())
+            .collect()
+    }
+
+    fn backup_state(&self) -> Option<BackupState> {
+        crypton_storage::read_json(&self.home().join(BACKUP_STATE_FILE)).ok()
+    }
+
+    /// La última copia se abre con la credencial de antes.
+    fn note_credential_change(&self) {
+        if let Some(mut st) = self.backup_state() {
+            st.credential_changed = true;
+            let _ = crypton_storage::write_json_atomic(&self.home().join(BACKUP_STATE_FILE), &st);
+        }
+    }
+
+    /// Última copia de seguridad hecha desde esta carpeta y qué le falta.
+    pub fn backup_status(&self) -> BackupStatus {
+        let own = self.own_fingerprints();
+        let needed = !own.is_empty();
+        match self.backup_state() {
+            Some(st) => BackupStatus {
+                last_unix: Some(st.last_unix),
+                missing: own.iter().filter(|f| !st.identities.contains(f)).count(),
+                credential_changed: st.credential_changed,
+                needed,
+            },
+            None => BackupStatus {
+                needed,
+                ..Default::default()
+            },
+        }
     }
 
     /// Restaura una copia en un directorio sin almacén. Exige la credencial
@@ -1443,6 +1693,7 @@ impl Crypton {
             me.select_account(Some(a))?;
         }
         me.event("restore", Outcome::Ok, None);
+        me.save_backup_state();
         Ok(me)
     }
 

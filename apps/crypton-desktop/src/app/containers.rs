@@ -74,7 +74,7 @@ impl CryptonApp {
                         if ui.selectable_label(sel, name).clicked() && self.idle() {
                             self.inspect_container(ui.ctx(), f.clone());
                         }
-                        ui.label(RichText::new(logic::human_bytes(size)).color(theme::MUTED));
+                        ui.label(RichText::new(logic::human_bytes(size)).color(theme::muted()));
                     });
                 }
             });
@@ -150,7 +150,9 @@ impl CryptonApp {
                                     ui.label(trust_text(&i.trust));
                                 }
                                 None => {
-                                    ui.label(RichText::new(tr("desconocido")).color(theme::MUTED));
+                                    ui.label(
+                                        RichText::new(tr("desconocido")).color(theme::muted()),
+                                    );
                                 }
                             }
                         });

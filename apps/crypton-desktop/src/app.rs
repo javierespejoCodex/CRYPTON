@@ -7,9 +7,11 @@
 //! cabecera y pie); cada sección está en su submódulo.
 
 mod containers;
+mod credential;
 mod decrypt;
 mod dialogs;
 mod encrypt;
+mod fingerprint;
 mod guardian;
 mod home;
 mod identities;
@@ -17,6 +19,7 @@ mod session;
 mod settings;
 #[cfg(test)]
 mod snapshots;
+mod steps;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -24,9 +27,9 @@ use std::time::Duration;
 
 use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
-    now_unix, AccountSummary, Credential, DecryptReport, DiagnosticReport, EncryptReport,
-    Fingerprint, IdentitySummary, InspectReport, PlatformInfo, Profile, RevocationReason,
-    RevocationStatus, Role, Session, SessionState, VerifyReport,
+    now_unix, AccountSummary, BackupStatus, Credential, DecryptReport, DiagnosticReport,
+    EncryptReport, Fingerprint, IdentitySummary, InspectReport, PlatformInfo, Profile,
+    RevocationReason, RevocationStatus, Role, Session, SessionState, VerifyReport,
 };
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -34,7 +37,7 @@ use egui_file_dialog::{FileDialog, FileDialogLabels};
 use crate::groups::Groups;
 use crate::i18n::{self, tr, tr_dyn, trf, Lang};
 use crate::instance::{self, Claim};
-use crate::logic::{self, Availability, Op, Section, INACTIVITY_TIMEOUT_SECS};
+use crate::logic::{self, Availability, Op, Section, DEFAULT_LOCK_MINUTES};
 use crate::prefs::UiPrefs;
 use crate::theme::{self, Level};
 use crate::worker::{BatchReport, DecryptBatch, Done, Job, Outcome, Worker};
@@ -57,6 +60,9 @@ enum Target {
     RevokeRecord(Fingerprint, RevocationReason),
     RevocationCert(Fingerprint),
     RotateDir(Fingerprint),
+    ExportChange(Fingerprint),
+    /// Carpeta donde crear el archivo de prueba.
+    TestDir,
     Backup,
     VerifyBackup,
     IssueList(Fingerprint),
@@ -266,6 +272,7 @@ pub struct CryptonApp {
     identities: Vec<IdentitySummary>,
     accounts: Vec<AccountSummary>,
     revocation: Option<RevocationStatus>,
+    backup: BackupStatus,
     /// Cuenta elegida en la pantalla de desbloqueo.
     login_account: Option<String>,
     /// Archivo de clave elegido para desbloquear (segundo factor).
@@ -304,6 +311,7 @@ pub struct CryptonApp {
     restore: RestoreForm,
     revoke: Option<RevokeDialog>,
     rotate: Option<RotateDialog>,
+    fingerprint: Option<fingerprint::FingerprintDialog>,
     confirm_repair: bool,
     pending_rotate_name: String,
     keys: KeysForm,
@@ -312,7 +320,12 @@ pub struct CryptonApp {
     zoom: f32,
     /// Idioma de la interfaz (preferencia, fuera del almacén de claves).
     lang: Lang,
-    theme_applied: bool,
+    /// El resto de las preferencias; `lang` y `zoom` mandan sobre estas.
+    prefs: UiPrefs,
+    /// Frase sugerida como credencial, mientras se muestra.
+    suggested: String,
+    /// Aspecto aplicado (`true`: oscuro).
+    theme_applied: Option<bool>,
 
     dialog: FileDialog,
     target: Option<Target>,
@@ -346,12 +359,13 @@ impl CryptonApp {
             has_keystore,
             profile,
             init_profile,
-            session: Session::new(INACTIVITY_TIMEOUT_SECS),
+            session: Session::new(prefs.lock_minutes.unwrap_or(DEFAULT_LOCK_MINUTES) * 60),
             safe_error: false,
             login_error: None,
             identities,
             accounts: view.accounts,
             revocation: view.revocation,
+            backup: view.backup,
             login_account: None,
             login_key_file: None,
             startup,
@@ -376,6 +390,7 @@ impl CryptonApp {
             restore: RestoreForm::default(),
             revoke: None,
             rotate: None,
+            fingerprint: None,
             confirm_repair: false,
             pending_rotate_name: String::new(),
             keys: KeysForm::default(),
@@ -383,7 +398,9 @@ impl CryptonApp {
             diagnostic: None,
             zoom: prefs.zoom.unwrap_or(1.0),
             lang,
-            theme_applied: false,
+            prefs,
+            suggested: String::new(),
+            theme_applied: None,
             dialog: FileDialog::new()
                 .labels(file_dialog_labels(lang))
                 .id(egui::Id::unique("crypton-file-dialog")),
@@ -444,6 +461,7 @@ impl CryptonApp {
             self.profile = profile;
             self.accounts = view.accounts;
             self.revocation = view.revocation;
+            self.backup = view.backup;
             self.push(
                 Level::Info,
                 tr("Otro programa ha cambiado el almacén: la vista se ha actualizado."),
@@ -507,12 +525,12 @@ impl CryptonApp {
         self.save_prefs();
     }
 
-    /// Guarda las preferencias de la interfaz (idioma y tamaño del texto)
-    /// en su propio archivo, fuera del almacén de claves.
+    /// Guarda las preferencias de la interfaz en su propio archivo, fuera del almacén de claves.
     fn save_prefs(&mut self) {
         let prefs = UiPrefs {
             lang: Some(self.lang),
             zoom: Some(self.zoom),
+            ..self.prefs
         };
         if let Err(e) = prefs.save(&self.home) {
             self.push(
@@ -658,6 +676,7 @@ impl CryptonApp {
         self.session.lock();
         clear(&mut self.cred_input);
         clear(&mut self.cred_confirm);
+        clear(&mut self.suggested);
         self.enc.result = None;
         self.enc.batch = None;
         self.enc.verify = None;
@@ -675,6 +694,7 @@ impl CryptonApp {
         self.cont.verify = None;
         self.revoke = None;
         self.rotate = None;
+        self.fingerprint = None;
         self.confirm_repair = false;
         self.keys.clear();
         self.admin.clear();
@@ -703,6 +723,7 @@ impl CryptonApp {
         self.identities = done.identities;
         self.accounts = done.view.accounts;
         self.revocation = done.view.revocation;
+        self.backup = done.view.backup;
         let origin = self.origin.take();
         match done.result {
             Ok(Outcome::Restored(c, me)) => {
@@ -775,7 +796,20 @@ impl CryptonApp {
                 self.new_identity_name.clear();
                 self.push(Level::Ok, m);
             }
+            Ok(Outcome::ContactImported(r)) => {
+                let c = &r.contact;
+                let m = match &r.replaced {
+                    Some(old) => trf("Cambio de identidad aplicado: «{}» usa ahora la huella {}. La anterior ({}) ya no recibirá contenedores.", &[&c.name, &c.fingerprint.display_short(), &old.fingerprint.display_short()]),
+                    None => trf("Contacto «{}» importado ({}).", &[&c.name, &c.fingerprint.display_short()]),
+                };
+                // Importar y comprobar van seguidos: se ofrece en el momento.
+                if !c.verified {
+                    self.fingerprint = Some(fingerprint::FingerprintDialog::new(c.fingerprint));
+                }
+                self.push(Level::Ok, m);
+            }
             Ok(Outcome::Encrypted(r)) => {
+                self.note_encrypted();
                 self.push(
                     Level::Ok,
                     trf("Archivo cifrado: {}", &[&r.output.display()]),
@@ -790,6 +824,9 @@ impl CryptonApp {
                 self.enc.step = enc_step::RESULT;
             }
             Ok(Outcome::EncryptedMany(b)) => {
+                if !b.reports.is_empty() {
+                    self.note_encrypted();
+                }
                 self.push(Level::Ok, trf("{} archivos cifrados.", &[&b.reports.len()]));
                 if let Some((p, why)) = &b.failed {
                     self.push(
@@ -990,7 +1027,11 @@ impl CryptonApp {
             .on_hover_text(trf("Integridad del software: {}", &[&text]));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
-                    let left = logic::seconds_to_autolock(last_activity, now_unix());
+                    let left = logic::seconds_to_autolock(
+                        self.session.inactivity_timeout(),
+                        last_activity,
+                        now_unix(),
+                    );
                     if ui
                         .add(theme::primary(tr("🔒 Bloquear")))
                         .on_hover_text(
@@ -1018,13 +1059,13 @@ impl CryptonApp {
                 ui.label(
                     RichText::new(format!("CRYPTON {}", env!("CARGO_PKG_VERSION")))
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 if !self.platform.declared {
                     ui.label(
                         RichText::new(tr("⚠ Plataforma no soportada"))
                             .small()
-                            .color(theme::WARN),
+                            .color(theme::warn()),
                     )
                     .on_hover_text(trf(
                         "{} / {} no figura entre las plataformas soportadas: sin garantías.",
@@ -1041,7 +1082,7 @@ impl CryptonApp {
                         Some((level, msg)) => {
                             ui.label(RichText::new(level.symbol()).color(level.color()).strong());
                             ui.add(
-                                egui::Label::new(RichText::new(msg).color(theme::INK)).truncate(),
+                                egui::Label::new(RichText::new(msg).color(theme::ink())).truncate(),
                             )
                             .on_hover_text(
                                 self.messages
@@ -1053,7 +1094,7 @@ impl CryptonApp {
                             );
                         }
                         None => {
-                            ui.label(RichText::new(tr("Listo")).color(theme::MUTED));
+                            ui.label(RichText::new(tr("Listo")).color(theme::muted()));
                         }
                     }
                 });
@@ -1153,6 +1194,7 @@ impl CryptonApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.revoke = None;
             self.rotate = None;
+            self.fingerprint = None;
             self.confirm_repair = false;
         }
     }
@@ -1380,6 +1422,10 @@ impl CryptonApp {
                     );
                 }
             }
+            Target::ExportChange(fingerprint) => {
+                self.submit(ctx, Job::ExportChange { fingerprint, path })
+            }
+            Target::TestDir => self.start_test_file(&path),
             Target::VerifyBackup => {
                 let typed = std::mem::take(&mut self.keys.backup_credential);
                 let credential = if typed.is_empty() {
@@ -1435,9 +1481,10 @@ impl CryptonApp {
     /// renderizar las pantallas en pruebas).
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if !self.theme_applied {
-            theme::apply(&ctx);
-            self.theme_applied = true;
+        let dark = self.prefs.appearance.unwrap_or_default().is_dark(&ctx);
+        if self.theme_applied != Some(dark) {
+            theme::apply(&ctx, dark);
+            self.theme_applied = Some(dark);
         }
         ctx.set_zoom_factor(self.zoom);
         i18n::set_lang(self.lang);
@@ -1475,9 +1522,9 @@ impl CryptonApp {
         egui::Panel::bottom("footer")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::WHITE)
+                    .fill(theme::surface())
                     .inner_margin(egui::Margin::symmetric(12, 3))
-                    .stroke(egui::Stroke::new(1.0, theme::GREY)),
+                    .stroke(egui::Stroke::new(1.0, theme::line())),
             )
             .show(ui, |ui| self.footer(ui));
 
@@ -1497,7 +1544,7 @@ impl CryptonApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(theme::PAPER)
+                    .fill(theme::paper())
                     .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ui, |ui| {
@@ -1530,6 +1577,7 @@ impl CryptonApp {
         if self.active() {
             self.revoke_window(&ctx);
             self.rotate_window(&ctx);
+            self.fingerprint_window(&ctx);
         }
         self.repair_window(&ctx);
         self.dialog.update(&ctx);
@@ -1589,8 +1637,8 @@ fn signature_level(s: &crypton_api::SignatureStatus) -> Level {
 
 fn trust_text(t: &crypton_api::TrustState) -> RichText {
     match t {
-        crypton_api::TrustState::Active => RichText::new(tr("✔ activa")).color(theme::OK),
-        other => RichText::new(format!("✖ {}", i18n::trust(other))).color(theme::ERR),
+        crypton_api::TrustState::Active => RichText::new(tr("✔ activa")).color(theme::ok()),
+        other => RichText::new(format!("✖ {}", i18n::trust(other))).color(theme::err()),
     }
 }
 

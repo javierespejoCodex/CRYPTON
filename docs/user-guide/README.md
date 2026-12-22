@@ -8,7 +8,8 @@
 crypton init
 ```
 
-Pide una credencial (mínimo 8 caracteres; usa una frase larga). Crea el almacén, con una cuenta
+Pide una credencial (mínimo 8 caracteres; usa una frase larga). Se rechazan las más usadas, las
+secuencias y las repeticiones. Crea el almacén, con una cuenta
 de administrador llamada `admin`, en el directorio de datos del perfil (`crypton info` lo
 muestra). Si solo usas esa cuenta, no tienes que hacer nada más: ver [cuentas y roles](#1-bis-cuentas-y-roles). Para otra ubicación: `--home <carpeta>` o la
 variable `CRYPTON_HOME`. Desde un medio CRYPTON los datos van al propio medio: ver
@@ -54,7 +55,12 @@ crypton list
 ```
 
 Entrega `ana.cid.json` a quien vaya a cifrarte archivos. No contiene secretos. Dile también tu
-huella por otro canal (teléfono, en persona) para que pueda comprobarla.
+huella por otro canal (teléfono, en persona) para que pueda comprobarla. Para leerla en voz alta, en 16
+palabras:
+
+```powershell
+crypton identity fingerprint Ana
+```
 
 ## 3. Contactos
 
@@ -62,8 +68,16 @@ huella por otro canal (teléfono, en persona) para que pueda comprobarla.
 crypton contact import luis.cid.json
 ```
 
-Comprueba que la huella mostrada coincide con la que Luis te dio por otro canal. Importar y
-eliminar contactos es tarea del administrador.
+Llama a Luis (no uses el mismo canal por el que te llegó el archivo), pídele sus 16 palabras y márcalo
+como comprobado. Solo se acepta si coinciden todas:
+
+```powershell
+crypton contact verify Luis --fingerprint "las 16 palabras que te lea"
+```
+
+Mientras no lo hagas, `crypton list` lo señala y cifrarle archivos muestra un aviso. Si Luis renueva su
+identidad y conserva el nombre, la nueva hereda la comprobación, porque la anterior la firmó. Importar,
+comprobar y eliminar contactos es tarea del administrador.
 
 ## 4. Cifrar
 
@@ -99,8 +113,8 @@ crypton encrypt informe.pdf --to Luis --post-quantum
   dice a quién. `crypton list` marca esas identidades con «sin clave post-cuántica».
 
 Las identidades creadas con versiones anteriores no la tienen. Para obtenerla, rótala
-(`crypton identity rotate`) y envía a tus contactos el documento nuevo y el registro de
-revocación. **La huella cambia:** tus contactos deben importar el documento nuevo y comprobarla.
+(`crypton identity rotate`, o *Renovar…* en la aplicación) y envía a tus contactos el archivo
+`<huella>.cambio.json`. **La huella cambia:** tus contactos importan ese archivo como un contacto.
 La identidad antigua sigue abriendo lo que ya recibió.
 
 > **Actualiza todas las instalaciones.** Una versión anterior tampoco lee las identidades nuevas ni un
@@ -187,11 +201,16 @@ crypton --home D:\nueva-ubicacion restore copia.json
 La copia contiene las claves privadas selladas: sin la credencial no sirven, pero guárdala igual
 con cuidado y por separado de la credencial.
 
+La aplicación recuerda hacerla si no hay ninguna, si a la última le falta una identidad, si se hizo con la
+credencial anterior o si tiene 90 días. La CLI lo recuerda al crear o rotar una identidad. Solo cuentan
+las copias hechas desde esa carpeta de datos (`backup-state.json`): CRYPTON no sabe si aún conservas el archivo.
+
 ## 7 bis. Ciclo de vida de claves
 
 ```powershell
 crypton credential change                               # nueva credencial para tu cuenta
 crypton identity rotate Ana --out-dir para-contactos    # sustituir una identidad
+crypton identity export-change <huella-antigua> -o ana.cambio.json  # volver a generar el archivo del cambio
 crypton identity revocation-cert Ana -o ana.cert.json   # revocación anticipada para guardar aparte
 crypton backup-check copia.json                         # comprobar una copia sin restaurarla
 ```
@@ -268,6 +287,8 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
 
 * **Inicio**: estado del sistema, de la sesión, de la identidad activa, de la integridad del
   software y de cada servicio, cada uno por separado; accesos directos a cifrar y descifrar.
+  La primera vez, **Primeros pasos** te guía para crear tu identidad, hacer una copia y cifrar un
+  archivo de prueba. Se puede ocultar.
 * **Cifrar**: asistente en cinco pasos: archivo (nombre, tamaño y ubicación; se puede
   arrastrar; también **varios archivos o una carpeta**, y entonces cada archivo va a su propio
   contenedor `.crp` junto al original), destinatarios (con estado de confianza, buscador y aviso de nombres repetidos),
@@ -292,17 +313,21 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
 * **Identidades**: identidad activa (la que firma por defecto), aprovisionar identidades
   propias, importar contactos y revocaciones, exportar el documento público, **Renovar…**
   (rotación), **Certificado…** (revocación anticipada) y **Revocar…** (pide escribir el
-  nombre). La clave privada nunca se muestra.
+  nombre). La clave privada nunca se muestra. **Huella…** la enseña en palabras y en QR y permite
+  marcar un contacto como comprobado. **Renovar…** crea un solo archivo para tus contactos, que lo
+  importan con *Importar contacto…*.
 * **Guardian**: estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
   fijas, no IA), alertas de la sesión, recuperación controlada (reparar el software del medio,
   aplicar listas de revocación) y **rastros en este equipo** (limpiar la caché de la GPU y MuiCache).
-* **Configuración**: tamaño del texto, credencial, archivo de clave y, para el administrador,
+* **Configuración**: idioma, tamaño del texto, aspecto (claro, oscuro o el del sistema), tiempo de
+  bloqueo, credencial (con medidor y *Sugerir una frase*), archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
 Teclado: **Ctrl+1…Ctrl+7** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
 un diálogo de confirmación y **Tab** recorre los controles.
 
-La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**. Al bloquearse
+La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**
+(en Configuración: 1, 2, 5, 10 o 15). Al bloquearse
 se descartan la credencial y los resultados mostrados.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,

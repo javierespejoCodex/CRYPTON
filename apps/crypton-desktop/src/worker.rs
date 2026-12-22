@@ -9,9 +9,10 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use crate::i18n::{self, tr, tr_dyn, trf};
 use crypton_api::{
-    AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptChoices,
-    EncryptReport, Error, Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, Progress,
-    RevocationReason, RevocationStatus, Role, VerifyReport,
+    AccountSummary, BackupStatus, ContactImport, Credential, Crypton, DecryptReport,
+    DiagnosticReport, EncryptChoices, EncryptReport, Error, Fingerprint, IdentitySummary,
+    InspectReport, KeyFile, Profile, Progress, RevocationReason, RevocationStatus, Role,
+    VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -134,6 +135,18 @@ pub enum Job {
         name: String,
         dir: PathBuf,
     },
+    /// Vuelve a guardar el cambio de una identidad ya sustituida.
+    ExportChange {
+        fingerprint: Fingerprint,
+        path: PathBuf,
+    },
+    /// Marca (o desmarca) la huella de un contacto como comprobada.
+    VerifyContact {
+        credential: Credential,
+        fingerprint: Fingerprint,
+        verified: bool,
+        claim: Option<String>,
+    },
     RevocationCert {
         credential: Credential,
         fingerprint: Fingerprint,
@@ -196,7 +209,8 @@ impl Job {
             Job::CreateIdentity { .. } => tr("Creando la identidad…"),
             Job::ImportContact { .. } => tr("Importando el contacto…"),
             Job::ImportRevocation { .. } => tr("Aplicando la revocación…"),
-            Job::ExportIdentity { .. } => tr("Exportando la identidad…"),
+            Job::ExportIdentity { .. } | Job::ExportChange { .. } => tr("Exportando la identidad…"),
+            Job::VerifyContact { .. } => tr("Guardando la comprobación…"),
             Job::Revoke { .. } => tr("Revocando la identidad…"),
             Job::RemoveContact { .. } => tr("Eliminando el contacto…"),
             Job::RevokeContact { .. } => tr("Revocando el contacto…"),
@@ -251,6 +265,7 @@ pub enum Outcome {
     /// Archivo de clave creado (ruta) o retirado (`None`).
     KeyFileChanged(Option<PathBuf>),
     Message(String),
+    ContactImported(ContactImport),
     Encrypted(EncryptReport),
     /// Lote: contenedores creados y, si se detuvo, el archivo que falló.
     EncryptedMany(BatchReport),
@@ -300,6 +315,7 @@ pub struct Done {
 pub struct View {
     pub accounts: Vec<AccountSummary>,
     pub revocation: Option<RevocationStatus>,
+    pub backup: BackupStatus,
 }
 
 impl View {
@@ -307,6 +323,7 @@ impl View {
         Self {
             accounts: c.accounts(),
             revocation: Some(c.revocation_status()),
+            backup: c.backup_status(),
         }
     }
 }
@@ -488,23 +505,47 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             dir,
         } => {
             let r = c.rotate_identity(&credential, &fingerprint.to_hex(), Some(&name))?;
-            let doc = dir.join(format!("{}.cid.json", &r.new.fingerprint.to_hex()[..16]));
-            let rev = dir.join(format!(
-                "{}.revocation.json",
-                &r.old.fingerprint.to_hex()[..16]
-            ));
-            std::fs::write(&doc, &r.document_json)?;
-            std::fs::write(&rev, &r.revocation_json)?;
+            let path = dir.join(format!("{}.cambio.json", &r.new.fingerprint.to_hex()[..16]));
+            // La renovación ya está hecha: si falla la escritura, hay que decirlo.
+            std::fs::write(&path, &r.change_json).map_err(|e| {
+                Error::Policy(format!(
+                    "la identidad ya se ha renovado, pero no se ha podido guardar el archivo para tus contactos ({e}). Guárdalo con «Exportar cambio…» en la identidad anterior"
+                ))
+            })?;
             Ok(Outcome::Message(trf(
-                "Identidad «{}» sustituida por «{}» ({}). Envía a tus contactos {} y {}.",
+                "Identidad «{}» sustituida por «{}» ({}). Envía a tus contactos este archivo: {}. Lo importan con «Importar contacto…».",
                 &[
                     &r.old.name,
                     &r.new.name,
                     &r.new.fingerprint.display_short(),
-                    &doc.display(),
-                    &rev.display(),
+                    &path.display(),
                 ],
             )))
+        }
+        Job::ExportChange { fingerprint, path } => {
+            std::fs::write(&path, c.export_identity_change(&fingerprint.to_hex())?)?;
+            Ok(Outcome::Message(trf(
+                "Cambio de identidad guardado en {}",
+                &[&path.display()],
+            )))
+        }
+        Job::VerifyContact {
+            credential,
+            fingerprint,
+            verified,
+            claim,
+        } => {
+            let id = c.set_contact_verified(
+                &credential,
+                &fingerprint.to_hex(),
+                verified,
+                claim.as_deref(),
+            )?;
+            Ok(Outcome::Message(if verified {
+                trf("Huella de «{}» marcada como comprobada.", &[&id.name])
+            } else {
+                trf("Quitada la marca de comprobada a «{}».", &[&id.name])
+            }))
         }
         Job::RevocationCert {
             credential,
@@ -552,8 +593,8 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             )))
         }
         Job::ImportContact { credential, path } => {
-            let id = c.import_contact(&credential, &std::fs::read_to_string(&path)?)?;
-            Ok(Outcome::Message(trf("Contacto «{}» importado. Huella: {} — compruébala con su titular por un canal independiente antes de cifrarle datos.", &[&id.name, &id.fingerprint])))
+            let r = c.import_received(&credential, &std::fs::read_to_string(&path)?)?;
+            Ok(Outcome::ContactImported(r))
         }
         Job::ImportRevocation { path } => {
             let id = c.import_revocation(&std::fs::read_to_string(&path)?)?;
@@ -1047,7 +1088,7 @@ mod tests {
             },
         );
         assert!(d.result.is_ok(), "{:?}", d.result);
-        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
         assert!(d.identities.iter().any(|i| i.predecessor == Some(fp)));
 
         let backup = dir.path().join("copia.json");

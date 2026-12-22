@@ -2,6 +2,20 @@
 
 ## [Sin publicar]
 
+### Añadido
+- **Huellas fáciles de comparar** (ADR-0018): 16 palabras para leer por teléfono y un QR con la huella
+  completa. Los contactos se marcan como **huella comprobada** (`crypton contact verify`); al cifrar a uno
+  sin comprobar, se avisa.
+- **Cambio de identidad en un solo archivo**: al renovar se crea `<huella>.cambio.json`, que los contactos
+  importan de una vez. Se puede volver a generar con «Exportar cambio…» o `crypton identity
+  export-change`. Los grupos de destinatarios siguen a la identidad nueva.
+- **Credenciales nuevas**: medidor, sugerencia de una frase de siete palabras al azar y rechazo de las más
+  usadas, las secuencias y las repeticiones. Las que ya tienes siguen valiendo.
+- **Recordatorio de copia de seguridad**: si no hay ninguna, si le falta una identidad, si usa la credencial
+  anterior o si tiene 90 días.
+- Escritorio: **modo oscuro** (claro, oscuro o el del sistema), **tiempo de bloqueo** de 1, 2, 5, 10 o 15
+  minutos y **primeros pasos** guiados en Inicio.
+
 ### Corregido
 - **La CLI y la aplicación ya no se pisan los cambios del almacén.** Antes de guardar se comprueba, con
   un turno exclusivo entre procesos, que nadie lo ha cambiado desde que se leyó; si es así no se
@@ -21,6 +35,8 @@
   (identidades, destinatarios, componentes de Guardian, cuentas y autoridades) se reparten en
   varias líneas cuando no caben, en lugar de usar tablas de ancho fijo. Comprobado a 540, 700,
   900 y 1200 px (540 px equivale a la ventana mínima con el texto «Muy grande»).
+- Accesibilidad: los campos de los diálogos de renovar y revocar tienen nombre accesible, y el verde de
+  estado alcanza el contraste 4,5.
 - Accesibilidad: los desplegables (cuenta, identidad, motivo de revocación…) tienen nombre
   accesible, enlazado a su etiqueta.
 

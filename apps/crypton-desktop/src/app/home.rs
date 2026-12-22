@@ -20,6 +20,8 @@ impl CryptonApp {
             tr("Estado de cada componente por separado. Ninguno garantiza que el equipo anfitrión sea seguro."),
         );
 
+        self.home_pending(ui);
+
         // Accesos directos: solo a las secciones que el rol puede usar.
         let tiles: Vec<(Section, &str)> = [
             (
@@ -73,7 +75,7 @@ impl CryptonApp {
                                 theme::badge(ui, lvl, badge);
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(detail).small().color(theme::INK),
+                                        RichText::new(detail).small().color(theme::ink()),
                                     )
                                     .wrap(),
                                 );

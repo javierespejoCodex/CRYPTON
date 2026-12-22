@@ -33,6 +33,7 @@ pub const IDENTITY_FORMAT: &str = "crypton-identity/v1";
 /// Identidad sin clave X-Wing. Se lee, pero no se emite.
 pub const IDENTITY_FORMAT_V0: &str = "crypton-identity/v0";
 pub const REVOCATION_FORMAT: &str = "crypton-revocation/v0";
+pub const CHANGE_FORMAT: &str = "crypton-identity-change/v1";
 pub const REVOCATION_LIST_FORMAT: &str = "crypton-revocation-list/v0";
 /// Máximo de entradas de una lista (acota el trabajo de verificación).
 pub const MAX_REVOCATION_LIST_ENTRIES: usize = 100_000;
@@ -501,6 +502,46 @@ impl RevocationRecord {
             ));
         }
         Ok(())
+    }
+}
+
+/// Cambio de identidad en un solo archivo: el documento de la nueva y el
+/// registro con el que la anterior la nombra sucesora. No añade confianza: cada
+/// parte lleva su firma y se comprueban juntas.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentityChange {
+    pub format: String,
+    pub document: IdentityDocument,
+    pub revocation: RevocationRecord,
+}
+
+impl IdentityChange {
+    pub fn new(document: IdentityDocument, revocation: RevocationRecord) -> Self {
+        Self {
+            format: CHANGE_FORMAT.into(),
+            document,
+            revocation,
+        }
+    }
+
+    /// Comprueba las dos firmas y que `old` nombra justo a esta identidad.
+    pub fn verify(&self, old: &PublicIdentity) -> Result<PublicIdentity> {
+        if self.format != CHANGE_FORMAT {
+            return Err(Error::InvalidDocument(format!(
+                "formato «{}» no soportado",
+                self.format
+            )));
+        }
+        let new = self.document.verify()?;
+        self.revocation.verify(old)?;
+        if self.revocation.reason != RevocationReason::Superseded
+            || self.revocation.successor()? != Some(new.fingerprint())
+        {
+            return Err(Error::InvalidDocument(
+                "la identidad anterior no nombra sucesora a la nueva".into(),
+            ));
+        }
+        Ok(new)
     }
 }
 

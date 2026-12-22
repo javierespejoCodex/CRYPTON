@@ -10,7 +10,7 @@ use crypton_api::{ContainerInfo, Error, Fingerprint, IdentitySummary, InspectRep
 use crate::i18n::{tr, tr_dyn, trf};
 
 /// Bloqueo automático por inactividad (CU-08, evento `after(T_inactividad)`).
-pub const INACTIVITY_TIMEOUT_SECS: u64 = 5 * 60;
+pub const DEFAULT_LOCK_MINUTES: u64 = 5;
 
 pub fn default_encrypt_output(input: &Path) -> PathBuf {
     let mut s = input.as_os_str().to_owned();
@@ -144,6 +144,17 @@ pub fn check_recipients(all: &[IdentitySummary], selected: &[Fingerprint]) -> Re
             tr("No te incluyes como destinatario: no podrás abrir este contenedor tú mismo.")
                 .into(),
         );
+    }
+    let unchecked: Vec<String> = chosen
+        .iter()
+        .filter(|i| !i.verified && i.trust.is_active())
+        .map(|i| format!("«{}»", i.name))
+        .collect();
+    if !unchecked.is_empty() {
+        c.warnings.push(trf(
+            "No consta que hayas comprobado con su titular la huella de {}. Hazlo desde Identidades, con «Huella…».",
+            &[&unchecked.join(", ")],
+        ));
     }
     // Nombres repetidos entre los elegidos: fácil confundir identidades.
     for (k, i) in chosen.iter().enumerate() {
@@ -414,8 +425,8 @@ pub fn human_bytes(n: u64) -> String {
 }
 
 /// Segundos restantes hasta el bloqueo automático.
-pub fn seconds_to_autolock(last_activity: u64, now: u64) -> u64 {
-    INACTIVITY_TIMEOUT_SECS.saturating_sub(now.saturating_sub(last_activity))
+pub fn seconds_to_autolock(timeout: u64, last_activity: u64, now: u64) -> u64 {
+    timeout.saturating_sub(now.saturating_sub(last_activity))
 }
 
 #[cfg(test)]
@@ -488,6 +499,7 @@ mod tests {
             predecessor: None,
             revoked_by: None,
             hybrid: true,
+            verified: true,
         }
     }
 
@@ -526,6 +538,11 @@ mod tests {
         assert!(c.can_encrypt());
         assert_eq!(c.warnings.len(), 1, "aviso: no te incluyes");
 
+        let mut unchecked = all.clone();
+        unchecked[1].verified = false;
+        let c = check_recipients(&unchecked, &[fp(1), fp(2)]);
+        assert!(c.can_encrypt() && c.warnings.len() == 1, "sin comprobar");
+
         let c = check_recipients(&all, &[fp(1), fp(3)]);
         assert!(!c.can_encrypt(), "revocada");
 
@@ -535,11 +552,8 @@ mod tests {
 
     #[test]
     fn autolock_countdown() {
-        assert_eq!(seconds_to_autolock(100, 100), INACTIVITY_TIMEOUT_SECS);
-        assert_eq!(
-            seconds_to_autolock(100, 100 + INACTIVITY_TIMEOUT_SECS + 5),
-            0
-        );
+        assert_eq!(seconds_to_autolock(300, 100, 100), 300);
+        assert_eq!(seconds_to_autolock(300, 100, 405), 0);
     }
 
     #[test]

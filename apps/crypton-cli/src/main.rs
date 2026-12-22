@@ -228,6 +228,16 @@ enum IdentityCmd {
         #[arg(long, default_value = ".")]
         out_dir: PathBuf,
     },
+    /// Guarda en un solo archivo el cambio de una identidad ya sustituida (la
+    /// nueva y el registro que la avala), para enviarlo a tus contactos.
+    ExportChange {
+        /// La identidad anterior.
+        selector: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Muestra la huella completa y en palabras, para comprobarla de viva voz.
+    Fingerprint { selector: String },
     /// Emite un certificado de revocación anticipado para guardarlo fuera del
     /// equipo (sirve aunque se pierdan las claves o la credencial).
     RevocationCert {
@@ -308,8 +318,19 @@ enum MediumCmd {
 
 #[derive(Subcommand, Debug)]
 enum ContactCmd {
-    /// Importa el documento público de un tercero.
+    /// Importa el documento público de un tercero, o su cambio de identidad.
     Import { file: PathBuf },
+    /// Marca la huella de un contacto como comprobada con su titular.
+    Verify {
+        selector: String,
+        /// Lo que te ha leído o enviado su titular por otro canal: las 16
+        /// palabras o la huella completa.
+        #[arg(long, required_unless_present = "undo", conflicts_with = "undo")]
+        fingerprint: Option<String>,
+        /// Quita la marca.
+        #[arg(long)]
+        undo: bool,
+    },
     /// Elimina un contacto.
     Remove { selector: String },
     /// Revoca un contacto sin su registro (administrador). Distribúyelo con
@@ -531,6 +552,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 "Compártela con: crypton identity export \"{}\" -o {}.cid.json",
                 id.name, id.name
             );
+            print_backup_reminder(&c);
         }
 
         Cmd::Identity(IdentityCmd::Export { selector, output }) => {
@@ -578,13 +600,24 @@ fn run(cli: Cli) -> Result<(), Error> {
             let id = c.import_contact(&cred, &doc)?;
             println!("Contacto importado: {}", id.name);
             println!("Huella: {}", id.fingerprint);
-            match id.predecessor.and_then(|p| c.resolve(&p.to_hex()).ok()) {
-                Some(prev) => println!(
+            if let Some(prev) = id.predecessor.and_then(|p| c.resolve(&p.to_hex()).ok()) {
+                println!(
                     "Avalada por «{}» ({}): su revocación firmada la nombra como sucesora.",
                     prev.name,
                     prev.fingerprint.display_short()
-                ),
-                None => println!("Comprueba la huella con su titular por un canal independiente antes de cifrarle datos."),
+                );
+            }
+            if id.verified {
+                println!("Su huella ya consta como comprobada.");
+            } else {
+                println!("Comprueba la huella con su titular por un canal independiente antes de cifrarle datos. En palabras:");
+                for row in id.fingerprint.words_text().lines() {
+                    println!("  {row}");
+                }
+                println!(
+                    "Después: crypton contact verify \"{}\" --fingerprint \"<las palabras que te lea>\"",
+                    id.name
+                );
             }
         }
 
@@ -814,6 +847,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             ));
             std::fs::write(&doc, &r.document_json)?;
             std::fs::write(&rev, &r.revocation_json)?;
+            let change = out_dir.join(format!("{}.cambio.json", &r.new.fingerprint.to_hex()[..16]));
+            std::fs::write(&change, &r.change_json)?;
             println!(
                 "Identidad sustituida: «{}» ({}) → «{}» ({})",
                 r.old.name,
@@ -824,7 +859,53 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("Huella nueva: {}", r.new.fingerprint);
             println!("Documento público nuevo: {}", doc.display());
             println!("Registro de revocación:  {}", rev.display());
-            println!("Envía ambos a tus contactos. La identidad anterior seguirá descifrando lo antiguo.");
+            println!("Los dos en un archivo:   {}", change.display());
+            println!("Envía ese último a tus contactos (o los dos primeros si usan una versión anterior). La identidad anterior seguirá descifrando lo antiguo.");
+            print_backup_reminder(&c);
+        }
+
+        Cmd::Identity(IdentityCmd::ExportChange { selector, output }) => {
+            let c = ctx.open()?;
+            if output.exists() {
+                return Err(Error::OutputExists(output.display().to_string()));
+            }
+            std::fs::write(&output, c.export_identity_change(&selector)?)?;
+            println!("Cambio de identidad guardado en {}", output.display());
+        }
+
+        Cmd::Identity(IdentityCmd::Fingerprint { selector }) => {
+            let c = ctx.open()?;
+            let id = c.resolve(&selector)?;
+            println!(
+                "{} ({})",
+                id.name,
+                if id.local { "propia" } else { "contacto" }
+            );
+            println!("Huella: {}", id.fingerprint);
+            println!("Palabras:");
+            for row in id.fingerprint.words_text().lines() {
+                println!("  {row}");
+            }
+        }
+
+        Cmd::Contact(ContactCmd::Verify {
+            selector,
+            fingerprint,
+            undo,
+        }) => {
+            let mut c = ctx.open()?;
+            let cred = ctx.credential_for(&c)?;
+            let id = c.set_contact_verified(&cred, &selector, !undo, fingerprint.as_deref())?;
+            println!(
+                "Huella de {} ({}): {}",
+                id.name,
+                id.fingerprint.display_short(),
+                if id.verified {
+                    "comprobada"
+                } else {
+                    "sin comprobar"
+                }
+            );
         }
 
         Cmd::Identity(IdentityCmd::RevocationCert {
@@ -1309,6 +1390,12 @@ fn print_signature(s: &SignatureStatus) {
     println!("Autoría: {mark} {}", s.describe());
 }
 
+fn print_backup_reminder(c: &Crypton) {
+    if let Some(why) = c.backup_status().reminder(now_unix()) {
+        println!("Aviso: {why}. Haz una con `crypton backup -o <archivo>`.");
+    }
+}
+
 fn print_identities(ids: &[IdentitySummary]) {
     if ids.is_empty() {
         println!("(sin identidades)");
@@ -1331,13 +1418,18 @@ fn print_identities(ids: &[IdentitySummary]) {
             }
             _ => String::new(),
         };
+        let unchecked = if i.verified || !i.trust.is_active() {
+            ""
+        } else {
+            "  (huella sin comprobar)"
+        };
         let classic = if i.hybrid || !i.trust.is_active() {
             ""
         } else {
             "  (sin clave post-cuántica)"
         };
         println!(
-            "{:<8} {:<20} {:<29} {}{classic}{link}",
+            "{:<8} {:<20} {:<29} {}{classic}{unchecked}{link}",
             if i.local { "propia" } else { "contacto" },
             i.fingerprint.display_short(),
             state,

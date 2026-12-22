@@ -5,6 +5,7 @@ use crypton_api::portable::{self, InstallMode, MediumReport, Startup};
 use crypton_api::{now_unix, Credential, Profile, SessionState, MIN_CREDENTIAL_LEN};
 use eframe::egui::{self, RichText};
 
+use super::credential::new_credential_fields;
 use super::{clear, CryptonApp, Target};
 use crate::i18n::{self, tr, tr_dyn, trf};
 use crate::theme::{self, Level};
@@ -53,8 +54,8 @@ fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             });
         });
     Frame::new()
-        .fill(theme::WHITE)
-        .stroke(Stroke::new(1.0, theme::GREY))
+        .fill(theme::surface())
+        .stroke(Stroke::new(1.0, theme::line()))
         .corner_radius(bottom)
         .inner_margin(Margin::symmetric(20, 16))
         .show(ui, |ui| {
@@ -66,7 +67,7 @@ fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.label(
         RichText::new(tr("Úsalo solo en equipos de confianza."))
             .small()
-            .color(theme::MUTED),
+            .color(theme::muted()),
     );
 }
 
@@ -96,7 +97,7 @@ impl CryptonApp {
                     self.restore_form(ui);
                     return;
                 }
-                ui.label(RichText::new(tr("Crear el almacén de claves")).heading().color(theme::NAVY));
+                ui.label(RichText::new(tr("Crear el almacén de claves")).heading().color(theme::heading()));
                 theme::kv_grid(ui, "init-kv", |ui| {
                     theme::kv(ui, tr("Carpeta de datos"), self.home.display().to_string());
                 });
@@ -112,30 +113,30 @@ impl CryptonApp {
                     tr("El perfil ajusta la protección de la credencial y el tamaño de bloque al tipo de equipo."),
                 );
                 ui.add_space(3.0);
-                theme::password_field(
+                let usable = new_credential_fields(
                     ui,
                     &mut self.cred_input,
-                    &trf("Credencial nueva (mínimo {} caracteres)", &[&MIN_CREDENTIAL_LEN]),
+                    &mut self.cred_confirm,
+                    &mut self.suggested,
+                    [
+                        &trf("Credencial nueva (mínimo {} caracteres)", &[&MIN_CREDENTIAL_LEN]),
+                        tr("Repite la credencial"),
+                    ],
                 );
-                theme::password_field(ui, &mut self.cred_confirm, tr("Repite la credencial"));
-                let long_enough = self.cred_input.chars().count() >= MIN_CREDENTIAL_LEN;
-                let same = self.cred_input == self.cred_confirm;
-                if !self.cred_confirm.is_empty() && !same {
-                    theme::notice(ui, Level::Error, tr("Las credenciales no coinciden."));
-                }
                 theme::notice(
                     ui,
                     Level::Warn,
                     tr("Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, las claves no se pueden recuperar."),
                 );
                 ui.add_space(4.0);
-                let enabled = long_enough && same && self.idle();
+                let enabled = usable && self.idle();
                 if ui
                     .add_enabled(enabled, theme::primary(tr("Crear almacén")))
                     .clicked()
                 {
                     let credential = Credential::new(std::mem::take(&mut self.cred_input));
                     clear(&mut self.cred_confirm);
+                    clear(&mut self.suggested);
                     let job = Job::Init {
                         home: self.home.clone(),
                         profile: self.init_profile,
@@ -154,7 +155,7 @@ impl CryptonApp {
         ui.label(
             RichText::new(tr("Restaurar una copia de seguridad"))
                 .heading()
-                .color(theme::NAVY),
+                .color(theme::heading()),
         );
         theme::hint(
             ui,
@@ -165,7 +166,7 @@ impl CryptonApp {
                 match &self.restore.backup {
                     Some(p) => theme::path_label(ui, p),
                     None => {
-                        ui.label(RichText::new(tr("sin elegir")).color(theme::MUTED));
+                        ui.label(RichText::new(tr("sin elegir")).color(theme::muted()));
                     }
                 }
                 if ui.button(tr("Elegir copia…")).clicked() {
@@ -197,7 +198,7 @@ impl CryptonApp {
                     }
                 }
                 None => {
-                    ui.label(RichText::new(tr("ninguno")).color(theme::MUTED));
+                    ui.label(RichText::new(tr("ninguno")).color(theme::muted()));
                 }
             }
             if ui.small_button(tr("Elegir…")).clicked() {
@@ -282,7 +283,7 @@ impl CryptonApp {
             ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
             access_card(ui, |ui| {
-                ui.label(RichText::new(tr("Iniciar sesión")).heading().color(theme::NAVY));
+                ui.label(RichText::new(tr("Iniciar sesión")).heading().color(theme::heading()));
                 ui.add_space(2.0);
         if let Some(p) = self.pending_open.first() {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
@@ -351,7 +352,7 @@ impl CryptonApp {
                             ui.label(
                                 RichText::new(format!("{} ({})", a.name, i18n::role(a.role)))
                                     .strong()
-                                    .color(theme::NAVY),
+                                    .color(theme::heading()),
                             );
                         });
                     }
@@ -369,7 +370,7 @@ impl CryptonApp {
                         match &self.login_key_file {
                             Some(p) => theme::path_label(ui, p),
                             None => {
-                                ui.label(RichText::new(tr("sin elegir")).color(theme::MUTED));
+                                ui.label(RichText::new(tr("sin elegir")).color(theme::muted()));
                             }
                         }
                         if ui.button(tr("Elegir…")).clicked() {

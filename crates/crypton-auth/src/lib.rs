@@ -15,6 +15,7 @@ pub enum Operation {
     RotateIdentity,
     RevocationCertificate,
     ImportContact,
+    VerifyContact,
     RemoveContact,
     RevokeContact,
     ManageRevocationPolicy,
@@ -39,6 +40,7 @@ impl Operation {
             Operation::RotateIdentity => "rotar identidades",
             Operation::RevocationCertificate => "emitir certificados de revocación",
             Operation::ImportContact => "importar contactos",
+            Operation::VerifyContact => "marcar huellas como comprobadas",
             Operation::RemoveContact => "eliminar contactos",
             Operation::RevokeContact => "revocar contactos",
             Operation::ManageRevocationPolicy => "cambiar la política de revocación",
@@ -62,6 +64,7 @@ impl Operation {
             Operation::RotateIdentity => "identity.rotate",
             Operation::RevocationCertificate => "identity.revocation-cert",
             Operation::ImportContact => "contact.import",
+            Operation::VerifyContact => "contact.verify",
             Operation::RemoveContact => "contact.remove",
             Operation::RevokeContact => "contact.revoke",
             Operation::ManageRevocationPolicy => "revocation.policy",
@@ -92,6 +95,7 @@ pub fn permits(role: Role, op: Operation) -> bool {
         | RotateIdentity
         | RevocationCertificate
         | ImportContact
+        | VerifyContact
         | RemoveContact
         | RevokeContact
         | ManageRevocationPolicy
@@ -221,6 +225,15 @@ impl<T> Session<T> {
             material: None,
             inactivity_timeout_secs,
         }
+    }
+
+    /// Cambia el tiempo de bloqueo; cuenta desde la última actividad.
+    pub fn set_inactivity_timeout(&mut self, secs: u64) {
+        self.inactivity_timeout_secs = secs;
+    }
+
+    pub fn inactivity_timeout(&self) -> u64 {
+        self.inactivity_timeout_secs
     }
 
     pub fn state(&self) -> SessionState {

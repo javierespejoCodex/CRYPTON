@@ -4,11 +4,13 @@
 //! Este módulo es la base del grafo de dependencias (ADR-0002): no depende de
 //! ningún otro módulo de CRYPTON y no realiza E/S.
 
+pub mod credential_check;
 mod error;
 mod fingerprint;
 mod params;
 mod role;
 mod secret;
+pub mod words;
 
 pub use error::{Error, Result};
 pub use fingerprint::Fingerprint;

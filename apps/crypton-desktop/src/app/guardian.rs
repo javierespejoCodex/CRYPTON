@@ -33,7 +33,7 @@ impl CryptonApp {
                         ui.label(
                             RichText::new(self.software_detail())
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                     });
                 });
@@ -43,9 +43,12 @@ impl CryptonApp {
                         let (lvl, text) = self.session_status();
                         theme::badge(ui, lvl, &text);
                         ui.label(
-                            RichText::new(tr("Se bloquea sola tras 5 minutos sin actividad."))
-                                .small()
-                                .color(theme::MUTED),
+                            RichText::new(trf(
+                                "Se bloquea sola tras {} min sin actividad.",
+                                &[&(self.session.inactivity_timeout() / 60)],
+                            ))
+                            .small()
+                            .color(theme::muted()),
                         );
                     });
                 });
@@ -66,7 +69,7 @@ impl CryptonApp {
                         ui.label(
                             RichText::new(tr("Claves selladas con tu credencial"))
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         )
                         .on_hover_text(self.home.display().to_string());
                     });
@@ -85,7 +88,7 @@ impl CryptonApp {
                                     RevocationFreshness::Stale { .. } => tr("Obsoleta"),
                                 },
                             );
-                            ui.label(RichText::new(text).small().color(theme::MUTED));
+                            ui.label(RichText::new(text).small().color(theme::muted()));
                         }
                         None => {
                             theme::badge(ui, Level::Info, tr("Desconocida"));
@@ -104,7 +107,7 @@ impl CryptonApp {
                         ui.label(
                             RichText::new(format!("{} / {}", self.platform.os, self.platform.arch))
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                     });
                 });

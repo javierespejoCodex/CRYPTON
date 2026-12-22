@@ -17,6 +17,7 @@ crypton-identity.workspace = true
 crypton-storage.workspace = true
 crypton-platform.workspace = true
 hex.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 crypton-testkit.workspace = true

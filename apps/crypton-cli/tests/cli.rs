@@ -233,7 +233,7 @@ fn key_lifecycle_commands() {
         Some("credencial-dos"),
     ));
     assert!(out.contains("Identidad sustituida"));
-    assert_eq!(std::fs::read_dir(p("rot")).unwrap().count(), 2);
+    assert_eq!(std::fs::read_dir(p("rot")).unwrap().count(), 3);
     ok(crypton(
         &h,
         &["decrypt", &p("doc.crp"), "-o", &p("doc.out")],
@@ -469,4 +469,60 @@ fn roles_and_revocation_lists() {
     let st = ok(crypton(&b, &["revocation", "status"], None));
     assert!(st.contains("al día"), "{st}");
     ok(enc("m2.crp"));
+}
+
+#[test]
+fn fingerprints_and_identity_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    let p = |n: &str| dir.path().join(n).to_string_lossy().into_owned();
+    let (ca, cb) = (Some("credencial-de-ana"), Some("credencial-de-luis"));
+    let weak = crypton(&a, &["init", "--profile", "minimal"], Some("12345678"));
+    assert!(!weak.status.success());
+    ok(crypton(&a, &["init", "--profile", "minimal"], ca));
+    ok(crypton(&b, &["init", "--profile", "minimal"], cb));
+    let made = ok(crypton(&a, &["identity", "create", "--name", "Ana"], ca));
+    assert!(made.contains("ninguna copia de seguridad"), "{made}");
+    ok(crypton(
+        &a,
+        &["identity", "export", "Ana", "-o", &p("ana.json")],
+        None,
+    ));
+    ok(crypton(&b, &["contact", "import", &p("ana.json")], cb));
+    assert!(ok(crypton(&b, &["list"], None)).contains("huella sin comprobar"));
+
+    let shown = ok(crypton(&a, &["identity", "fingerprint", "Ana"], None));
+    let words = shown.split("Palabras:").nth(1).unwrap().trim().to_owned();
+    assert_eq!(words.split_whitespace().count(), 16);
+    let verify = |claim: &str| {
+        crypton(
+            &b,
+            &["contact", "verify", "Ana", "--fingerprint", claim],
+            cb,
+        )
+    };
+    assert!(!verify("abeja actor").status.success());
+    assert!(ok(verify(&words)).contains("comprobada"));
+    assert!(!ok(crypton(&b, &["list"], None)).contains("sin comprobar"));
+
+    let out = ok(crypton(
+        &a,
+        &["identity", "rotate", "Ana", "--out-dir", &p("rot")],
+        ca,
+    ));
+    let change = std::fs::read_dir(dir.path().join("rot"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|f| f.to_string_lossy().ends_with(".cambio.json"))
+        .unwrap_or_else(|| panic!("{out}"));
+    let got = ok(crypton(
+        &b,
+        &["contact", "import", &change.to_string_lossy()],
+        cb,
+    ));
+    assert!(
+        got.contains("Avalada por") && got.contains("ya consta"),
+        "{got}"
+    );
 }
