@@ -43,3 +43,7 @@ D-10 sigue abierta solo por los valores de cada perfil, a la espera de medir en 
 real.
 
 Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/2026-12-22-comparativa.md)): 64 KiB y 16 KiB se confirman; 4 KiB solo penaliza en x86-64.
+
+Medición con una memoria USB lenta (2026-12-22, [informe](../measurements/2026-12-22-usb.md)): lo que limita es
+el tamaño de cada escritura, no el del bloque. Se separan: el bloque sigue en 64 / 16 KiB y la
+escritura se agrupa en 4 MiB / 256 KiB. D-10 sigue abierta a falta de un equipo modesto.

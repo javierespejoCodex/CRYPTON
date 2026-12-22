@@ -28,3 +28,6 @@ Para cerrar D-09: mediciones en Linux x86-64 y ARM64 (el CI las publica en el re
 ejecución) y en un equipo modesto; criterio de latencia aceptable para el usuario.
 
 Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/2026-12-22-comparativa.md)): 64 MiB / 3 tarda 113–153 ms en las tres plataformas. Falta un equipo modesto para cerrar D-09.
+
+Más configuraciones medidas en el equipo de referencia (2026-12-22, [informe](../measurements/2026-12-22-usb.md)):
+128 MiB / 3 con un hilo, 310 ms. No cambia la decisión: sigue faltando un equipo modesto.

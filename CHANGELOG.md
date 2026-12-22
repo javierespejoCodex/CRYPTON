@@ -41,6 +41,8 @@
   accesible, enlazado a su etiqueta.
 
 ### Cambiado
+- **Escritura en trozos de 4 MiB** (256 KiB en el perfil minimal) en lugar de uno por bloque: en una memoria
+  USB lenta se espera que cifrar y descifrar vaya unas 3 veces más rápido. El formato no cambia.
 - **Listas de revocación: dos plazos** (D-11, ADR-0013). Se avisa a partir de 7 días y no se cifra a
   contactos a partir de 30, en todos los perfiles. Sustituye a la antigüedad máxima y a la acción
   «avisar o rechazar»: `crypton revocation policy` usa ahora `--warn-days` y `--block-days` en lugar

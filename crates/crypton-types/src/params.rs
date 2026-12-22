@@ -114,6 +114,16 @@ impl Profile {
             Profile::Embedded => 4 * 1024,
         }
     }
+
+    /// Bytes que se juntan antes de escribir en disco. No tiene que ver con el
+    /// bloque CRP ni cambia el contenedor.
+    pub fn write_size(self) -> usize {
+        match self {
+            Profile::Desktop | Profile::Portable => 4 * 1024 * 1024,
+            Profile::Minimal => 256 * 1024,
+            Profile::Embedded => 4 * 1024,
+        }
+    }
 }
 
 impl fmt::Display for Profile {

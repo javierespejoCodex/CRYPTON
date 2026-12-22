@@ -6,7 +6,7 @@
 //! evento sin secretos (RF-09).
 
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ use crypton_identity::{
     fingerprint_of, IdentityDocument, IdentityKeys, RevocationList, RevocationRecord,
 };
 use crypton_keystore::{Access, Keystore, ReceivedIdentity, Unlocked};
-use crypton_storage::{AtomicOutput, EventLog, Outcome};
+use crypton_storage::{AtomicOutput, BulkWriter, EventLog, Outcome};
 use serde::{Deserialize, Serialize};
 
 pub use crypton_auth::{Session, SessionState};
@@ -1229,7 +1229,7 @@ impl Crypton {
             let reader = self.progress_reader(input)?;
             let mut out = AtomicOutput::create(output, overwrite)?;
             let summary = {
-                let mut w = BufWriter::new(out.file());
+                let mut w = BulkWriter::new(out.file(), self.profile().write_size());
                 let s = crypton_format::encrypt(
                     reader,
                     &mut w,
@@ -1395,7 +1395,7 @@ impl Crypton {
         let res = (|| -> Result<(PathBuf, crypton_format::DecryptSummary, Vec<String>)> {
             let mut out = AtomicOutput::create(output, overwrite)?;
             let summary = {
-                let mut w = BufWriter::new(out.file());
+                let mut w = BulkWriter::new(out.file(), self.profile().write_size());
                 let s = self.decrypt_into(&unlocked, input, &mut w)?;
                 w.flush()?;
                 s

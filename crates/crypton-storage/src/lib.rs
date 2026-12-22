@@ -14,6 +14,7 @@ use crypton_types::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tempfile::NamedTempFile;
+use zeroize::Zeroize;
 
 pub const TEMP_PREFIX: &str = ".crypton-";
 pub const TEMP_SUFFIX: &str = ".tmp";
@@ -78,6 +79,58 @@ impl AtomicOutput {
             }
             Err(e) => Err(Error::Io(e.error)),
         }
+    }
+}
+
+/// Agrupa la salida en escrituras grandes. Una memoria USB lenta rinde varias
+/// veces más con trozos de megabytes que con los de un bloque CRP
+/// (`docs/measurements/2026-12-22-usb.md`).
+///
+/// No es un `BufWriter`: al descifrar contiene datos en claro, así que se borra
+/// tras cada escritura y al destruirse, y si la operación falla no escribe lo
+/// pendiente. Hay que terminar con `flush`.
+#[derive(Debug)]
+pub struct BulkWriter<W: Write> {
+    inner: W,
+    buf: Vec<u8>,
+}
+
+impl<W: Write> BulkWriter<W> {
+    pub fn new(inner: W, size: usize) -> Self {
+        Self {
+            inner,
+            buf: Vec::with_capacity(size.max(1)),
+        }
+    }
+
+    fn write_pending(&mut self) -> std::io::Result<()> {
+        let res = self.inner.write_all(&self.buf);
+        self.buf.as_mut_slice().zeroize();
+        self.buf.clear();
+        res
+    }
+}
+
+impl<W: Write> Write for BulkWriter<W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        // Nunca pasa de la capacidad: no se reasigna, y no quedan copias.
+        if self.buf.len() == self.buf.capacity() {
+            self.write_pending()?;
+        }
+        let n = data.len().min(self.buf.capacity() - self.buf.len());
+        self.buf.extend_from_slice(&data[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.write_pending()?;
+        self.inner.flush()
+    }
+}
+
+impl<W: Write> Drop for BulkWriter<W> {
+    fn drop(&mut self) {
+        self.buf.as_mut_slice().zeroize();
     }
 }
 
@@ -200,6 +253,45 @@ pub fn leftover_temps(dir: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Apunta el tamaño de cada escritura.
+    #[derive(Default)]
+    struct Sizes(Vec<usize>, Vec<u8>);
+
+    impl Write for &mut Sizes {
+        fn write(&mut self, d: &[u8]) -> std::io::Result<usize> {
+            self.0.push(d.len());
+            self.1.extend_from_slice(d);
+            Ok(d.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn bulk_writer_groups_without_changing_the_data() {
+        let data: Vec<u8> = (0..1000u32).map(|i| i as u8).collect();
+        let mut out = Sizes::default();
+        let mut w = BulkWriter::new(&mut out, 256);
+        let cap = w.buf.capacity();
+        for part in data.chunks(17) {
+            w.write_all(part).unwrap();
+        }
+        w.flush().unwrap();
+        assert_eq!(w.buf.capacity(), cap, "nunca se reasigna");
+        drop(w);
+        assert_eq!(out.1, data);
+        let (last, full) = out.0.split_last().unwrap();
+        assert!(full.iter().all(|n| *n == cap) && *last <= cap);
+
+        // Sin `flush` (operación fallida o cancelada) no se escribe lo pendiente.
+        let mut out = Sizes::default();
+        BulkWriter::new(&mut out, 256)
+            .write_all(b"en claro")
+            .unwrap();
+        assert!(out.0.is_empty());
+    }
 
     #[test]
     fn uncommitted_output_leaves_nothing() {
