@@ -63,15 +63,20 @@ cruzar la puerta G2 → 3.
 
 Lo que queda para cerrar las etapas 1 y 2:
 
-1. **Inventario de auditorías y versiones** de las bibliotecas (cierra D-01).
-2. **Extensibilidad, privacidad de destinatarios y firma** del formato (cierra D-04).
-3. **Mediciones de Linux y ARM64** y decisión sobre el mínimo de 4 KiB (cierran D-09 y D-10).
+1. **Validar el inventario de bibliotecas** ([inventario-bibliotecas.md](../revision/inventario-bibliotecas.md),
+   preparado el 2026-12-22): propone aceptar ADR-0004 con los riesgos declarados (cierra D-01).
+2. **Decidir la propuesta de CRP 1.0** ([propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md)):
+   extensibilidad, destinatarios anónimos, firma y mínimo de 4 KiB; después, implementarla
+   (cierra D-04 y parte de D-10).
+3. **Mediciones de Linux y ARM64** (cierran D-09 y D-10).
 4. **Resultado de la revisión independiente** (cruza G2 → 3).
 
-Trabajo técnico que se puede hacer ya:
+Trabajo técnico en curso:
 
-5. Añadir al repositorio las mediciones de Linux x86-64 y ARM64. El CI las publica desde ahora
-   también en el resumen de cada ejecución (legible sin iniciar sesión); se copian a
+5. Mediciones de Linux x86-64 y ARM64: el CI las publica como anotaciones públicas; se copian a
    `docs/measurements` tras la próxima ejecución.
-6. Medición de rastros (R13): hecha en Windows sin administrador; falta como administrador, en
-   Linux y con una memoria USB real.
+6. Medición de rastros (R13): hecha en Windows sin administrador. El CI la repite en Linux
+   x86-64, Linux ARM64 y Windows como administrador (Prefetch, BAM). Falta con una memoria USB
+   real.
+7. Interfaz en inglés: pendiente; es un trabajo propio (unos 620 textos de la interfaz y los
+   mensajes de error del núcleo).

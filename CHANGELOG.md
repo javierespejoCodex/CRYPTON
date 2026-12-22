@@ -19,6 +19,20 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Progreso y cancelación**: barra de progreso al cifrar, descifrar y verificar, y botón
+  *Cancelar*; una operación cancelada no deja ningún archivo (núcleo: `Progress`,
+  `Error::Cancelled`).
+- **Cifrar varios archivos o una carpeta** en la aplicación de escritorio: un contenedor por
+  archivo, junto al original.
+- **Limpiar rastros de la GPU**: `crypton host clean-gpu-cache` y Guardian → *Rastros en este
+  equipo*; borra solo las entradas de D3DSCache que nombran la aplicación de escritorio.
+- **Instalador de Windows** (Inno Setup, por usuario, sin administrador); el CI lo crea, lo
+  instala, lo prueba y lo desinstala. Firma Authenticode preparada (`scripts/sign-windows.ps1`),
+  pendiente de certificado.
+- Medición de rastros en Linux (`scripts/rastros-anfitrion.sh`) y en el CI (Linux x86-64, ARM64 y
+  Windows como administrador). Las mediciones se publican como anotaciones públicas.
+- Documentos para cerrar la etapa 1: inventario de bibliotecas (D-01) y propuesta de CRP 1.0 y
+  del mínimo de bloque (D-04, D-10), en `docs/revision/`.
 - **Decisiones del autor (2026-12-22)** registradas: D-01 cerrada parcialmente (ADR-0004),
   D-03 cerrada como alcance provisional con el nuevo ADR-0015 (A ahora, token B pospuesto),
   D-04, D-09 y D-10 abiertas con valores provisionales (ADR-0006, 0005, 0003). Solicitud de

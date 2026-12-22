@@ -204,6 +204,11 @@ resultado y, como mucho, una huella corta o un contador. Nunca rutas, contenido 
 
 ## 10. Aplicación de escritorio
 
+**Instalar en Windows:** ejecuta `CRYPTON-<versión>-windows-x86_64-setup.exe`. Se instala para tu
+usuario, sin permisos de administrador, con acceso en el menú Inicio. Desinstalarla **no borra**
+tu almacén de claves (`%APPDATA%\CRYPTON`). Mientras los ejecutables no estén firmados, Windows
+puede avisar de «editor desconocido» ([firma de código](../revision/firma-de-codigo.md)).
+
 ```powershell
 crypton-desktop                         # directorio de datos por defecto
 crypton-desktop --home D:\datos --profile portable
@@ -227,10 +232,14 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
 * **Inicio**: estado del sistema, de la sesión, de la identidad activa, de la integridad del
   software y de cada servicio, cada uno por separado; accesos directos a cifrar y descifrar.
 * **Cifrar**: asistente en cinco pasos: archivo (nombre, tamaño y ubicación; se puede
-  arrastrar), destinatarios (con estado de confianza, buscador y aviso de nombres repetidos),
+  arrastrar; también **varios archivos o una carpeta**, y entonces cada archivo va a su propio
+  contenedor `.crp` junto al original), destinatarios (con estado de confianza, buscador y aviso de nombres repetidos),
   revisión (archivo, destinatarios, identidad emisora, formato y destino), *Autorizar y
   cifrar*, y resultado. El éxito solo se muestra cuando el contenedor está escrito completo;
-  desde el resultado puedes verificarlo si eres destinatario.
+  desde el resultado puedes verificarlo si eres destinatario. Mientras cifra, descifra o
+  verifica, una **barra de progreso** muestra cuánto lleva, y **Cancelar** lo detiene sin dejar
+  ningún archivo a medias. Si un archivo de un lote falla, el lote se detiene ahí y los
+  anteriores quedan cifrados y completos.
 * **Descifrar**: contenedor → estructura, versión y destinatario → *Verificar autenticidad* →
   destino → *Autorizar y descifrar* → resultado. Si algo falla no se escribe ningún archivo
   en claro.
@@ -242,8 +251,8 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   (rotación), **Certificado…** (revocación anticipada) y **Revocar…** (pide escribir el
   nombre). La clave privada nunca se muestra.
 * **Guardian**: estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
-  fijas, no IA), alertas de la sesión y recuperación controlada (reparar el software del medio,
-  aplicar listas de revocación).
+  fijas, no IA), alertas de la sesión, recuperación controlada (reparar el software del medio,
+  aplicar listas de revocación) y **rastros en este equipo** (limpiar la caché de la GPU).
 * **Configuración**: tamaño del texto, credencial, archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
@@ -342,6 +351,10 @@ Para retirar versiones vulnerables, sube `--min-version`.
 ### Rastros en el equipo anfitrión
 
 CRYPTON no escribe nada fuera del medio, pero no controla lo que hace el sistema operativo:
+* el registro de programas ejecutados (Prefetch y otros) y, con la aplicación de escritorio, la
+  caché de la tarjeta gráfica (D3DSCache), que guarda la ruta del medio. Esta última se puede
+  borrar: cierra la aplicación y ejecuta `crypton host clean-gpu-cache` (o, con la aplicación
+  abierta, *Guardian → Limpiar la caché de la GPU*, que borra las de sesiones anteriores);
 * el archivo de paginación y los volcados de memoria;
 * las cachés del explorador de archivos y la lista de archivos recientes;
 * el registro de dispositivos USB;

@@ -142,9 +142,11 @@ lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
 3. **Revisión**: archivo, destinatarios, identidad emisora (o sin firma, explicando qué
    implica), formato de salida (CRP 0.1 / 0.2) y destino; sobrescribir es explícito. Si hay
    avisos, hay que marcar «He revisado los avisos».
-4. **Autorizar y cifrar**: usa la sesión activa; el núcleo comprueba credencial y rol. Se
-   indica que no se puede cancelar a mitad y que no queda contenedor parcial (la API escribe
-   en un temporal y renombra al final; no expone cancelación).
+4. **Autorizar y cifrar**: usa la sesión activa; el núcleo comprueba credencial y rol. Barra
+   de progreso (tamaño procesado y porcentaje; en un lote, «Archivo i de n») y botón
+   **Cancelar**. Cancelado o interrumpido, no queda contenedor parcial (la API escribe en un
+   temporal y renombra al final). En el paso 1 se pueden elegir o arrastrar varios archivos o
+   una carpeta: un contenedor por archivo, junto al original.
 5. **Resultado**: solo cuando el contenedor está escrito completo: ruta, tamaños, bloques,
    destinatarios, firma, SHA-256 y avisos; *Verificar el contenedor* si eres destinatario.
 
@@ -215,7 +217,9 @@ porque no dependen del estado de la aplicación.
 | --- | --- |
 | Inicio, Cifrar, Descifrar, Contenedores, Identidades, Guardian, Configuración | Actual |
 | Arrastrar archivos, atajos, tamaño de texto | Actual |
-| Cancelar una operación a mitad | Futuro: la API no lo expone |
+| Cancelar una operación a mitad | Actual: cifrar, descifrar y verificar, con barra de progreso |
+| Cifrar varios archivos o una carpeta | Actual: un contenedor por archivo |
+| Interfaz en inglés | Futuro: toda la interfaz está en español |
 | Restaurar copia desde la interfaz | Actual: pantalla de primer uso, «Restaurar una copia» |
 | Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
 | Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
