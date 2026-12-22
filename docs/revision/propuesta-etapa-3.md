@@ -1,7 +1,8 @@
 # Propuesta de diseño: etapa 3, comunicaciones (D-05)
 
-Fecha: 2026-12-22. Estado: **propuesta, pendiente de las decisiones del autor (§ 10).** No hay nada
-programado. Al aceptarla se convertirá en un ADR y en una especificación con vectores fijos.
+Fecha: 2026-12-22. Estado: **propuesta, segunda versión, pendiente de las decisiones del autor (§ 11).** No
+hay nada programado. Cambia respecto a la primera: los mensajes no se conservan, hay un modo para equipos
+de los que no te fías (§ 8) y se añaden grupos y envío directo (§ 9). Al aceptarla se convertirá en un ADR y en una especificación con vectores fijos.
 
 ## 1. Qué hay que conseguir
 
@@ -71,16 +72,17 @@ contenedor exterior   para la clave de identidad del destinatario; sin firma
   identidad v0 tendrá que renovarla para usar mensajes.
 
 **Lo que se paga:** unos 4 KiB más por mensaje y ser un protocolo propio, aunque hecho con piezas conocidas. Por eso
-el análisis formal (§ 8) va **antes** de guardar mensajes reales.
+el análisis formal (§ 10) va **antes** de guardar mensajes reales.
 
 ## 4. Claves de recepción
 
 * **De un solo uso.** Cada mensaje y cada acuse llevan claves nuevas para el otro, hasta tener 8 disponibles. Se dan
   a un contacto concreto y se borran al usarlas o a los 90 días. Las que viajan en un mensaje sin acuse no
   se cuentan como entregadas, para que una pérdida no deje sin claves al otro.
-* **De tarjeta.** Para el primer mensaje se exporta una *tarjeta de contacto*: el documento de identidad más una clave
-  de recepción reutilizable, firmada y con caducidad de 30 días. Hasta que caduca y se borra, los mensajes
-  cifrados para ella no tienen secreto adelantado.
+* **También en el primer mensaje.** Para empezar se exporta una *tarjeta personal* para un contacto concreto: el documento
+  de identidad más 8 claves de un solo uso, todo firmado. No hay claves reutilizables, así que el secreto adelantado
+  existe desde el primer mensaje. Si la misma tarjeta se da a dos personas, el segundo mensaje con la misma clave
+  no se podrá abrir y se avisará de por qué.
 * **Si no queda ninguna válida,** no se envía (decisión 2).
 * **Nunca entran en la copia de seguridad:** si estuvieran, no serían de un solo uso. Al restaurar una copia, los
   mensajes en camino no se podrán abrir y el otro tendrá que reenviarlos.
@@ -104,9 +106,12 @@ que no sea repetido.
 * **Rechazo:** se descarta sin responder al remitente y queda en el registro de eventos, sin contenido.
 * **Remitente desconocido:** queda como solicitud, con su huella, hasta que lo aceptes.
 * **Acuse** significa «llegó y se verificó», no «se ha leído».
-* **Todo o nada:** guardar el mensaje, anotar que se recibió y borrar su clave es una sola escritura. Si se corta la luz,
+* **Todo o nada:** sellar el mensaje, anotar que se recibió y borrar su clave es una sola escritura. Si se corta la luz,
   o está todo hecho o se puede repetir.
 * **Tamaño:** el contenido se rellena para que el tamaño diga poco de él.
+* **No se conserva nada por defecto.** El remitente no guarda el texto enviado y no puede volver a abrirlo; solo queda
+  el contenedor cifrado hasta el acuse, por si hay que reenviarlo. El destinatario ve el mensaje al abrirlo; hasta
+  que lo cierra queda sellado en su almacén, por si se corta la luz, y al cerrarlo se borra. Conservar uno es un acto expreso, mensaje a mensaje, y se avisa de lo que supone.
 
 **Sesión** (RF-18): es el estado de la conversación. *Iniciada* (enviado el primer mensaje) → *establecida* (hay acuse:
 los dos han demostrado tener sus claves) → *cerrada* (a mano o por revocación).
@@ -116,7 +121,8 @@ los dos han demostrado tener sus claves) → *cerrada* (a mano o por revocación
 * `crypton-protocol` (nuevo; ya previsto en la prueba de arquitectura): formato del mensaje, reglas y máquina de
   estados. Sin disco y sin claves de identidad.
 * `crypton-core`: une el protocolo con CRP, el almacén y el disco.
-* Datos: una carpeta `mensajes/` con cada conversación sellada con la clave del almacén, también con quién se habla.
+* Datos: una carpeta `mensajes/` con el estado de cada conversación (contadores, claves de recepción, envíos sin acuse y lo
+  que se haya decidido conservar), sellado con la clave del almacén.
 * **CRYPTON no abre conexiones de red.** Lee y escribe archivos que se llevan en un USB, por correo o en una carpeta
   compartida.
 * La cuenta de operador no podrá leer ni enviar mensajes.
@@ -133,16 +139,67 @@ los dos han demostrado tener sus claves) → *cerrada* (a mano o por revocación
 | Remitente revocado | Se rechaza cuando llega la revocación; antes, no se puede saber |
 
 **Lo que no cubre:**
-* **Equipo infectado:** ve los mensajes mientras los lees.
+* **Equipo infectado:** ve lo que escribes o lees en él en ese momento, y puede enviar mensajes en tu nombre (§ 8).
 * **Borrado físico:** en un USB o SSD, borrar un archivo no garantiza que desaparezca. Quien tenga una copia antigua del
   almacén **y** la credencial recupera las claves que hubiera en ese momento.
-* **Mensajes que decidas conservar:** el secreto adelantado protege el tráfico, no tu historial.
+* **Mensajes que decidas conservar:** el secreto adelantado protege el tráfico, no lo que guardas.
 * **Negar la autoría:** la firma permite al destinatario demostrar a otros que lo escribiste. Signal lo evita; aquí se
   prefiere una autenticación más simple de comprobar.
 * **Una identidad en dos instalaciones a la vez:** cada una tendría claves distintas. Se detecta y se avisa; no se admite.
 * **Quien vigile el transporte** sabe cuándo y por dónde pasa un contenedor.
 
-## 8. Análisis formal
+## 8. Si el equipo está infectado
+
+Objetivo del autor: que un atacante dentro del equipo **no lea los mensajes ya enviados** y, si se puede, tampoco los que
+se están enviando. Hay que separar tres momentos.
+
+| Momento | ¿Puede leerlo un programa malicioso? |
+|---|---|
+| **Ya enviado o ya leído y cerrado,** antes de la infección | **No:** no hay texto guardado y la clave está borrada. Queda el límite del borrado físico (§ 7) |
+| **En camino** | **No** en el transporte. En el equipo del **destinatario** infectado, sí cuando se abra, o antes si roba el almacén y la credencial. Con la identidad en un token, solo mientras el token esté conectado y desbloqueado |
+| **Mientras se escribe o se lee** en ese equipo | **Sí.** Ningún programa puede impedirlo: el atacante ve el teclado, la pantalla y la memoria igual que CRYPTON |
+
+Al limpiar el equipo, cambiar la credencial y renovar la identidad, el atacante pierde el acceso a lo que venga después.
+
+**La única protección real para el tercer caso es no escribir en ese equipo.** Se propone el *modo de dos equipos*:
+
+```
+equipo limpio, sin red          equipo con internet (quizá infectado)
+escribe, cifra, abre y lee  ──▶  solo lleva el archivo .crp ya cifrado
+```
+
+* No exige nada nuevo al protocolo: el equipo conectado no tiene claves ni CRYPTON.
+* El equipo limpio puede ser un portátil sin red o este mismo PC **arrancado desde un USB con un Linux limpio**, que no carga
+  el sistema infectado. No protege si lo alterado es el firmware o el hardware.
+* El USB que va de uno a otro es una vía de contagio. CRYPTON solo abre los `.crp` y no ejecuta nada de él. Para
+  mensajes cortos se estudiará pasarlos con códigos QR, sin enchufar nada.
+* Para que un mensaje esté protegido de punta a punta, **los dos** extremos tienen que hacerlo.
+* Es la función que tendrá el CRYPTON Terminal (etapa 7).
+
+**Medidas que ayudan, pero no lo impiden,** y así se dirá en la aplicación:
+* Pedir a Windows que excluya la ventana de las capturas de pantalla. La interfaz ya lo permite; en Linux, no.
+* Texto del mensaje oculto hasta pedirlo, sin autoguardado, sin borradores en disco y sin botón de copiar.
+* Borrar el texto de la memoria al enviar o cerrar, hasta donde la interfaz lo permite.
+* Sin vista previa de adjuntos: se guardan donde se indique y se avisa de que ahí quedan sin cifrar.
+
+## 9. Grupos y envío directo
+
+**Grupos: sí, con una copia para cada persona.** Un mensaje al grupo son tantos mensajes individuales como
+miembros, cada uno con sus claves de un solo uso. La protección es la misma que entre dos personas y sacar a alguien es dejar de
+enviarle. La lista de miembros va firmada en cada mensaje, para que todos vean quién lo recibe.
+* Máximo propuesto: 16 personas. El coste crece con cada una.
+* El remitente podría mandar textos distintos a cada miembro: cada mensaje lleva el resumen del texto común, y dos miembros
+  que lo comparen lo descubrirían, pero no es automático.
+
+**Envío directo: sí, pero fuera de CRYPTON.** Un programa aparte, `crypton-mensajero`, mueve archivos `.crp` ya cifrados
+entre equipos.
+* No tiene claves ni credencial y la prueba de arquitectura le impide usar el núcleo y el almacén. Si lo atacan
+  desde la red, solo consiguen archivos cifrados. **La aplicación con las claves sigue sin conectarse a nada.**
+* Límite: quien vigile la red sabe qué equipos hablan y cuándo.
+* Queda para un diseño propio (cómo se encuentran los equipos y si hace falta un intermediario), después de que
+  funcionen los mensajes por archivo. Mientras tanto sirve una carpeta compartida.
+
+## 10. Análisis formal y orden de trabajo
 
 Un modelo en **ProVerif o Tamarin** del envío, el primer contacto y el acuse, con un atacante que controla el
 transporte y puede robar claves. Debe demostrar: secreto, autenticación mutua, secreto adelantado, que un mensaje no se
@@ -150,31 +207,34 @@ acepta dos veces y que un acuse solo existe si el mensaje se recibió. Se guarda
 
 Un modelo comprueba el diseño, no el código: no sustituye a la revisión externa, que se hará al final de la etapa 4.
 
-## 9. Orden de trabajo
-
 | Paso | Resultado | Se da por bueno cuando |
 |---|---|---|
-| 3.1 | Especificación y modelo formal | El modelo demuestra las propiedades de § 8 |
+| 3.1 | Especificación y modelo formal | El modelo demuestra esas propiedades |
 | 3.2 | `crypton-protocol` con vectores fijos | Pruebas de propiedades y *fuzzing*; mismos vectores en Windows, Linux y ARM |
 | 3.3 | Almacén de mensajes y núcleo | Cortes a mitad, repetición, desorden, copia restaurada y token simulado |
 | 3.4 | Órdenes de la CLI | Dos instalaciones conversan solo con archivos |
-| 3.5 | Pantalla de mensajes en el escritorio | Capturas en español e inglés, claro y oscuro |
+| 3.5 | Pantalla de mensajes en el escritorio y guía del modo de dos equipos | Capturas en español e inglés, claro y oscuro |
+| 3.6 | Grupos | Altas, bajas y mensajes perdidos con tres instalaciones |
+| 3.7 | Diseño del mensajero | Documento con amenazas propias, antes de programarlo |
 
 Pruebas de seguridad nuevas: ST-17 repetición, ST-18 destinatario cambiado, ST-19 acuse falso, ST-20 clave de un solo
-uso irrecuperable tras abrir, ST-21 almacén devuelto a un estado anterior, ST-22 remitente revocado.
+uso irrecuperable tras abrir, ST-21 almacén devuelto a un estado anterior, ST-22 remitente revocado, ST-23 ningún texto
+enviado, ni leído y cerrado, aparece en disco o se puede abrir con el almacén desbloqueado.
 
 **Prueba de salida** (memoria, cap. 14): especificación del protocolo y prototipo interoperable.
 
-## 10. Decisiones del autor
+## 11. Decisiones del autor
 
 | Nº | Decisión | Recomendación |
 |---|---|---|
 | 1 | Protocolo (D-05) | **B:** CRP con claves de un solo uso |
 | 2 | Si no queda clave de recepción válida | **No enviar** y pedir una tarjeta nueva. La alternativa es enviar con un aviso, sin secreto adelantado |
-| 3 | Historial | **Conservarlo sellado** hasta que lo borres, con caducidad opcional por conversación. La alternativa más estricta es borrar cada mensaje al cerrarlo |
-| 4 | Grupos y conexión en directo | **Fuera de la primera versión.** Para varias personas se enviaría una copia a cada una; MLS se reconsiderará si algún día hay un servidor |
+| 3 | Historial | **No conservar nada** salvo lo que se marque expresamente. Es lo que pide el objetivo del autor (§ 8) |
+| 4 | Equipo infectado | **Modo de dos equipos** para lo delicado, y las medidas de ayuda en el resto |
+| 5 | Grupos | **Una copia para cada miembro,** después de los mensajes entre dos |
+| 6 | Envío directo | **En un programa aparte sin claves,** con su propio diseño |
 
-Plazos y cantidades (8 claves, 30 y 90 días) son provisionales y se revisarán con el uso.
+Plazos y cantidades (8 claves, 90 días, 16 personas) son provisionales y se revisarán con el uso.
 
 ## Fuentes
 
