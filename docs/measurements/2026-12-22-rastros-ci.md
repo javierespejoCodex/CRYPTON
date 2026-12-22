@@ -36,5 +36,6 @@ verificación del medio, y 8 s de la aplicación de escritorio.
 
 En los dos ejecutores Linux la aplicación de escritorio **terminó al arrancar** (código 101, un
 pánico de Rust) bajo `xvfb`, que no tiene GPU. Su rastro en Linux (caché de Mesa) **no queda
-medido**. Además, el cierre abrupto sin GPU es un defecto de experiencia: debería mostrar un
-mensaje claro. Pendiente: medirla en un Linux con escritorio real y tratar la falta de GPU.
+medido**. El cierre sin explicación ya está corregido (commit `cdd1ae0`): sin GPU, la aplicación
+explica la causa y propone la CLI, y sale con código 3. Pendiente: medirla en un Linux con
+escritorio real.
