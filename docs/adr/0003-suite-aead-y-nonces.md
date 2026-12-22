@@ -37,3 +37,5 @@ escritor, teniendo en cuenta el perfil `embedded`. También faltan las medicione
 ARM64.
 
 Propuesta (2026-12-22): mínimo de 4 KiB en CRP 1.0, manteniendo 1 KiB para leer 0.x ([propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md), § 4).
+
+Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/2026-12-22-comparativa.md)): 64 KiB y 16 KiB se confirman; 4 KiB solo penaliza en x86-64.

@@ -68,15 +68,18 @@ Lo que queda para cerrar las etapas 1 y 2:
 2. **Decidir la propuesta de CRP 1.0** ([propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md)):
    extensibilidad, destinatarios anónimos, firma y mínimo de 4 KiB; después, implementarla
    (cierra D-04 y parte de D-10).
-3. **Mediciones de Linux y ARM64** (cierran D-09 y D-10).
+3. **Medición en un equipo modesto real** y decisión del mínimo de 4 KiB (cierran D-09 y D-10;
+   Linux y ARM64 ya medidos).
 4. **Resultado de la revisión independiente** (cruza G2 → 3).
 
 Trabajo técnico en curso:
 
-5. Mediciones de Linux x86-64 y ARM64: el CI las publica como anotaciones públicas; se copian a
-   `docs/measurements` tras la próxima ejecución.
-6. Medición de rastros (R13): hecha en Windows sin administrador. El CI la repite en Linux
-   x86-64, Linux ARM64 y Windows como administrador (Prefetch, BAM). Falta con una memoria USB
+5. Mediciones de Linux x86-64 y ARM64: **hechas** ([comparativa](../measurements/2026-12-22-comparativa.md)).
+   Apoyan los valores provisionales; para cerrar D-09 falta un equipo modesto real.
+6. Medición de rastros (R13): hecha en Windows (equipo real) y en el CI en Linux x86-64, Linux
+   ARM64 y Windows como administrador ([informe](../measurements/2026-12-22-rastros-ci.md)): ningún
+   dato de la sesión fuera del medio; Windows registra la ejecución (D3DSCache, BAM). Falta: la
+   aplicación de escritorio en un Linux con GPU (sin GPU se cierra al arrancar) y una memoria USB
    real.
 7. Interfaz en inglés: pendiente; es un trabajo propio (unos 620 textos de la interfaz y los
    mensajes de error del núcleo).

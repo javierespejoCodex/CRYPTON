@@ -26,3 +26,5 @@ D-09 **no se cierra: faltan mediciones.** Valores provisionales:
 
 Para cerrar D-09: mediciones en Linux x86-64 y ARM64 (el CI las publica en el resumen de cada
 ejecución) y en un equipo modesto; criterio de latencia aceptable para el usuario.
+
+Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/2026-12-22-comparativa.md)): 64 MiB / 3 tarda 113–153 ms en las tres plataformas. Falta un equipo modesto para cerrar D-09.
