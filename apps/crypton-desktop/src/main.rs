@@ -47,7 +47,49 @@ fn parse_args() -> Result<(PathBuf, Profile), String> {
     Ok((home, profile))
 }
 
-fn main() -> eframe::Result<()> {
+/// Mensaje cuando la ventana no se puede abrir: sin GPU ni controlador
+/// gráfico compatible, o sin sesión gráfica.
+fn start_failure_message(detail: &str) -> String {
+    format!(
+        "CRYPTON no ha podido abrir su ventana.\n\n\
+         Lo más probable es que este equipo no tenga una tarjeta gráfica o un controlador \
+         compatible (Vulkan, DirectX 12, Metal u OpenGL), o que no haya una sesión gráfica.\n\n\
+         Tus datos no se han tocado. Puedes usar la línea de órdenes, que no necesita gráficos: \
+         crypton --help\n\nDetalle técnico: {detail}"
+    )
+}
+
+/// Muestra el error de arranque: en un cuadro de diálogo en Windows (la
+/// aplicación no tiene consola) y en la salida de error en todas partes.
+fn report_start_failure(detail: &str) {
+    let msg = start_failure_message(detail);
+    eprintln!("{msg}");
+    #[cfg(windows)]
+    {
+        rfd::MessageDialog::new()
+            .set_title("CRYPTON")
+            .set_description(&msg)
+            .set_level(rfd::MessageLevel::Error)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    }
+    #[cfg(not(windows))]
+    {
+        // Si se abrió desde el escritorio no hay terminal: se intenta un
+        // diálogo con las herramientas habituales, si están instaladas.
+        let shown = std::process::Command::new("zenity")
+            .args(["--error", "--title=CRYPTON", "--no-markup", "--text", &msg])
+            .status()
+            .is_ok_and(|s| s.success())
+            || std::process::Command::new("kdialog")
+                .args(["--title", "CRYPTON", "--error", &msg])
+                .status()
+                .is_ok_and(|s| s.success());
+        let _ = shown;
+    }
+}
+
+fn main() -> std::process::ExitCode {
     let (home, profile) = match parse_args() {
         Ok(v) => v,
         Err(e) => {
@@ -76,9 +118,25 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([680.0, 440.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "CRYPTON",
-        options,
-        Box::new(move |_cc| Ok(Box::new(app::CryptonApp::new(home, profile, startup)))),
-    )
+    // Sin GPU, eframe devuelve un error o, según el sistema, entra en pánico
+    // al crear la ventana: en ambos casos se explica al usuario. Tras un
+    // pánico no se vuelve a usar nada de lo capturado: el proceso termina.
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        eframe::run_native(
+            "CRYPTON",
+            options,
+            Box::new(move |_cc| Ok(Box::new(app::CryptonApp::new(home, profile, startup)))),
+        )
+    }));
+    let detail = match run {
+        Ok(Ok(())) => return std::process::ExitCode::SUCCESS,
+        Ok(Err(e)) => e.to_string(),
+        Err(p) => p
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_else(|| "error interno al crear la ventana".into()),
+    };
+    report_start_failure(&detail);
+    std::process::ExitCode::from(3)
 }

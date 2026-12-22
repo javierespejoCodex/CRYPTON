@@ -17,6 +17,10 @@ crypton-api.workspace = true
 eframe = "0.38"
 egui-file-dialog = "0.17"
 
+# Mensaje de error nativo si la ventana no se puede abrir (sin GPU).
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 tempfile.workspace = true
