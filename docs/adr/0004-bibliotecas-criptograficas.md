@@ -29,3 +29,6 @@ Para pasar a «aceptada»:
    versión), avisos de seguridad conocidos (RustSec) y estado de mantenimiento.
 2. Revisión del comportamiento ante errores de cada primitiva usada.
 3. Nota sobre soporte `no_std` para las etapas de hardware.
+
+Inventario preparado el 2026-12-22: [docs/revision/inventario-bibliotecas.md](../revision/inventario-bibliotecas.md).
+Propone aceptar con los riesgos declarados; falta la validación del autor.
