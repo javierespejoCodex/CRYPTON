@@ -11,6 +11,7 @@ sobre todo lo que CRYPTON lee de fuentes no confiables. Estrategia: [ADR-0010](.
 | `revocation_record` | JSON arbitrario | nunca hay pánico; ninguna revocación sin la clave privada se acepta |
 | `revocation_list` | JSON arbitrario | nunca hay pánico; ninguna lista sin la clave del emisor se acepta, ni siquiera sustituyendo el emisor |
 | `release_manifest` | manifiesto y firma del medio portable | nunca hay pánico; un manifiesto válido cumple `min_version ≤ version`; ninguna firma sin la clave de publicación se acepta |
+| `message` | bytes arbitrarios como tarjeta, sobre y cuerpo de mensaje | nunca hay pánico; un cuerpo aceptado se vuelve a escribir igual; ninguna tarjeta sin la clave del emisor se acepta |
 
 El corpus semilla (`corpus/`) contiene los vectores de interoperabilidad y documentos válidos de
 una identidad de prueba.

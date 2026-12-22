@@ -1,7 +1,7 @@
 # Especificación de los mensajes de CRYPTON 0.1
 
-Estado: **borrador** ([ADR-0020](../adr/0020-mensajes-con-claves-de-un-solo-uso.md)). Sin implementar. Puede cambiar
-hasta que haya vectores fijos. Solo cubre conversaciones entre dos identidades; los grupos se añadirán después.
+Estado: **borrador** ([ADR-0020](../adr/0020-mensajes-con-claves-de-un-solo-uso.md)). Implementación de
+referencia: `crates/crypton-protocol`; todavía no la usan ni la CLI ni la aplicación. Solo cubre conversaciones entre dos identidades; los grupos se añadirán después.
 
 Enteros en *big-endian*. `‖` es concatenación. `H` es SHA-256. Fechas en segundos Unix (u64). «Contenedor» es un
 [CRP 1.0](crp-v1.0.md) con la suite `0x0002` y **una sola** entrada de destinatario, sin relleno de entradas.
@@ -18,13 +18,14 @@ Un par X-Wing que el destinatario crea para **un contacto y un solo mensaje**. S
 
 | Límite | Valor |
 |---|---|
-| Claves disponibles que se procura que tenga el otro | 8 |
-| Privadas vivas por contacto, como máximo | 64; al pasarse se borran las más antiguas |
+| Claves disponibles que se procura que tenga el otro | 8. Si ya hay 8 ofrecidas sin confirmar, cada mensaje añade 2 como mucho |
+| Privadas vivas por contacto, como máximo | 64. Al llegar no se ofrecen más; solo una tarjeta nueva retira las más antiguas que no conste que llegaran |
 | Validez | 90 días desde que se crean |
 
 * La privada se guarda sellada en el almacén con: contacto, fecha de creación y caducidad.
 * Se borra al abrir su mensaje, al caducar, al revocar o cerrar la conversación, o al revocarse el contacto.
 * **No entra en las copias de seguridad.**
+* Para enviar se usa la que más tarde caduca, que es la que con más seguridad conserva el otro.
 * Quien la usa para enviar la descarta **antes** de escribir el contenedor. Nunca cifra dos mensajes con la misma.
 
 ## 3. Tarjeta
@@ -54,19 +55,23 @@ interior  = contenedor firmado por el remitente, para la clave de recepción, co
 | 4 | `CRPM` |
 | 2 | Versión: `00 01` |
 | 1 | Tipo: 1 texto, 2 acuse, 3 aviso, 4 cierre |
-| 16 | Conversación: aleatoria, la elige quien envía primero |
-| 8 | Contador: empieza en 1 y sube de uno en uno, por conversación y sentido |
+| 16 | Serie: aleatoria, la elige cada parte para los mensajes que envía |
+| 8 | Contador: empieza en 1 y sube de uno en uno dentro de la serie |
 | 32 + 32 | Huellas del remitente y del destinatario |
 | 32 | `H(clave de recepción usada)`, igual que en el exterior |
 | 8 + 8 | Creado y caduca (como mucho 90 días después) |
 | 2 + 32·a | Acuses: `H(interior)` de cada mensaje recibido (0…256) |
 | 1 + 1224·k | Claves de recepción nuevas: caducidad (8) ‖ clave pública (1216) (0…8) |
 | 4 + t | Texto en UTF-8 (hasta 1 MiB) |
-| 1 + … | Adjuntos (0…16): nombre (2 + n) ‖ tamaño (8) ‖ contenido |
+| 1 + … | Adjuntos (0…16): longitud del nombre (2) ‖ nombre ‖ tamaño (8) ‖ contenido |
 | resto | Relleno de ceros |
 
 * El relleno lleva el cuerpo al tamaño [Padmé](https://petsymposium.org/popets/2019/popets-2019-0056.php) siguiente,
   con un mínimo de 16 KiB: un acuse, un texto corto y uno con claves nuevas miden lo mismo.
+* El cuerpo mide como mucho 32 MiB: se procesa entero en memoria.
+* El nombre de un adjunto no puede llevar rutas, caracteres de control, marcas invisibles o de dirección, ni ser un
+  nombre reservado de Windows. Si no cumple, se rechaza el mensaje.
+* Solo hay una forma de escribir un contenido: cualquier otra se rechaza.
 * El identificador de un mensaje es `H(interior)`; no hace falta otro.
 * Un acuse no tiene texto ni adjuntos. Un cierre tampoco: borra las claves de los dos lados.
 * Un aviso lleva como adjunto un registro o una lista de revocación, o un cambio de identidad. **No se le da más
@@ -87,19 +92,20 @@ Por tanto se pueden enviar hasta **8 mensajes seguidos** sin recibir nada del ot
 Cualquier fallo descarta el archivo, sin responder y sin mostrar el contenido. En este orden:
 
 1. Abrir el exterior con la clave de identidad y buscar la clave de recepción. Si no está, distinguir en el aviso
-   **local** «ya abierto» (se recuerda su identificador hasta que caduque) de «clave desconocida».
+   **local** «ya abierto» (se recuerda su identificador hasta que caduque) de «clave desconocida». Si es exactamente el
+   mismo mensaje ya abierto, el otro no recibió el acuse: se deja preparado de nuevo.
 2. Abrir el interior y verificar su firma.
 3. El firmante es el contacto para el que se creó esa clave, no está revocado y coincide con la huella del
    remitente. La huella del destinatario es la propia. La clave usada es la misma en las dos capas.
 4. No ha caducado. No se rechaza por estar fechado en el futuro, porque un equipo sin red puede tener mal el reloj; se avisa.
-5. El contador no se ha visto en esa conversación. Se admiten huecos y desorden, y se avisa de los que falten.
+5. El contador no se ha visto en esa serie. Se recuerdan las 4 últimas series. Se admiten huecos y desorden, y se avisa de los que falten.
 6. El cuerpo ocupa exactamente lo declarado y el relleno son ceros.
 
 Después, en **una sola escritura**: guardar el mensaje sellado como «sin cerrar», borrar la clave privada, anotar el
 contador, añadir las claves nuevas y preparar el acuse. Solo entonces se muestra. Al cerrarlo se borra, salvo que
 se haya marcado para conservarlo.
 
-**Acuse.** Se acepta solo si `H(interior)` es de un mensaje pendiente **para ese contacto**. Significa «recibido y
+**Acuse.** Se acepta solo si `H(interior)` es de un mensaje pendiente **para ese contacto**; los demás se ignoran. Significa «recibido y
 verificado», no «leído». No produce otro acuse.
 
 ## 7. Estado de la conversación
@@ -134,3 +140,14 @@ Límites:
   vez. La restauración normal no las incluye.
 * La firma permite al destinatario demostrar ante otros quién escribió el mensaje.
 * Se ve que hay un contenedor CRP con un destinatario y su tamaño aproximado.
+
+## 9. Vectores fijos
+
+En `crates/crypton-protocol/tests/vectors`; las claves de prueba y el contenido esperado están en
+`crates/crypton-protocol/tests/interop.rs`. No se regeneran.
+
+| Archivo | Tamaño | SHA-256 |
+|---|---|---|
+| `tarjeta-v0.1.crpc` | 9 879 B | `8306d67d0e67ab10fda4491e2145459e8179ebaaec7992aa15f9eccd3cbb3063` |
+| `mensaje-v0.1.body` (cuerpo sin cifrar) | 16 384 B | `e1f5a21ae9652514a59420ab2dfc83a1e14f172d414a2bec84cefdc9759d03d9` |
+| `mensaje-v0.1.crp` (las dos capas) | 19 134 B | `1981a2269cf0a9d4e2d5a3bdeb5db6e9b9cad3314815557e27d81a17551d7aa1` |

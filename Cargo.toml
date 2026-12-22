@@ -49,7 +49,7 @@ ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
 # exacta: sigue un borrador del IETF que aún puede cambiar.
 x-wing = { version = "=0.1.1", features = ["zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
-zeroize = "1"
+zeroize = { version = "1", features = ["serde"] }
 
 # Utilidades
 thiserror = "1"

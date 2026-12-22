@@ -1098,6 +1098,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypton-protocol"
+version = "1.0.0"
+dependencies = [
+ "crypton-crypto",
+ "crypton-format",
+ "crypton-identity",
+ "crypton-types",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "zeroize",
+]
+
+[[package]]
 name = "crypton-release"
 version = "1.0.0"
 dependencies = [
@@ -5584,6 +5600,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

@@ -181,7 +181,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [crp_header, crp_decrypt, identity_document, revocation_record, revocation_list, release_manifest]
+        target: [crp_header, crp_decrypt, identity_document, revocation_record, revocation_list, release_manifest, message]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@nightly

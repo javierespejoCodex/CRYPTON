@@ -2,3 +2,6 @@
 * text=auto eol=lf
 # Los vectores de prueba binarios no deben sufrir conversión de fin de línea.
 *.crp binary
+*.crpc binary
+*.body binary
+fuzz/corpus/message/* binary

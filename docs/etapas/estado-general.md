@@ -15,11 +15,11 @@ decisión o revisión) · **No iniciado**.
 | 2 | Proteger archivos y contenedores con autenticación e integridad verificables | **Cumplido** (formato candidato) | Formato CRP 1.0: AEAD por bloques, cabecera autenticada, destinatarios anónimos, firma del remitente (ADR-0016); lee también 0.1 y 0.2; vectores, pruebas negativas y *fuzzing* | Revisión del formato por otra persona (D-04) |
 | 3 | Identidades, autorización y ciclo de vida de claves | **Parcial** | Identidades, roles usuario/administrador/operador (ADR-0013), revocación y listas firmadas (ST-14), rotación, certificados y copias selladas (ADR-0011) | Revisión de identidad y autenticación por otra persona (puerta G2); alternativa B de D-03 |
 | 4 | Ejecución portable y operaciones esenciales sin Internet | **Cumplido** (etapa 2) | Medio portable con manifiesto firmado, anti-*rollback*, actualización y reparación; nada usa la red; el CI arma y verifica el medio en tres plataformas | Medir los rastros con un USB real, y los de la aplicación de escritorio en un Linux con GPU (en Windows: ningún dato de la sesión fuera del medio; el sistema registra la ejecución) |
-| 5 | Comunicaciones directas seguras entre identidades | **Parcial** (solo diseño) | Especificación de mensajes y modelo formal comprobado (ADR-0020) | Programar el protocolo, el almacén de mensajes, la CLI y la pantalla (etapa 3) |
+| 5 | Comunicaciones directas seguras entre identidades | **Parcial** (sin uso todavía) | Especificación de mensajes, modelo formal comprobado y protocolo con vectores fijos (ADR-0020) | Programar el almacén de mensajes, la CLI y la pantalla (etapa 3) |
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Parcial** (adelantado) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Asistente de IA aislado, monitor y políticas (etapa 4) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
 | 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 20 ADR, modelo formal de los mensajes, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003 y 0005) y declarar estable el 0016 |
-| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 220 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
+| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 244 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
 
 ## 2. Etapas del plan maestro
 
@@ -28,7 +28,7 @@ decisión o revisión) · **No iniciado**.
 | 0 | Investigación | **Cumplida.** ADR iniciales, especificaciones y modelo de amenazas |
 | 1 | CRYPTON Software | **Implementada; cierre formal pendiente.** Cumple los 7 criterios de aceptación mínimos (§ 3). Para cerrarla, la memoria pide además ADR aceptados para D-01, D-04 y D-08: D-08 está cerrada (ADR-0011); D-01 también (ADR-0004); **D-04** está implementada como candidata (ADR-0016) y espera la revisión externa |
 | 2 | CRYPTON USB Portable | **Implementada y probada.** Puerta G2 → 3 cruzada sin revisión independiente, por decisión del autor; D-03 cerrada (ADR-0015); almacén preparado para el token (ADR-0019) ([etapa-2.md](etapa-2.md)) |
-| 3 | CRYPTON Communications | **En curso**: [especificación](../specs/mensajes-v0.1.md) y [modelo formal](../formal/README.md) hechos; falta programarla |
+| 3 | CRYPTON Communications | **En curso**: [especificación](../specs/mensajes-v0.1.md) y [modelo formal](../formal/README.md) hechos; protocolo programado (`crypton-protocol`). Falta el almacén de mensajes, la CLI y la pantalla |
 | 4 | CRYPTON Guardian | **Adelantada en parte:** diagnóstico determinista, recomendaciones por reglas, reparación firmada. Falta lo propio de la etapa: asistente de IA aislado, monitor y políticas |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
 

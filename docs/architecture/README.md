@@ -34,6 +34,7 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-platform | types |
 | crypton-storage | types, platform |
 | crypton-identity | types, crypto |
+| crypton-protocol | types, crypto, identity — no conoce CRP, el disco ni la red (ADR-0020) |
 | crypton-keystore | types, crypto, storage, identity |
 | crypton-auth | types, crypto, keystore |
 | crypton-core | types, format, keystore, auth, identity, storage, **platform** (ver ADR-0002) |
