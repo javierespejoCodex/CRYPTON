@@ -7,6 +7,7 @@ use crypton_api::portable;
 use eframe::egui::{self, RichText};
 
 use super::{kind_text, trust_text, CryptonApp, Section, Target};
+use crate::i18n::{tr, trf};
 use crate::logic;
 use crate::theme::{self, Level};
 use crate::worker::Job;
@@ -22,30 +23,30 @@ impl CryptonApp {
     pub(super) fn containers_screen(&mut self, ui: &mut egui::Ui) {
         theme::screen_title(
             ui,
-            "Contenedores",
-            "Consulta los datos públicos de un contenedor CRP sin descifrarlo.",
+            tr("Contenedores"),
+            tr("Consulta los datos públicos de un contenedor CRP sin descifrarlo."),
         );
         let medium = medium_containers_dir();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(self.idle(), theme::primary("Abrir contenedor…"))
+                .add_enabled(self.idle(), theme::primary(tr("Abrir contenedor…")))
                 .clicked()
             {
                 self.open_dialog(Target::InspectContainer, false);
             }
             if let Some(dir) = &medium {
                 if ui
-                    .add_enabled(self.idle(), egui::Button::new("Importar al medio…"))
-                    .on_hover_text(format!(
+                    .add_enabled(self.idle(), egui::Button::new(tr("Importar al medio…")))
+                    .on_hover_text(trf(
                         "Copia un contenedor a {} tras comprobar su estructura",
-                        dir.display()
+                        &[&dir.display()],
                     ))
                     .clicked()
                 {
                     self.open_dialog(Target::ImportToMedium, false);
                 }
             }
-            theme::hint(ui, "También puedes arrastrar un .crp a esta ventana.");
+            theme::hint(ui, tr("También puedes arrastrar un .crp a esta ventana."));
         });
         ui.add_space(4.0);
 
@@ -58,9 +59,9 @@ impl CryptonApp {
                 })
                 .unwrap_or_default();
             files.sort();
-            theme::card(ui, "En este medio", |ui| {
+            theme::card(ui, tr("En este medio"), |ui| {
                 if files.is_empty() {
-                    theme::hint(ui, &format!("No hay contenedores en {}.", dir.display()));
+                    theme::hint(ui, &trf("No hay contenedores en {}.", &[&dir.display()]));
                 }
                 for f in files {
                     let name = f
@@ -82,10 +83,10 @@ impl CryptonApp {
 
         let Some(path) = self.cont.path.clone() else {
             theme::card(ui, "", |ui| {
-                ui.label("Ningún contenedor abierto.");
+                ui.label(tr("Ningún contenedor abierto."));
                 theme::hint(
                     ui,
-                    "Se muestran solo metadatos públicos: versión, algoritmo, tamaño y referencias de destinatarios. El contenido y el remitente no se revelan.",
+                    tr("Se muestran solo metadatos públicos: versión, algoritmo, tamaño y referencias de destinatarios. El contenido y el remitente no se revelan."),
                 );
             });
             return;
@@ -96,41 +97,41 @@ impl CryptonApp {
         }
         let report = self.inspection_of(Some(&path)).cloned();
         let mut openable = false;
-        theme::card(ui, "Metadatos públicos", |ui| {
+        theme::card(ui, tr("Metadatos públicos"), |ui| {
             theme::path_label(ui, &path);
             ui.add_space(4.0);
             match &report {
                 None => {
                     ui.horizontal_wrapped(|ui| {
                         ui.spinner();
-                        ui.label("Leyendo…");
+                        ui.label(tr("Leyendo…"));
                     });
                 }
                 Some(Err(e)) => theme::notice(ui, Level::Error, e.clone()),
                 Some(Ok(r)) => {
                     theme::kv_grid(ui, "cont-meta", |ui| {
-                        theme::kv(ui, "Formato", logic::crp_version_text(&r.info));
-                        theme::kv_with(ui, "Compatibilidad", |ui, _| {
-                            theme::badge(ui, Level::Ok, "compatible con esta versión");
+                        theme::kv(ui, tr("Formato"), logic::crp_version_text(&r.info));
+                        theme::kv_with(ui, tr("Compatibilidad"), |ui, _| {
+                            theme::badge(ui, Level::Ok, tr("compatible con esta versión"));
                         });
                         theme::kv(
                             ui,
-                            "Algoritmo",
+                            tr("Algoritmo"),
                             r.info
                                 .suite_name
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| format!("suite 0x{:04x}", r.info.suite)),
                         );
-                        theme::kv(ui, "Tamaño", logic::human_bytes(r.container_len));
+                        theme::kv(ui, tr("Tamaño"), logic::human_bytes(r.container_len));
                         theme::kv(
                             ui,
-                            "Bloque",
+                            tr("Bloque"),
                             logic::human_bytes(u64::from(r.info.block_size)),
                         );
-                        theme::kv(ui, "Cabecera", format!("{} bytes", r.info.header_len));
+                        theme::kv(ui, tr("Cabecera"), format!("{} bytes", r.info.header_len));
                     });
                     ui.add_space(3.0);
-                    ui.label(RichText::new("Destinatarios").strong());
+                    ui.label(RichText::new(tr("Destinatarios")).strong());
                     for (short, who) in &r.recipients {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(short).monospace().small());
@@ -140,7 +141,7 @@ impl CryptonApp {
                                     ui.label(trust_text(&i.trust));
                                 }
                                 None => {
-                                    ui.label(RichText::new("desconocido").color(theme::MUTED));
+                                    ui.label(RichText::new(tr("desconocido")).color(theme::MUTED));
                                 }
                             }
                         });
@@ -151,21 +152,21 @@ impl CryptonApp {
         });
         ui.add_space(4.0);
         let mut verify_clicked = false;
-        theme::card(ui, "Integridad", |ui| {
+        theme::card(ui, tr("Integridad"), |ui| {
             match &self.cont.verify {
                 Some((lvl, text)) => theme::notice(ui, *lvl, text.clone()),
                 None if openable => theme::hint(
                     ui,
-                    "La integridad y la autoría solo pueden comprobarse con una identidad destinataria. Esta comprobación no escribe ningún archivo.",
+                    tr("La integridad y la autoría solo pueden comprobarse con una identidad destinataria. Esta comprobación no escribe ningún archivo."),
                 ),
                 None => theme::hint(
                     ui,
-                    "Ninguna identidad propia activa es destinataria: la integridad no se puede comprobar desde aquí.",
+                    tr("Ninguna identidad propia activa es destinataria: la integridad no se puede comprobar desde aquí."),
                 ),
             }
             if openable && self.has_keys() {
                 verify_clicked = ui
-                    .add_enabled(self.idle(), egui::Button::new("Verificar integridad"))
+                    .add_enabled(self.idle(), egui::Button::new(tr("Verificar integridad")))
                     .clicked();
             }
         });
@@ -187,13 +188,14 @@ impl CryptonApp {
         ui.horizontal_wrapped(|ui| {
             if matches!(report, Some(Ok(_))) {
                 if ui
-                    .add_enabled(self.idle(), egui::Button::new("Exportar copia…"))
-                    .on_hover_text("Copia el contenedor tal cual a otra ubicación")
+                    .add_enabled(self.idle(), egui::Button::new(tr("Exportar copia…")))
+                    .on_hover_text(tr("Copia el contenedor tal cual a otra ubicación"))
                     .clicked()
                 {
                     self.open_dialog(Target::ExportContainer, true);
                 }
-                if openable && self.has_keys() && ui.add(theme::primary("Descifrar…")).clicked() {
+                if openable && self.has_keys() && ui.add(theme::primary(tr("Descifrar…"))).clicked()
+                {
                     self.section = Section::Decrypt;
                     self.set_decrypt_input(ui.ctx(), path.clone());
                 }

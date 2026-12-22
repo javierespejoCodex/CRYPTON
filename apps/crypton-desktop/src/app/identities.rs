@@ -9,6 +9,7 @@ use crypton_api::{Fingerprint, IdentitySummary, RevocationReason};
 use eframe::egui::{self, RichText};
 
 use super::{trust_text, CryptonApp, RevokeDialog, RotateDialog, Target};
+use crate::i18n::{tr, trf};
 use crate::logic::{self, Availability};
 use crate::theme::{self, Level};
 use crate::worker::Job;
@@ -17,8 +18,8 @@ impl CryptonApp {
     pub(super) fn identities_screen(&mut self, ui: &mut egui::Ui) {
         theme::screen_title(
             ui,
-            "Identidades",
-            "Una identidad es un par de claves con nombre: la pública se comparte, la privada nunca sale del almacén.",
+            tr("Identidades"),
+            tr("Una identidad es un par de claves con nombre: la pública se comparte, la privada nunca sale del almacén."),
         );
         let admin = self.is_admin();
         let idle = self.idle();
@@ -26,7 +27,7 @@ impl CryptonApp {
             theme::notice(
                 ui,
                 Level::Info,
-                "Solo consulta: aprovisionar, rotar o revocar identidades e importar contactos corresponde al administrador.",
+                tr("Solo consulta: aprovisionar, rotar o revocar identidades e importar contactos corresponde al administrador."),
             );
             ui.add_space(3.0);
         }
@@ -42,16 +43,16 @@ impl CryptonApp {
                 )
             })
             .collect();
-        theme::card(ui, "Identidad activa", |ui| {
+        theme::card(ui, tr("Identidad activa"), |ui| {
             if own.is_empty() {
                 theme::notice(
                     ui,
                     Level::Warn,
-                    "No hay identidades propias activas. Sin una no puedes firmar ni recibir contenedores.",
+                    tr("No hay identidades propias activas. Sin una no puedes firmar ni recibir contenedores."),
                 );
             } else {
                 ui.horizontal_wrapped(|ui| {
-                    let label = ui.label("Firma por defecto como:").id;
+                    let label = ui.label(tr("Firma por defecto como:")).id;
                     let mut sel = self.current_identity().map(|i| i.fingerprint);
                     super::pick_identity(ui, "active-identity", label, &mut sel, &own);
                     if sel != self.active_identity && sel.is_some() {
@@ -61,21 +62,21 @@ impl CryptonApp {
                 });
                 theme::hint(
                     ui,
-                    "Para descifrar se usa automáticamente la identidad a la que va dirigido cada contenedor.",
+                    tr("Para descifrar se usa automáticamente la identidad a la que va dirigido cada contenedor."),
                 );
             }
             if admin {
                 ui.add_space(3.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Aprovisionar identidad propia:");
+                    ui.label(tr("Aprovisionar identidad propia:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_identity_name)
-                            .hint_text("Nombre visible")
+                            .hint_text(tr("Nombre visible"))
                             .desired_width(200.0),
                     );
                     let name = self.new_identity_name.trim().to_owned();
                     if ui
-                        .add_enabled(!name.is_empty() && idle, egui::Button::new("Crear"))
+                        .add_enabled(!name.is_empty() && idle, egui::Button::new(tr("Crear")))
                         .clicked()
                     {
                         if let Some(credential) = self.session_credential() {
@@ -91,15 +92,17 @@ impl CryptonApp {
         ui.horizontal_wrapped(|ui| {
             if admin
                 && ui
-                    .add_enabled(idle, egui::Button::new("Importar contacto…"))
-                    .on_hover_text("Documento público (.cid.json) de otra persona")
+                    .add_enabled(idle, egui::Button::new(tr("Importar contacto…")))
+                    .on_hover_text(tr("Documento público (.cid.json) de otra persona"))
                     .clicked()
             {
                 self.open_dialog(Target::ImportContact, false);
             }
             if ui
-                .add_enabled(idle, egui::Button::new("Importar revocación…"))
-                .on_hover_text("Registro firmado por la identidad revocada; no exige autenticación")
+                .add_enabled(idle, egui::Button::new(tr("Importar revocación…")))
+                .on_hover_text(tr(
+                    "Registro firmado por la identidad revocada; no exige autenticación",
+                ))
                 .clicked()
             {
                 self.open_dialog(Target::ImportRevocation, false);
@@ -111,7 +114,7 @@ impl CryptonApp {
         let mut remove: Option<Fingerprint> = None;
         let mut revoke: Option<RevokeDialog> = None;
         let mut rotate: Option<RotateDialog> = None;
-        for (title, local) in [("Identidades propias", true), ("Contactos", false)] {
+        for (title, local) in [(tr("Identidades propias"), true), (tr("Contactos"), false)] {
             let list: Vec<IdentitySummary> = self
                 .identities
                 .iter()
@@ -123,9 +126,9 @@ impl CryptonApp {
                     theme::hint(
                         ui,
                         if local {
-                            "Ninguna."
+                            tr("Ninguna.")
                         } else {
-                            "Ningún contacto importado."
+                            tr("Ningún contacto importado.")
                         },
                     );
                     return;
@@ -141,7 +144,7 @@ impl CryptonApp {
                         ui.label(trust_text(&id.trust));
                         if logic::has_namesake(&self.identities, id) {
                             ui.label(
-                                RichText::new("⚠ nombre repetido")
+                                RichText::new(tr("⚠ nombre repetido"))
                                     .small()
                                     .color(theme::WARN),
                             );
@@ -157,7 +160,7 @@ impl CryptonApp {
                         .wrap()
                         .selectable(true),
                     )
-                    .on_hover_text("Huella completa: compárala por un canal de confianza antes de fiarte de un contacto");
+                    .on_hover_text(tr("Huella completa: compárala por un canal de confianza antes de fiarte de un contacto"));
                     if let Some(by) = &id.revoked_by {
                         ui.label(
                             RichText::new(revoked_by_text(by))
@@ -167,16 +170,16 @@ impl CryptonApp {
                     }
                     if let Some(next) = id.successor {
                         ui.label(
-                            RichText::new(format!("→ sustituida por {}", next.display_short()))
+                            RichText::new(trf("→ sustituida por {}", &[&next.display_short()]))
                                 .small()
                                 .color(theme::MUTED),
                         );
                     }
                     if let Some(prev) = id.predecessor {
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(trf(
                                 "✔ sucesora avalada de {}",
-                                prev.display_short()
+                                &[&prev.display_short()],
                             ))
                             .small()
                             .color(theme::OK),
@@ -184,22 +187,22 @@ impl CryptonApp {
                     }
                     ui.horizontal_wrapped(|ui| {
                             if ui
-                                .small_button("Exportar pública…")
-                                .on_hover_text("Documento público para compartir. No incluye la clave privada")
+                                .small_button(tr("Exportar pública…"))
+                                .on_hover_text(tr("Documento público para compartir. No incluye la clave privada"))
                                 .clicked()
                             {
                                 action = Some((Target::Export(id.fingerprint), true));
                             }
                             if !admin || !id.trust.is_active() {
-                                if admin && !id.local && ui.small_button("Eliminar").clicked() {
+                                if admin && !id.local && ui.small_button(tr("Eliminar")).clicked() {
                                     remove = Some(id.fingerprint);
                                 }
                                 return;
                             }
                             if id.local {
                                 if ui
-                                    .small_button("Renovar…")
-                                    .on_hover_text("Rotación: la sustituye por una identidad nueva avalada por esta")
+                                    .small_button(tr("Renovar…"))
+                                    .on_hover_text(tr("Rotación: la sustituye por una identidad nueva avalada por esta"))
                                     .clicked()
                                 {
                                     rotate = Some(RotateDialog {
@@ -209,19 +212,19 @@ impl CryptonApp {
                                     });
                                 }
                                 if ui
-                                    .small_button("Certificado…")
-                                    .on_hover_text("Certificado de revocación anticipado para guardar fuera del equipo")
+                                    .small_button(tr("Certificado…"))
+                                    .on_hover_text(tr("Certificado de revocación anticipado para guardar fuera del equipo"))
                                     .clicked()
                                 {
                                     action = Some((Target::RevocationCert(id.fingerprint), true));
                                 }
                             }
                             if ui
-                                .add(egui::Button::new(RichText::new("Revocar…").color(theme::ERR)).small())
+                                .add(egui::Button::new(RichText::new(tr("Revocar…")).color(theme::ERR)).small())
                                 .on_hover_text(if id.local {
-                                    "Revoca tu identidad con un registro firmado"
+                                    tr("Revoca tu identidad con un registro firmado")
                                 } else {
-                                    "Revoca el contacto por decisión del administrador"
+                                    tr("Revoca el contacto por decisión del administrador")
                                 })
                                 .clicked()
                             {
@@ -233,7 +236,7 @@ impl CryptonApp {
                                     confirm_text: String::new(),
                                 });
                             }
-                            if !id.local && ui.small_button("Eliminar").clicked() {
+                            if !id.local && ui.small_button(tr("Eliminar")).clicked() {
                                 remove = Some(id.fingerprint);
                             }
                         });
@@ -266,14 +269,10 @@ impl CryptonApp {
 
 pub(super) fn revoked_by_text(by: &crypton_api::RevokedBy) -> String {
     match by {
-        crypton_api::RevokedBy::Authority { fingerprint } => {
-            format!(
-                "por la autoridad {}…",
-                &fingerprint[..16.min(fingerprint.len())]
-            )
-        }
-        crypton_api::RevokedBy::Admin { account } => {
-            format!("por el administrador «{account}»")
-        }
+        crypton_api::RevokedBy::Authority { fingerprint } => trf(
+            "por la autoridad {}…",
+            &[&&fingerprint[..16.min(fingerprint.len())]],
+        ),
+        crypton_api::RevokedBy::Admin { account } => trf("por el administrador «{}»", &[&account]),
     }
 }

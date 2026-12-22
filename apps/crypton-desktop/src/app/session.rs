@@ -6,6 +6,7 @@ use crypton_api::{now_unix, Credential, Profile, SessionState, MIN_CREDENTIAL_LE
 use eframe::egui::{self, RichText};
 
 use super::{clear, CryptonApp, Target};
+use crate::i18n::{self, tr, tr_dyn, trf};
 use crate::theme::{self, Level};
 use crate::worker::Job;
 
@@ -45,7 +46,7 @@ fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
                             .color(theme::WHITE),
                     );
                     ui.label(
-                        RichText::new("Cifrado de archivos sin conexión")
+                        RichText::new(tr("Cifrado de archivos sin conexión"))
                             .color(theme::ON_NAVY_MUTED),
                     );
                 });
@@ -63,7 +64,7 @@ fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         });
     ui.add_space(8.0);
     ui.label(
-        RichText::new("Úsalo solo en equipos de confianza.")
+        RichText::new(tr("Úsalo solo en equipos de confianza."))
             .small()
             .color(theme::MUTED),
     );
@@ -77,7 +78,7 @@ impl CryptonApp {
             access_card(ui, |ui| {
                 // Primer uso: almacén nuevo o copia de seguridad existente.
                 ui.horizontal_wrapped(|ui| {
-                    for (restore, text) in [(false, "Crear almacén nuevo"), (true, "Restaurar una copia")] {
+                    for (restore, text) in [(false, tr("Crear almacén nuevo")), (true, tr("Restaurar una copia"))] {
                         if ui
                             .selectable_label(self.restore.active == restore, text)
                             .clicked()
@@ -95,42 +96,42 @@ impl CryptonApp {
                     self.restore_form(ui);
                     return;
                 }
-                ui.label(RichText::new("Crear el almacén de claves").heading().color(theme::NAVY));
+                ui.label(RichText::new(tr("Crear el almacén de claves")).heading().color(theme::NAVY));
                 theme::kv_grid(ui, "init-kv", |ui| {
-                    theme::kv(ui, "Carpeta de datos", self.home.display().to_string());
+                    theme::kv(ui, tr("Carpeta de datos"), self.home.display().to_string());
                 });
                 ui.add_space(3.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Perfil de ejecución:");
+                    ui.label(tr("Perfil de ejecución:"));
                     for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
                         ui.radio_value(&mut self.init_profile, p, p.name());
                     }
                 });
                 theme::hint(
                     ui,
-                    "El perfil ajusta la protección de la credencial y el tamaño de bloque al tipo de equipo.",
+                    tr("El perfil ajusta la protección de la credencial y el tamaño de bloque al tipo de equipo."),
                 );
                 ui.add_space(3.0);
                 theme::password_field(
                     ui,
                     &mut self.cred_input,
-                    &format!("Credencial nueva (mínimo {MIN_CREDENTIAL_LEN} caracteres)"),
+                    &trf("Credencial nueva (mínimo {} caracteres)", &[&MIN_CREDENTIAL_LEN]),
                 );
-                theme::password_field(ui, &mut self.cred_confirm, "Repite la credencial");
+                theme::password_field(ui, &mut self.cred_confirm, tr("Repite la credencial"));
                 let long_enough = self.cred_input.chars().count() >= MIN_CREDENTIAL_LEN;
                 let same = self.cred_input == self.cred_confirm;
                 if !self.cred_confirm.is_empty() && !same {
-                    theme::notice(ui, Level::Error, "Las credenciales no coinciden.");
+                    theme::notice(ui, Level::Error, tr("Las credenciales no coinciden."));
                 }
                 theme::notice(
                     ui,
                     Level::Warn,
-                    "Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, las claves no se pueden recuperar.",
+                    tr("Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, las claves no se pueden recuperar."),
                 );
                 ui.add_space(4.0);
                 let enabled = long_enough && same && self.idle();
                 if ui
-                    .add_enabled(enabled, theme::primary("Crear almacén"))
+                    .add_enabled(enabled, theme::primary(tr("Crear almacén")))
                     .clicked()
                 {
                     let credential = Credential::new(std::mem::take(&mut self.cred_input));
@@ -151,60 +152,63 @@ impl CryptonApp {
     /// administrador de la copia (y su archivo de clave, si lo tenía).
     fn restore_form(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            RichText::new("Restaurar una copia de seguridad")
+            RichText::new(tr("Restaurar una copia de seguridad"))
                 .heading()
                 .color(theme::NAVY),
         );
         theme::hint(
             ui,
-            "Recupera identidades, contactos, cuentas y configuración desde un archivo de copia hecho con «Guardar copia…».",
+            tr("Recupera identidades, contactos, cuentas y configuración desde un archivo de copia hecho con «Guardar copia…»."),
         );
         theme::kv_grid(ui, "restore-kv", |ui| {
-            theme::kv_with(ui, "Copia", |ui, _| {
+            theme::kv_with(ui, tr("Copia"), |ui, _| {
                 match &self.restore.backup {
                     Some(p) => theme::path_label(ui, p),
                     None => {
-                        ui.label(RichText::new("sin elegir").color(theme::MUTED));
+                        ui.label(RichText::new(tr("sin elegir")).color(theme::MUTED));
                     }
                 }
-                if ui.button("Elegir copia…").clicked() {
+                if ui.button(tr("Elegir copia…")).clicked() {
                     self.target = Some(Target::RestoreBackup);
                     self.dialog.pick_file();
                 }
             });
-            theme::kv(ui, "Se restaura en", self.home.display().to_string());
+            theme::kv(ui, tr("Se restaura en"), self.home.display().to_string());
         });
         ui.add_space(3.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.restore.account)
-                .hint_text("Cuenta (vacío si la copia solo tiene una)")
+                .hint_text(tr("Cuenta (vacío si la copia solo tiene una)"))
                 .desired_width(260.0),
         );
         let resp = theme::password_field(
             ui,
             &mut self.cred_input,
-            "Credencial de administrador de la copia",
+            tr("Credencial de administrador de la copia"),
         );
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal_wrapped(|ui| {
-            ui.label("Archivo de clave:");
+            ui.label(tr("Archivo de clave:"));
             match &self.restore.key_file {
                 Some(p) => {
                     theme::path_label(ui, p);
-                    if ui.small_button("Quitar").clicked() {
+                    if ui.small_button(tr("Quitar")).clicked() {
                         self.restore.key_file = None;
                     }
                 }
                 None => {
-                    ui.label(RichText::new("ninguno").color(theme::MUTED));
+                    ui.label(RichText::new(tr("ninguno")).color(theme::MUTED));
                 }
             }
-            if ui.small_button("Elegir…").clicked() {
+            if ui.small_button(tr("Elegir…")).clicked() {
                 self.target = Some(Target::RestoreKeyFile);
                 self.dialog.pick_file();
             }
         });
-        theme::hint(ui, "Solo si la cuenta de la copia usaba archivo de clave.");
+        theme::hint(
+            ui,
+            tr("Solo si la cuenta de la copia usaba archivo de clave."),
+        );
         if let Some(e) = &self.login_error {
             theme::notice(ui, Level::Error, e.clone());
         }
@@ -213,14 +217,14 @@ impl CryptonApp {
             theme::notice(
                 ui,
                 Level::Error,
-                format!("Demasiados intentos fallidos. Espera {left} s."),
+                trf("Demasiados intentos fallidos. Espera {} s.", &[&left]),
             );
             return;
         }
         theme::notice(
             ui,
             Level::Info,
-            "Las claves siguen selladas con la credencial de la copia: después entrarás con esa misma credencial.",
+            tr("Las claves siguen selladas con la credencial de la copia: después entrarás con esa misma credencial."),
         );
         let can = self.restore.backup.is_some() && !self.cred_input.is_empty() && self.idle();
         let account = {
@@ -230,8 +234,8 @@ impl CryptonApp {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(can, egui::Button::new("Comprobar sin restaurar"))
-                .on_hover_text("Abre la copia con la credencial y comprueba que todas las claves se pueden desellar. No escribe nada.")
+                .add_enabled(can, egui::Button::new(tr("Comprobar sin restaurar")))
+                .on_hover_text(tr("Abre la copia con la credencial y comprueba que todas las claves se pueden desellar. No escribe nada."))
                 .clicked()
             {
                 if let Some(path) = self.restore.backup.clone() {
@@ -246,7 +250,7 @@ impl CryptonApp {
                     );
                 }
             }
-            if (ui.add_enabled(can, theme::primary("Restaurar")).clicked() || (enter && can))
+            if (ui.add_enabled(can, theme::primary(tr("Restaurar"))).clicked() || (enter && can))
                 && can
             {
                 if let Some(backup) = self.restore.backup.clone() {
@@ -278,13 +282,13 @@ impl CryptonApp {
             ui.add_space(20.0);
             ui.set_max_width(ACCESS_WIDTH);
             access_card(ui, |ui| {
-                ui.label(RichText::new("Iniciar sesión").heading().color(theme::NAVY));
+                ui.label(RichText::new(tr("Iniciar sesión")).heading().color(theme::NAVY));
                 ui.add_space(2.0);
                 if self.safe_error {
                     theme::notice(
                         ui,
                         Level::Error,
-                        "La sesión se bloqueó porque su credencial dejó de ser válida. Vuelve a autenticarte.",
+                        tr("La sesión se bloqueó porque su credencial dejó de ser válida. Vuelve a autenticarte."),
                     );
                 }
                 if let Some(e) = &self.login_error {
@@ -295,7 +299,7 @@ impl CryptonApp {
                     theme::notice(
                         ui,
                         Level::Error,
-                        format!("Demasiados intentos fallidos. Espera {left} s."),
+                        trf("Demasiados intentos fallidos. Espera {} s.", &[&left]),
                     );
                     return;
                 }
@@ -305,9 +309,9 @@ impl CryptonApp {
                     let shown = self
                         .login_account
                         .clone()
-                        .unwrap_or_else(|| "Elige tu cuenta".into());
+                        .unwrap_or_else(|| tr("Elige tu cuenta").into());
                     ui.horizontal_wrapped(|ui| {
-                        let label = ui.label("Cuenta:").id;
+                        let label = ui.label(tr("Cuenta:")).id;
                         egui::ComboBox::from_id_salt("login-account")
                             .selected_text(shown)
                             .width(260.0)
@@ -316,7 +320,7 @@ impl CryptonApp {
                                     ui.selectable_value(
                                         &mut self.login_account,
                                         Some(a.name.clone()),
-                                        format!("{} ({})", a.name, a.role),
+                                        format!("{} ({})", a.name, i18n::role(a.role)),
                                     );
                                 }
                             })
@@ -329,9 +333,9 @@ impl CryptonApp {
                     // la cuenta («admin») no es el nombre de la identidad.
                     if let Some(a) = self.accounts.first() {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("Cuenta:");
+                            ui.label(tr("Cuenta:"));
                             ui.label(
-                                RichText::new(format!("{} ({})", a.name, a.role))
+                                RichText::new(format!("{} ({})", a.name, i18n::role(a.role)))
                                     .strong()
                                     .color(theme::NAVY),
                             );
@@ -347,21 +351,21 @@ impl CryptonApp {
                 let needs_key_file = chosen.is_some_and(|a| a.key_file);
                 if needs_key_file {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Archivo de clave:");
+                        ui.label(tr("Archivo de clave:"));
                         match &self.login_key_file {
                             Some(p) => theme::path_label(ui, p),
                             None => {
-                                ui.label(RichText::new("sin elegir").color(theme::MUTED));
+                                ui.label(RichText::new(tr("sin elegir")).color(theme::MUTED));
                             }
                         }
-                        if ui.button("Elegir…").clicked() {
+                        if ui.button(tr("Elegir…")).clicked() {
                             self.target = Some(Target::LoginKeyFile);
                             self.dialog.pick_file();
                         }
                     });
                 }
                 let resp =
-                    theme::password_field(ui, &mut self.cred_input, "Contraseña de la cuenta");
+                    theme::password_field(ui, &mut self.cred_input, tr("Contraseña de la cuenta"));
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let can = !self.cred_input.is_empty()
                     && self.idle()
@@ -369,10 +373,10 @@ impl CryptonApp {
                     && (!needs_key_file || self.login_key_file.is_some());
                 theme::hint(
                     ui,
-                    "Es la credencial de la cuenta, no el nombre de tu identidad. Tras 3 fallos hay que esperar unos segundos.",
+                    tr("Es la credencial de la cuenta, no el nombre de tu identidad. Tras 3 fallos hay que esperar unos segundos."),
                 );
                 ui.add_space(2.0);
-                if (ui.add_enabled(can, theme::primary("Desbloquear")).clicked() || enter) && can {
+                if (ui.add_enabled(can, theme::primary(tr("Desbloquear"))).clicked() || enter) && can {
                     let credential = Credential::new(std::mem::take(&mut self.cred_input));
                     let account = self.login_account.clone();
                     let key_file = if needs_key_file {
@@ -404,49 +408,50 @@ impl CryptonApp {
     pub(super) fn blocked_screen(&mut self, ui: &mut egui::Ui, r: &MediumReport) {
         theme::screen_title(
             ui,
-            "El software de este medio no es íntegro",
-            "CRYPTON no abre tus claves con un programa que puede estar alterado.",
+            tr("El software de este medio no es íntegro"),
+            tr("CRYPTON no abre tus claves con un programa que puede estar alterado."),
         );
-        theme::card(ui, "Problemas detectados", |ui| {
+        theme::card(ui, tr("Problemas detectados"), |ui| {
             theme::kv_grid(ui, "blocked-kv", |ui| {
-                theme::kv(ui, "Medio", r.root.display().to_string());
+                theme::kv(ui, tr("Medio"), r.root.display().to_string());
             });
             for p in &r.problems {
-                theme::notice(ui, Level::Error, p.clone());
+                theme::notice(ui, Level::Error, tr_dyn(p));
             }
             for w in &r.warnings {
-                theme::notice(ui, Level::Warn, w.clone());
+                theme::notice(ui, Level::Warn, tr_dyn(w));
             }
-            ui.label("Tus datos (keystore/, identities/, containers/) no se han tocado.");
+            ui.label(tr(
+                "Tus datos (keystore/, identities/, containers/) no se han tocado.",
+            ));
         });
         ui.add_space(4.0);
-        theme::card(ui, "Recuperación controlada", |ui| {
+        theme::card(ui, tr("Recuperación controlada"), |ui| {
             let key = portable::embedded_release_key();
             let rec = portable::recovery_package(&r.root);
             match (key, rec) {
                 (Some(key), Some(rec)) => {
-                    ui.label("Se puede reinstalar el software desde la copia firmada del medio:");
+                    ui.label(tr(
+                        "Se puede reinstalar el software desde la copia firmada del medio:",
+                    ));
                     theme::path_label(ui, &rec);
-                    if ui.add(theme::primary("Reparar el software")).clicked() {
+                    if ui.add(theme::primary(tr("Reparar el software"))).clicked() {
                         match portable::install(&rec, &r.root, &key, InstallMode::Repair) {
                             Ok(rep) => {
                                 self.push(
                                     Level::Ok,
-                                    format!(
-                                        "Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.",
-                                        rep.installed
-                                    ),
+                                    trf("Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.", &[&rep.installed]),
                                 );
                                 self.last_check = Some((now_unix(), "reparación del software"));
                                 self.startup = Startup::Intact(rep.after);
                             }
-                            Err(e) => self.push(Level::Error, format!("No se pudo reparar: {e}")),
+                            Err(e) => self.push(Level::Error, trf("No se pudo reparar: {}", &[&e])),
                         }
                     }
                 }
                 _ => {
                     ui.label(
-                        "Repáralo desde una copia de confianza de CRYPTON: crypton medium repair --root <medio> --pubkey <clave de publicación>, o instala de nuevo un paquete firmado con crypton medium install.",
+                        tr("Repáralo desde una copia de confianza de CRYPTON: crypton medium repair --root <medio> --pubkey <clave de publicación>, o instala de nuevo un paquete firmado con crypton medium install."),
                     );
                 }
             }

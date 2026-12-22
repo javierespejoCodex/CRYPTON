@@ -8,6 +8,7 @@ use crypton_api::{now_unix, RevocationFreshness};
 use eframe::egui::{self, RichText};
 
 use super::{CryptonApp, Section};
+use crate::i18n::{self, tr, trf};
 use crate::logic::Availability;
 use crate::theme::{self, Level};
 
@@ -15,27 +16,27 @@ impl CryptonApp {
     pub(super) fn home_screen(&mut self, ui: &mut egui::Ui) {
         theme::screen_title(
             ui,
-            "Inicio",
-            "Estado de cada componente por separado. Ninguno garantiza que el equipo anfitrión sea seguro.",
+            tr("Inicio"),
+            tr("Estado de cada componente por separado. Ninguno garantiza que el equipo anfitrión sea seguro."),
         );
 
         // Accesos directos: solo a las secciones que el rol puede usar.
         let tiles: Vec<(Section, &str)> = [
             (
                 Section::Encrypt,
-                "Crea un contenedor para una o varias identidades",
+                tr("Crea un contenedor para una o varias identidades"),
             ),
             (
                 Section::Decrypt,
-                "Verifica y abre un contenedor dirigido a ti",
+                tr("Verifica y abre un contenedor dirigido a ti"),
             ),
             (
                 Section::Containers,
-                "Consulta los datos públicos de un .crp",
+                tr("Consulta los datos públicos de un .crp"),
             ),
             (
                 Section::Identities,
-                "Tus identidades y los contactos de confianza",
+                tr("Tus identidades y los contactos de confianza"),
             ),
         ]
         .into_iter()
@@ -47,7 +48,7 @@ impl CryptonApp {
             ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
             for (s, desc) in tiles {
                 let title = match self.availability(s) {
-                    Availability::ReadOnly => format!("{} (consulta)", s.label()),
+                    Availability::ReadOnly => trf("{} (consulta)", &[&s.label()]),
                     _ => s.label().to_owned(),
                 };
                 if theme::tile(ui, width, s.icon(), &title, desc)
@@ -63,7 +64,7 @@ impl CryptonApp {
         let now = now_unix();
         // Un único panel, pero cada componente con su propio estado: no hay
         // un indicador global de «sistema seguro».
-        theme::card(ui, "Estado", |ui| {
+        theme::card(ui, tr("Estado"), |ui| {
             theme::kv_grid(ui, "home-status", |ui| {
                 let row =
                     |ui: &mut egui::Ui, key: &str, lvl: Level, badge: &str, detail: String| {
@@ -86,19 +87,21 @@ impl CryptonApp {
                     .me
                     .as_ref()
                     .map(|me| {
-                        format!(
+                        trf(
                             "cuenta {} · {}{}",
-                            me.name,
-                            me.role,
-                            if me.key_file {
-                                " · con archivo de clave"
-                            } else {
-                                ""
-                            }
+                            &[
+                                &me.name,
+                                &i18n::role(me.role),
+                                &if me.key_file {
+                                    tr(" · con archivo de clave")
+                                } else {
+                                    ""
+                                },
+                            ],
                         )
                     })
                     .unwrap_or_default();
-                row(ui, "Sesión", lvl, &state, who);
+                row(ui, tr("Sesión"), lvl, &state, who);
 
                 // Identidad activa
                 match self.current_identity().cloned() {
@@ -106,33 +109,34 @@ impl CryptonApp {
                         let active = matches!(i.trust, crypton_api::TrustState::Active);
                         row(
                             ui,
-                            "Identidad activa",
+                            tr("Identidad activa"),
                             if active { Level::Ok } else { Level::Error },
                             &i.name,
                             format!(
                                 "{} · {}",
                                 i.fingerprint.display_short(),
                                 if active {
-                                    "activa".to_owned()
+                                    tr("activa").to_owned()
                                 } else {
-                                    i.trust.to_string()
+                                    i18n::trust(&i.trust)
                                 }
                             ),
                         )
                     }
                     None if self.has_keys() => row(
                         ui,
-                        "Identidad activa",
+                        tr("Identidad activa"),
                         Level::Warn,
-                        "Ninguna",
-                        "No puedes firmar ni recibir contenedores: créala en Identidades.".into(),
+                        tr("Ninguna"),
+                        tr("No puedes firmar ni recibir contenedores: créala en Identidades.")
+                            .into(),
                     ),
                     None => row(
                         ui,
-                        "Identidad activa",
+                        tr("Identidad activa"),
                         Level::Info,
-                        "No aplica",
-                        "Tu rol no usa identidades.".into(),
+                        tr("No aplica"),
+                        tr("Tu rol no usa identidades.").into(),
                     ),
                 }
 
@@ -140,51 +144,56 @@ impl CryptonApp {
                 let (lvl, text) = self.integrity_status();
                 let detail = match &self.startup {
                     Startup::NotPortable => {
-                        "instalación local: sin manifiesto que comprobar".to_owned()
+                        tr("instalación local: sin manifiesto que comprobar").to_owned()
                     }
-                    Startup::Intact(r) => format!(
+                    Startup::Intact(r) => trf(
                         "medio portable · versión {} · {} archivos comprobados",
-                        r.version.map(|v| v.to_string()).unwrap_or_default(),
-                        r.files_checked
+                        &[
+                            &r.version.map(|v| v.to_string()).unwrap_or_default(),
+                            &r.files_checked,
+                        ],
                     ),
                     Startup::Blocked(_) => String::new(),
                 };
-                row(ui, "Software", lvl, text, detail);
+                row(ui, tr("Software"), lvl, text, detail);
 
                 // Revocación (condiciona cifrar a contactos, ST-14).
                 if let Some(st) = &self.revocation {
                     let (lvl, text) = match st.freshness {
-                        RevocationFreshness::NotConfigured => (Level::Info, "Sin autoridades"),
-                        RevocationFreshness::Fresh { .. } => (Level::Ok, "Al día"),
-                        RevocationFreshness::Stale { .. } => (Level::Warn, "Obsoleta"),
+                        RevocationFreshness::NotConfigured => (Level::Info, tr("Sin autoridades")),
+                        RevocationFreshness::Fresh { .. } => (Level::Ok, tr("Al día")),
+                        RevocationFreshness::Stale { .. } => (Level::Warn, tr("Obsoleta")),
                     };
                     let detail = self
                         .revocation_warning()
-                        .unwrap_or_else(|| "listas de las autoridades configuradas".into());
-                    row(ui, "Revocación", lvl, text, detail);
+                        .unwrap_or_else(|| tr("listas de las autoridades configuradas").into());
+                    row(ui, tr("Revocación"), lvl, text, detail);
                 }
 
                 // Sistema
                 let (lvl, text) = if self.platform.declared {
-                    (Level::Ok, "Declarada")
+                    (Level::Ok, tr("Declarada"))
                 } else {
-                    (Level::Warn, "No declarada")
+                    (Level::Warn, tr("No declarada"))
                 };
                 row(
                     ui,
-                    "Sistema",
+                    tr("Sistema"),
                     lvl,
                     text,
-                    format!(
+                    trf(
                         "{} / {} · perfil {} · última comprobación: {}",
-                        self.platform.os,
-                        self.platform.arch,
-                        self.profile.map(|p| p.name()).unwrap_or("—"),
-                        match self.last_check {
-                            Some((t, what)) =>
-                                format!("{what}, hace {}", ago(now.saturating_sub(t))),
-                            None => "ninguna (Guardian)".into(),
-                        }
+                        &[
+                            &self.platform.os,
+                            &self.platform.arch,
+                            &self.profile.map(|p| p.name()).unwrap_or("—"),
+                            &match self.last_check {
+                                Some((t, what)) => {
+                                    trf("{}, hace {}", &[&tr(what), &ago(now.saturating_sub(t))])
+                                }
+                                None => tr("ninguna (Guardian)").to_owned(),
+                            },
+                        ],
                     ),
                 );
             });

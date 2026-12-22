@@ -6,6 +6,7 @@ use crypton_api::{Fingerprint, StaleAction};
 use eframe::egui::{self, RichText};
 
 use super::{enc_step, kind_text, trust_text, CryptonApp, EncryptForm, Section, Target};
+use crate::i18n::{tr, tr_dyn, trf};
 use crate::logic;
 use crate::theme::{self, Level};
 use crate::worker::Job;
@@ -14,8 +15,8 @@ impl CryptonApp {
     pub(super) fn encrypt_screen(&mut self, ui: &mut egui::Ui) {
         theme::screen_title(
             ui,
-            "Cifrar",
-            "Crea un contenedor CRP que solo podrán abrir las identidades que elijas.",
+            tr("Cifrar"),
+            tr("Crea un contenedor CRP que solo podrán abrir las identidades que elijas."),
         );
         if let Some(w) = self.revocation_warning() {
             let reject = self
@@ -28,7 +29,7 @@ impl CryptonApp {
                 format!(
                     "{w}{}",
                     if reject {
-                        " La política rechaza cifrar a contactos hasta que llegue una lista nueva."
+                        tr(" La política rechaza cifrar a contactos hasta que llegue una lista nueva.")
                     } else {
                         ""
                     }
@@ -36,7 +37,7 @@ impl CryptonApp {
             );
             ui.add_space(4.0);
         }
-        theme::stepper(ui, &enc_step::NAMES, self.enc.step);
+        theme::stepper(ui, &enc_step::NAMES.map(tr), self.enc.step);
 
         // Quitar de la selección identidades que ya no existen o se revocaron.
         let valid: BTreeSet<Fingerprint> = self
@@ -66,11 +67,11 @@ impl CryptonApp {
             enc_step::RECIPIENTS => self.enc_recipients(ui),
             enc_step::REVIEW => self.enc_review(ui),
             enc_step::RUNNING => {
-                theme::card(ui, "Cifrando", |ui| {
-                    self.running(ui, "Cifrando y escribiendo el contenedor…");
+                theme::card(ui, tr("Cifrando"), |ui| {
+                    self.running(ui, tr("Cifrando y escribiendo el contenedor…"));
                     theme::hint(
                         ui,
-                        "Si cancelas o se interrumpe, no queda ningún contenedor parcial: el archivo solo aparece cuando está completo.",
+                        tr("Si cancelas o se interrumpe, no queda ningún contenedor parcial: el archivo solo aparece cuando está completo."),
                     );
                 });
             }
@@ -79,7 +80,7 @@ impl CryptonApp {
     }
 
     fn enc_file(&mut self, ui: &mut egui::Ui) {
-        theme::card(ui, "Paso 1 · Archivo", |ui| {
+        theme::card(ui, tr("Paso 1 · Archivo"), |ui| {
             match &self.enc.input {
                 Some(_) if !self.enc.extra.is_empty() => {
                     let files = self.enc_inputs();
@@ -89,10 +90,9 @@ impl CryptonApp {
                         .map(|m| m.len())
                         .sum();
                     ui.label(
-                        RichText::new(format!(
+                        RichText::new(trf(
                             "{} archivos · {}",
-                            files.len(),
-                            logic::human_bytes(total)
+                            &[&files.len(), &logic::human_bytes(total)],
                         ))
                         .strong(),
                     );
@@ -101,33 +101,33 @@ impl CryptonApp {
                         theme::path_label(ui, p);
                     }
                     if files.len() > SHOWN {
-                        theme::hint(ui, &format!("y {} más.", files.len() - SHOWN));
+                        theme::hint(ui, &trf("y {} más.", &[&(files.len() - SHOWN)]));
                     }
                     theme::hint(
                         ui,
-                        "Cada archivo se cifra en su propio contenedor, junto al original y con la extensión .crp.",
+                        tr("Cada archivo se cifra en su propio contenedor, junto al original y con la extensión .crp."),
                     );
                 }
                 Some(p) => {
                     theme::kv_grid(ui, "enc-file", |ui| {
                         theme::kv(
                             ui,
-                            "Nombre",
+                            tr("Nombre"),
                             p.file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_default(),
                         );
                         theme::kv(
                             ui,
-                            "Tamaño",
+                            tr("Tamaño"),
                             self.enc
                                 .input_size
                                 .map(logic::human_bytes)
-                                .unwrap_or_else(|| "desconocido".into()),
+                                .unwrap_or_else(|| tr("desconocido").into()),
                         );
                         theme::kv(
                             ui,
-                            "Ubicación",
+                            tr("Ubicación"),
                             p.parent()
                                 .map(|d| d.display().to_string())
                                 .unwrap_or_default(),
@@ -135,15 +135,15 @@ impl CryptonApp {
                     });
                 }
                 None => {
-                    ui.label("Ningún archivo seleccionado.");
+                    ui.label(tr("Ningún archivo seleccionado."));
                 }
             }
             ui.add_space(3.0);
             ui.horizontal_wrapped(|ui| {
                 let label = if self.enc.input.is_some() {
-                    "Cambiar…"
+                    tr("Cambiar…")
                 } else {
-                    "Seleccionar archivos…"
+                    tr("Seleccionar archivos…")
                 };
                 if ui.button(label).clicked() {
                     self.target = Some(Target::EncryptInput);
@@ -151,7 +151,7 @@ impl CryptonApp {
                 }
                 theme::hint(
                     ui,
-                    "Uno o varios archivos, o una carpeta (sus archivos, sin subcarpetas). También puedes arrastrarlos aquí. No se cifra nada hasta el paso 4.",
+                    tr("Uno o varios archivos, o una carpeta (sus archivos, sin subcarpetas). También puedes arrastrarlos aquí. No se cifra nada hasta el paso 4."),
                 );
             });
         });
@@ -159,7 +159,7 @@ impl CryptonApp {
         if ui
             .add_enabled(
                 self.enc.input.is_some(),
-                theme::primary("Siguiente: destinatarios"),
+                theme::primary(tr("Siguiente: destinatarios")),
             )
             .clicked()
         {
@@ -169,20 +169,20 @@ impl CryptonApp {
 
     fn enc_recipients(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
-        theme::card(ui, "Paso 2 · Destinatarios", |ui| {
+        theme::card(ui, tr("Paso 2 · Destinatarios"), |ui| {
             if self.identities.is_empty() {
                 theme::notice(
                     ui,
                     Level::Warn,
-                    "No hay identidades: aprovisiona la tuya o importa contactos en Identidades.",
+                    tr("No hay identidades: aprovisiona la tuya o importa contactos en Identidades."),
                 );
                 return;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label("Buscar:");
+                ui.label(tr("Buscar:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.enc.filter)
-                        .hint_text("nombre o huella")
+                        .hint_text(tr("nombre o huella"))
                         .desired_width(220.0),
                 );
             });
@@ -227,7 +227,7 @@ impl CryptonApp {
                     ui.label(trust_text(&id.trust));
                     if logic::has_namesake(&self.identities, id) {
                         ui.label(
-                            RichText::new("⚠ nombre repetido: comprueba la huella")
+                            RichText::new(tr("⚠ nombre repetido: comprueba la huella"))
                                 .small()
                                 .color(theme::WARN),
                         );
@@ -242,15 +242,18 @@ impl CryptonApp {
         let check = logic::check_recipients(&self.identities, &selected);
         ui.add_space(3.0);
         for w in &check.warnings {
-            theme::notice(ui, Level::Warn, w.clone());
+            theme::notice(ui, Level::Warn, tr_dyn(w));
         }
         ui.add_space(3.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Atrás").clicked() {
+            if ui.button(tr("Atrás")).clicked() {
                 self.enc.step = enc_step::FILE;
             }
             if ui
-                .add_enabled(check.can_encrypt(), theme::primary("Siguiente: revisión"))
+                .add_enabled(
+                    check.can_encrypt(),
+                    theme::primary(tr("Siguiente: revisión")),
+                )
                 .clicked()
             {
                 self.enc.step = enc_step::REVIEW;
@@ -278,19 +281,22 @@ impl CryptonApp {
             theme::notice(ui, Level::Error, e);
             ui.add_space(3.0);
         }
-        theme::card(ui, "Paso 3 · Revisión de la operación", |ui| {
+        theme::card(ui, tr("Paso 3 · Revisión de la operación"), |ui| {
             theme::kv_grid(ui, "enc-review", |ui| {
                 let batch = !self.enc.extra.is_empty();
                 if batch {
                     theme::kv(
                         ui,
-                        "Archivos",
-                        format!("{} (un contenedor por archivo)", self.enc_inputs().len()),
+                        tr("Archivos"),
+                        trf(
+                            "{} (un contenedor por archivo)",
+                            &[&self.enc_inputs().len()],
+                        ),
                     );
                 } else {
                     theme::kv(
                         ui,
-                        "Archivo",
+                        tr("Archivo"),
                         self.enc
                             .input
                             .as_ref()
@@ -311,14 +317,14 @@ impl CryptonApp {
                         )
                     })
                     .collect();
-                theme::kv(ui, "Destinatarios", names.join("\n"));
+                theme::kv(ui, tr("Destinatarios"), names.join("\n"));
                 let before = self.enc.sign_as;
-                theme::kv_with(ui, "Identidad emisora", |ui, label| {
+                theme::kv_with(ui, tr("Identidad emisora"), |ui, label| {
                     super::pick_identity(ui, "enc-sign-as", label, &mut self.enc.sign_as, &signers);
                     if ui
                         .add_enabled(
                             self.enc.sign_as.is_some(),
-                            egui::Button::new("Sin firma").small(),
+                            egui::Button::new(tr("Sin firma")).small(),
                         )
                         .clicked()
                     {
@@ -327,9 +333,9 @@ impl CryptonApp {
                     theme::hint(
                         ui,
                         if self.enc.sign_as.is_some() {
-                            "Los destinatarios podrán comprobar que lo enviaste tú. Solo ellos ven quién firma."
+                            tr("Los destinatarios podrán comprobar que lo enviaste tú. Solo ellos ven quién firma.")
                         } else {
-                            "Sin firma: los destinatarios no podrán saber quién creó el contenedor."
+                            tr("Sin firma: los destinatarios no podrán saber quién creó el contenedor.")
                         },
                     );
                 });
@@ -338,18 +344,18 @@ impl CryptonApp {
                 }
                 theme::kv(
                     ui,
-                    "Formato de salida",
+                    tr("Formato de salida"),
                     logic::crp_output_version(self.enc.sign_as.is_some()),
                 );
-                theme::kv_with(ui, "Destino", |ui, _| {
+                theme::kv_with(ui, tr("Destino"), |ui, _| {
                     if batch {
-                        ui.label("Junto a cada archivo, con la extensión .crp");
+                        ui.label(tr("Junto a cada archivo, con la extensión .crp"));
                         return;
                     }
                     if let Some(o) = &self.enc.output {
                         theme::path_label(ui, o);
                     }
-                    if ui.button("Cambiar…").clicked() {
+                    if ui.button(tr("Cambiar…")).clicked() {
                         self.target = Some(Target::EncryptOutput);
                         self.dialog.save_file();
                     }
@@ -357,25 +363,25 @@ impl CryptonApp {
             });
             ui.checkbox(
                 &mut self.enc.overwrite,
-                "Sobrescribir el destino si ya existe",
+                tr("Sobrescribir el destino si ya existe"),
             );
         });
         ui.add_space(3.0);
         let needs_ack = !check.warnings.is_empty();
         if needs_ack {
             for w in &check.warnings {
-                theme::notice(ui, Level::Warn, w.clone());
+                theme::notice(ui, Level::Warn, tr_dyn(w));
             }
             ui.checkbox(
                 &mut self.enc.ack_warnings,
-                "He revisado los avisos y quiero continuar",
+                tr("He revisado los avisos y quiero continuar"),
             );
         }
         ui.add_space(3.0);
         let account = self.me.as_ref().map(|m| m.name.clone()).unwrap_or_default();
         theme::hint(
             ui,
-            &format!("Paso 4: se autoriza con la sesión activa de «{account}». El núcleo vuelve a comprobar tu credencial y tu rol."),
+            &trf("Paso 4: se autoriza con la sesión activa de «{}». El núcleo vuelve a comprobar tu credencial y tu rol.", &[&account]),
         );
         let batch = !self.enc.extra.is_empty();
         let ready = self.enc.input.is_some()
@@ -384,11 +390,11 @@ impl CryptonApp {
             && (!needs_ack || self.enc.ack_warnings)
             && self.idle();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Atrás").clicked() {
+            if ui.button(tr("Atrás")).clicked() {
                 self.enc.step = enc_step::RECIPIENTS;
             }
             if ui
-                .add_enabled(ready, theme::primary("Autorizar y cifrar"))
+                .add_enabled(ready, theme::primary(tr("Autorizar y cifrar")))
                 .clicked()
             {
                 if batch {
@@ -455,9 +461,9 @@ impl CryptonApp {
         theme::notice(
             ui,
             level,
-            format!(
+            trf(
                 "{} archivos cifrados. Cada contenedor se escribió completo.",
-                b.reports.len()
+                &[&b.reports.len()],
             ),
         );
         ui.add_space(3.0);
@@ -465,15 +471,11 @@ impl CryptonApp {
             theme::notice(
                 ui,
                 Level::Error,
-                format!(
-                    "Se detuvo en {}: {why}. Quedaron sin cifrar {} archivo(s) más; no hay contenedores a medias.",
-                    p.display(),
-                    b.pending + 1
-                ),
+                trf("Se detuvo en {}: {}. Quedaron sin cifrar {} archivo(s) más; no hay contenedores a medias.", &[&p.display(), &why, &(b.pending + 1)]),
             );
             ui.add_space(3.0);
         }
-        theme::card(ui, "Paso 5 · Resultado", |ui| {
+        theme::card(ui, tr("Paso 5 · Resultado"), |ui| {
             for r in &b.reports {
                 theme::kv(
                     ui,
@@ -485,23 +487,28 @@ impl CryptonApp {
                 ui.add_space(3.0);
                 theme::hint(
                     ui,
-                    &format!(
+                    &trf(
                         "Destinatarios: {}. Firma: {}.",
-                        r.recipients
-                            .iter()
-                            .map(|i| i.name.clone())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        r.signed_by
-                            .as_ref()
-                            .map(|i| i.name.clone())
-                            .unwrap_or_else(|| "sin firma".into())
+                        &[
+                            &r.recipients
+                                .iter()
+                                .map(|i| i.name.clone())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            &r.signed_by
+                                .as_ref()
+                                .map(|i| i.name.clone())
+                                .unwrap_or_else(|| tr("sin firma").into()),
+                        ],
                     ),
                 );
             }
         });
         ui.add_space(3.0);
-        if ui.add(theme::primary("Cifrar otros archivos")).clicked() {
+        if ui
+            .add(theme::primary(tr("Cifrar otros archivos")))
+            .clicked()
+        {
             let sign_as = self.enc.sign_as;
             self.enc = EncryptForm {
                 sign_as,
@@ -523,31 +530,33 @@ impl CryptonApp {
         theme::notice(
             ui,
             Level::Ok,
-            "Archivo cifrado. El contenedor se escribió completo.",
+            tr("Archivo cifrado. El contenedor se escribió completo."),
         );
         ui.add_space(3.0);
         let own_recipient = r.recipients.iter().any(|i| i.local);
         let output = r.output.clone();
-        theme::card(ui, "Paso 5 · Resultado", |ui| {
+        theme::card(ui, tr("Paso 5 · Resultado"), |ui| {
             theme::kv_grid(ui, "enc-result", |ui| {
                 theme::kv(
                     ui,
-                    "Contenedor",
+                    tr("Contenedor"),
                     RichText::new(r.output.display().to_string()).monospace(),
                 );
                 theme::kv(
                     ui,
-                    "Tamaño",
-                    format!(
+                    tr("Tamaño"),
+                    trf(
                         "{} → {} ({} bloques)",
-                        logic::human_bytes(r.plaintext_len),
-                        logic::human_bytes(r.container_len),
-                        r.blocks
+                        &[
+                            &logic::human_bytes(r.plaintext_len),
+                            &logic::human_bytes(r.container_len),
+                            &r.blocks,
+                        ],
                     ),
                 );
                 theme::kv(
                     ui,
-                    "Destinatarios",
+                    tr("Destinatarios"),
                     r.recipients
                         .iter()
                         .map(|i| format!("{} ({})", i.name, i.fingerprint.display_short()))
@@ -556,20 +565,20 @@ impl CryptonApp {
                 );
                 theme::kv(
                     ui,
-                    "Firma",
+                    tr("Firma"),
                     match &r.signed_by {
                         Some(i) => format!("{} ({})", i.name, i.fingerprint.display_short()),
-                        None => "sin firma".into(),
+                        None => tr("sin firma").into(),
                     },
                 );
                 theme::kv(
                     ui,
-                    "SHA-256 del contenedor",
+                    tr("SHA-256 del contenedor"),
                     RichText::new(&r.container_sha256).monospace().small(),
                 );
             });
             for w in &r.warnings {
-                theme::notice(ui, Level::Warn, w.clone());
+                theme::notice(ui, Level::Warn, tr_dyn(w));
             }
         });
         ui.add_space(3.0);
@@ -577,11 +586,11 @@ impl CryptonApp {
             Some((lvl, text)) => theme::notice(ui, *lvl, text.clone()),
             None if own_recipient => theme::hint(
                 ui,
-                "La autenticidad del contenedor se puede comprobar ahora, porque eres uno de sus destinatarios.",
+                tr("La autenticidad del contenedor se puede comprobar ahora, porque eres uno de sus destinatarios."),
             ),
             None => theme::hint(
                 ui,
-                "No te incluiste como destinatario: solo los destinatarios pueden verificar el contenedor.",
+                tr("No te incluiste como destinatario: solo los destinatarios pueden verificar el contenedor."),
             ),
         }
         ui.add_space(3.0);
@@ -589,7 +598,10 @@ impl CryptonApp {
             if own_recipient
                 && self.enc.verify.is_none()
                 && ui
-                    .add_enabled(self.idle(), egui::Button::new("Verificar el contenedor"))
+                    .add_enabled(
+                        self.idle(),
+                        egui::Button::new(tr("Verificar el contenedor")),
+                    )
                     .clicked()
             {
                 if let Some(credential) = self.session_credential() {
@@ -603,7 +615,7 @@ impl CryptonApp {
                     );
                 }
             }
-            if ui.add(theme::primary("Cifrar otro archivo")).clicked() {
+            if ui.add(theme::primary(tr("Cifrar otro archivo"))).clicked() {
                 let sign_as = self.enc.sign_as;
                 self.enc = EncryptForm {
                     sign_as,

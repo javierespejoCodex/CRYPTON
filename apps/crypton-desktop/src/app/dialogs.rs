@@ -5,6 +5,7 @@ use crypton_api::{now_unix, RevocationReason};
 use eframe::egui::{self, RichText};
 
 use super::{CryptonApp, Target};
+use crate::i18n::{self, tr, trf};
 use crate::theme::{self, Level};
 use crate::worker::Job;
 
@@ -21,34 +22,30 @@ impl CryptonApp {
         let Some(r) = &mut self.rotate else { return };
         let mut close = false;
         let mut confirm = false;
-        modal("Renovar identidad").show(ctx, |ui| {
-            ui.label(format!(
-                "Se creará una identidad nueva y «{}» ({}) quedará sustituida.",
-                r.old_name,
-                r.fingerprint.display_short()
-            ));
+        modal(tr("Renovar identidad")).show(ctx, |ui| {
+            ui.label(trf("Se creará una identidad nueva y «{}» ({}) quedará sustituida.", &[&r.old_name, &r.fingerprint.display_short()]));
             theme::notice(
                 ui,
                 Level::Warn,
-                "La anterior seguirá descifrando lo que ya se te cifró, pero nadie podrá cifrarle contenedores nuevos.",
+                tr("La anterior seguirá descifrando lo que ya se te cifró, pero nadie podrá cifrarle contenedores nuevos."),
             );
             ui.horizontal_wrapped(|ui| {
-                ui.label("Nombre de la nueva:");
+                ui.label(tr("Nombre de la nueva:"));
                 ui.text_edit_singleline(&mut r.new_name);
             });
             theme::hint(
                 ui,
-                "Después elige una carpeta: se guardarán allí el documento público nuevo y el registro de revocación firmado, para enviarlos a tus contactos.",
+                tr("Después elige una carpeta: se guardarán allí el documento público nuevo y el registro de revocación firmado, para enviarlos a tus contactos."),
             );
             ui.horizontal_wrapped(|ui| {
                 let ok = !r.new_name.trim().is_empty();
                 if ui
-                    .add_enabled(ok, theme::primary("Elegir carpeta y renovar…"))
+                    .add_enabled(ok, theme::primary(tr("Elegir carpeta y renovar…")))
                     .clicked()
                 {
                     confirm = true;
                 }
-                if ui.button("Cancelar (Esc)").clicked() {
+                if ui.button(tr("Cancelar (Esc)")).clicked() {
                     close = true;
                 }
             });
@@ -69,23 +66,19 @@ impl CryptonApp {
         let mut close = false;
         let mut confirm = false;
         let title = if r.local {
-            "Revocar identidad"
+            tr("Revocar identidad")
         } else {
-            "Revocar contacto"
+            tr("Revocar contacto")
         };
         modal(title).show(ctx, |ui| {
-            ui.label(format!(
-                "Identidad: «{}» ({})",
-                r.name,
-                r.fingerprint.display_short()
-            ));
+            ui.label(trf("Identidad: «{}» ({})", &[&r.name, &r.fingerprint.display_short()]));
             theme::notice(
                 ui,
                 Level::Error,
                 if r.local {
-                    "La revocación es irreversible: la identidad dejará de poder cifrar y descifrar."
+                    tr("La revocación es irreversible: la identidad dejará de poder cifrar y descifrar.")
                 } else {
-                    "La revocación es irreversible: no podrás cifrarle ni confiar en su firma. Para que otras instalaciones la apliquen, emite después una lista de revocación."
+                    tr("La revocación es irreversible: no podrás cifrarle ni confiar en su firma. Para que otras instalaciones la apliquen, emite después una lista de revocación.")
                 },
             );
             let reasons: &[RevocationReason] = if r.local {
@@ -98,30 +91,30 @@ impl CryptonApp {
                 &[RevocationReason::Compromised, RevocationReason::Retired]
             };
             ui.horizontal_wrapped(|ui| {
-                let label = ui.label("Motivo:").id;
+                let label = ui.label(tr("Motivo:")).id;
                 egui::ComboBox::from_id_salt("revoke-reason")
-                    .selected_text(r.reason.to_string())
+                    .selected_text(i18n::reason(r.reason))
                     .show_ui(ui, |ui| {
                         for reason in reasons {
-                            ui.selectable_value(&mut r.reason, *reason, reason.to_string());
+                            ui.selectable_value(&mut r.reason, *reason, i18n::reason(*reason));
                         }
                     })
                     .response
                     .labelled_by(label);
             });
-            ui.label(format!("Escribe «{}» para confirmar:", r.name));
+            ui.label(trf("Escribe «{}» para confirmar:", &[&r.name]));
             ui.text_edit_singleline(&mut r.confirm_text);
             ui.horizontal_wrapped(|ui| {
                 let ok = r.confirm_text == r.name;
                 let label = if r.local {
-                    "Revocar y guardar registro…"
+                    tr("Revocar y guardar registro…")
                 } else {
-                    "Revocar contacto"
+                    tr("Revocar contacto")
                 };
                 if ui.add_enabled(ok, theme::danger(label)).clicked() {
                     confirm = true;
                 }
-                if ui.button("Cancelar (Esc)").clicked() {
+                if ui.button(tr("Cancelar (Esc)")).clicked() {
                     close = true;
                 }
             });
@@ -167,20 +160,20 @@ impl CryptonApp {
         };
         let mut close = false;
         let mut go = false;
-        modal("Reparar el software del medio").show(ctx, |ui| {
-            ui.label("Se reinstalará el software desde la copia firmada:");
+        modal(tr("Reparar el software del medio")).show(ctx, |ui| {
+            ui.label(tr("Se reinstalará el software desde la copia firmada:"));
             theme::path_label(ui, &rec);
             theme::notice(
                 ui,
                 Level::Info,
-                "Antes de copiar nada se verifica la firma con la clave de publicación incluida en esta compilación. Tus datos (claves, identidades y contenedores) no se tocan.",
+                tr("Antes de copiar nada se verifica la firma con la clave de publicación incluida en esta compilación. Tus datos (claves, identidades y contenedores) no se tocan."),
             );
-            theme::hint(ui, "Al terminar, cierra y vuelve a abrir CRYPTON.");
+            theme::hint(ui, tr("Al terminar, cierra y vuelve a abrir CRYPTON."));
             ui.horizontal_wrapped(|ui| {
-                if ui.add(theme::primary("Verificar y reparar")).clicked() {
+                if ui.add(theme::primary(tr("Verificar y reparar"))).clicked() {
                     go = true;
                 }
-                if ui.button("Cancelar (Esc)").clicked() {
+                if ui.button(tr("Cancelar (Esc)")).clicked() {
                     close = true;
                 }
             });
@@ -191,15 +184,12 @@ impl CryptonApp {
                 Ok(rep) => {
                     self.push(
                         Level::Ok,
-                        format!(
-                            "Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.",
-                            rep.installed
-                        ),
+                        trf("Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.", &[&rep.installed]),
                     );
                     self.last_check = Some((now_unix(), "reparación del software"));
                     self.startup = Startup::Intact(rep.after);
                 }
-                Err(e) => self.push(Level::Error, format!("No se ha podido reparar: {e}.")),
+                Err(e) => self.push(Level::Error, trf("No se ha podido reparar: {}.", &[&e])),
             }
         } else if close {
             self.confirm_repair = false;

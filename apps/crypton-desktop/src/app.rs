@@ -31,7 +31,9 @@ use crypton_api::{
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
 
+use crate::i18n::{self, tr, tr_dyn, trf, Lang};
 use crate::logic::{self, Availability, Op, Section, INACTIVITY_TIMEOUT_SECS};
+use crate::prefs::UiPrefs;
 use crate::theme::{self, Level};
 use crate::worker::{BatchReport, Done, Job, Outcome, Worker};
 
@@ -82,6 +84,7 @@ mod enc_step {
     pub const REVIEW: usize = 2;
     pub const RUNNING: usize = 3;
     pub const RESULT: usize = 4;
+    /// Textos en español; se traducen al dibujarlos.
     pub const NAMES: [&str; 5] = [
         "Archivo",
         "Destinatarios",
@@ -98,6 +101,7 @@ mod dec_step {
     pub const DESTINATION: usize = 2;
     pub const RUNNING: usize = 3;
     pub const RESULT: usize = 4;
+    /// Textos en español; se traducen al dibujarlos.
     pub const NAMES: [&str; 5] = [
         "Contenedor",
         "Verificación",
@@ -252,7 +256,8 @@ pub struct CryptonApp {
     login_key_file: Option<PathBuf>,
     /// Comprobación del medio portable (SC-02).
     startup: Startup,
-    /// Última comprobación del sistema (integridad o diagnóstico).
+    /// Última comprobación del sistema (integridad o diagnóstico); el texto
+    /// está en español y se traduce al mostrarlo.
     last_check: Option<(u64, &'static str)>,
     /// Cuenta de la sesión activa y su rol.
     me: Option<AccountSummary>,
@@ -280,6 +285,8 @@ pub struct CryptonApp {
     admin: AdminForm,
     diagnostic: Option<DiagnosticReport>,
     zoom: f32,
+    /// Idioma de la interfaz (preferencia, fuera del almacén de claves).
+    lang: Lang,
     theme_applied: bool,
 
     dialog: FileDialog,
@@ -297,6 +304,11 @@ impl std::fmt::Debug for CryptonApp {
 
 impl CryptonApp {
     pub fn new(home: PathBuf, init_profile: Profile, startup: Startup) -> Self {
+        // Preferencias de la interfaz: antes que cualquier texto. Sin
+        // preferencia guardada se mantiene el idioma actual (español).
+        let prefs = UiPrefs::load(&home);
+        let lang = prefs.lang.unwrap_or_else(i18n::lang);
+        i18n::set_lang(lang);
         let (worker, open_error) = Worker::new(&home);
         let (has_keystore, identities, profile, view) = worker.snapshot();
         let last_check = (!matches!(startup, Startup::NotPortable))
@@ -338,26 +350,62 @@ impl CryptonApp {
             keys: KeysForm::default(),
             admin: AdminForm::default(),
             diagnostic: None,
-            zoom: 1.0,
+            zoom: prefs.zoom.unwrap_or(1.0),
+            lang,
             theme_applied: false,
             dialog: FileDialog::new()
-                .labels(spanish_labels())
+                .labels(file_dialog_labels(lang))
                 .id(egui::Id::unique("crypton-file-dialog")),
             target: None,
             messages: vec![],
         };
         if let Some(e) = open_error {
-            app.push(Level::Error, format!("No se pudo abrir el almacén: {e}"));
+            app.push(
+                Level::Error,
+                trf(
+                    "No se pudo abrir el almacén: {}",
+                    &[&tr_dyn(&e.to_string())],
+                ),
+            );
         }
         if let Startup::Intact(r) = &app.startup {
             if !matches!(r.signature, SignatureCheck::Verified { .. }) {
                 app.push(
                     Level::Warn,
-                    "Software del medio íntegro, pero esta compilación no incluye la clave de publicación: su autenticidad no se ha comprobado.",
+                    tr("Software del medio íntegro, pero esta compilación no incluye la clave de publicación: su autenticidad no se ha comprobado."),
                 );
             }
         }
         app
+    }
+
+    /// Cambia el idioma de la interfaz al momento, sin reiniciar.
+    fn set_language(&mut self, lang: Lang) {
+        if lang == self.lang {
+            return;
+        }
+        self.lang = lang;
+        i18n::set_lang(lang);
+        *self.dialog.labels_mut() = file_dialog_labels(lang);
+        self.save_prefs();
+    }
+
+    /// Guarda las preferencias de la interfaz (idioma y tamaño del texto)
+    /// en su propio archivo, fuera del almacén de claves.
+    fn save_prefs(&mut self) {
+        let prefs = UiPrefs {
+            lang: Some(self.lang),
+            zoom: Some(self.zoom),
+        };
+        if let Err(e) = prefs.save(&self.home) {
+            self.push(
+                Level::Warn,
+                trf(
+                    "No se pudieron guardar las preferencias: {}",
+                    &[&tr_dyn(&e.to_string())],
+                ),
+            );
+        }
     }
 
     fn push(&mut self, level: Level, msg: impl Into<String>) {
@@ -384,7 +432,7 @@ impl CryptonApp {
         };
         ui.ctx().request_repaint_after(Duration::from_millis(150));
         match p.item() {
-            Some((i, n)) => ui.label(format!("{label} Archivo {i} de {n}.")),
+            Some((i, n)) => ui.label(trf("{} Archivo {} de {}.", &[&label, &i, &n])),
             None => ui.label(label),
         };
         let fraction = p.fraction();
@@ -402,10 +450,12 @@ impl CryptonApp {
         ui.horizontal_wrapped(|ui| {
             if p.is_cancelled() {
                 ui.spinner();
-                ui.label("Cancelando…");
+                ui.label(tr("Cancelando…"));
             } else if ui
-                .button("Cancelar")
-                .on_hover_text("Detiene la operación sin dejar ningún archivo a medias.")
+                .button(tr("Cancelar"))
+                .on_hover_text(tr(
+                    "Detiene la operación sin dejar ningún archivo a medias.",
+                ))
                 .clicked()
             {
                 p.cancel();
@@ -434,7 +484,10 @@ impl CryptonApp {
     }
 
     fn revocation_warning(&self) -> Option<String> {
-        self.revocation.as_ref()?.warning(now_unix())
+        self.revocation
+            .as_ref()?
+            .warning(now_unix())
+            .map(|w| tr_dyn(&w))
     }
 
     /// Identidades propias activas.
@@ -538,7 +591,7 @@ impl CryptonApp {
                 self.restore = RestoreForm::default();
                 self.push(
                     Level::Ok,
-                    "Copia restaurada: identidades, contactos y cuentas recuperados. Comprueba el estado en Guardian.",
+                    tr("Copia restaurada: identidades, contactos y cuentas recuperados. Comprueba el estado en Guardian."),
                 );
                 self.section = Section::Home;
             }
@@ -546,7 +599,7 @@ impl CryptonApp {
                 self.start_session(c, me, now);
                 self.push(
                     Level::Ok,
-                    "Almacén creado. Aprovisiona ahora tu identidad en Identidades.",
+                    tr("Almacén creado. Aprovisiona ahora tu identidad en Identidades."),
                 );
                 self.section = Section::Identities;
             }
@@ -556,7 +609,7 @@ impl CryptonApp {
                 self.keys.clear();
                 self.push(
                     Level::Ok,
-                    "Credencial cambiada. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva.",
+                    tr("Credencial cambiada. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva."),
                 );
             }
             Ok(Outcome::KeyFileChanged(path)) => {
@@ -568,18 +621,18 @@ impl CryptonApp {
                     Some(p) => {
                         self.push(
                             Level::Ok,
-                            format!(
-                                "Tu cuenta exige desde ahora el archivo de clave {}. Guárdalo fuera del medio y haz una copia; las copias de seguridad anteriores no lo exigen.",
-                                p.display()
-                            ),
+                            trf("Tu cuenta exige desde ahora el archivo de clave {}. Guárdalo fuera del medio y haz una copia; las copias de seguridad anteriores no lo exigen.", &[&p.display()]),
                         );
                         self.login_key_file = Some(p);
                     }
-                    None => self.push(Level::Ok, "Tu cuenta ya no exige archivo de clave."),
+                    None => self.push(Level::Ok, tr("Tu cuenta ya no exige archivo de clave.")),
                 }
             }
             Ok(Outcome::Unlocked(c, me)) => {
-                let m = format!("Sesión iniciada: «{}» ({}).", me.name, me.role);
+                let m = trf(
+                    "Sesión iniciada: «{}» ({}).",
+                    &[&me.name, &i18n::role(me.role)],
+                );
                 self.start_session(c, me, now);
                 self.push(Level::Ok, m);
             }
@@ -591,7 +644,10 @@ impl CryptonApp {
                 };
                 self.push(
                     level,
-                    format!("Diagnóstico completado: {} hallazgos.", r.findings.len()),
+                    trf(
+                        "Diagnóstico completado: {} hallazgos.",
+                        &[&r.findings.len()],
+                    ),
                 );
                 self.last_check = Some((now, "diagnóstico del almacén"));
                 self.diagnostic = Some(r);
@@ -603,10 +659,10 @@ impl CryptonApp {
             Ok(Outcome::Encrypted(r)) => {
                 self.push(
                     Level::Ok,
-                    format!("Archivo cifrado: {}", r.output.display()),
+                    trf("Archivo cifrado: {}", &[&r.output.display()]),
                 );
                 for w in &r.warnings {
-                    self.push(Level::Warn, w.clone());
+                    self.push(Level::Warn, tr_dyn(w));
                 }
                 self.enc.result = Some(r);
                 self.enc.batch = None;
@@ -614,11 +670,11 @@ impl CryptonApp {
                 self.enc.step = enc_step::RESULT;
             }
             Ok(Outcome::EncryptedMany(b)) => {
-                self.push(Level::Ok, format!("{} archivos cifrados.", b.reports.len()));
+                self.push(Level::Ok, trf("{} archivos cifrados.", &[&b.reports.len()]));
                 if let Some((p, why)) = &b.failed {
                     self.push(
                         Level::Warn,
-                        format!("El lote se detuvo en {}: {why}", p.display()),
+                        trf("El lote se detuvo en {}: {}", &[&p.display(), &why]),
                     );
                 }
                 self.enc.result = None;
@@ -627,18 +683,20 @@ impl CryptonApp {
                 self.enc.step = enc_step::RESULT;
             }
             Ok(Outcome::Decrypted(r)) => {
-                self.push(Level::Ok, "Contenedor verificado y descifrado.");
+                self.push(Level::Ok, tr("Contenedor verificado y descifrado."));
                 self.dec.result = Some(r);
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
             }
             Ok(Outcome::Verified(r)) => {
                 let level = warn_if(signature_level(&r.signature), &r.warnings);
-                let text = format!(
+                let text = trf(
                     "Contenedor íntegro y auténtico, destinado a «{}». Autoría: {}.{}",
-                    r.recipient.name,
-                    r.signature.describe(),
-                    warnings_text(&r.warnings)
+                    &[
+                        &r.recipient.name,
+                        &i18n::signature(&r.signature),
+                        &warnings_text(&r.warnings),
+                    ],
                 );
                 match origin {
                     Some(Section::Decrypt) => {
@@ -649,7 +707,7 @@ impl CryptonApp {
                     Some(Section::Encrypt) => self.enc.verify = Some((level, text)),
                     _ => self.cont.verify = Some((level, text)),
                 }
-                self.push(level, "Contenedor verificado.");
+                self.push(level, tr("Contenedor verificado."));
             }
             Ok(Outcome::Inspected(r)) => {
                 if let Some(p) = self.pending_inspect.take() {
@@ -720,27 +778,30 @@ impl CryptonApp {
         match self.session.state() {
             SessionState::Blocked { until } => (
                 Level::Error,
-                format!("Bloqueo temporal ({} s)", until.saturating_sub(now_unix())),
+                trf(
+                    "Bloqueo temporal ({} s)",
+                    &[&until.saturating_sub(now_unix())],
+                ),
             ),
-            _ if busy.is_some() && !self.active() => (Level::Info, "Autenticando…".into()),
+            _ if busy.is_some() && !self.active() => (Level::Info, tr("Autenticando…").into()),
             SessionState::Active { .. } if busy.is_some() => {
-                (Level::Info, "Ejecutando operación".into())
+                (Level::Info, tr("Ejecutando operación").into())
             }
-            SessionState::Active { .. } => (Level::Ok, "Activa".into()),
-            _ if self.safe_error => (Level::Error, "Error seguro: bloqueada".into()),
-            _ => (Level::Info, "Bloqueada".into()),
+            SessionState::Active { .. } => (Level::Ok, tr("Activa").into()),
+            _ if self.safe_error => (Level::Error, tr("Error seguro: bloqueada").into()),
+            _ => (Level::Info, tr("Bloqueada").into()),
         }
     }
 
     /// Estado de integridad del software, sin prometer más de lo comprobado.
     fn integrity_status(&self) -> (Level, &'static str) {
         match &self.startup {
-            Startup::NotPortable => (Level::Info, "Instalación local (sin manifiesto)"),
+            Startup::NotPortable => (Level::Info, tr("Instalación local (sin manifiesto)")),
             Startup::Intact(r) if matches!(r.signature, SignatureCheck::Verified { .. }) => {
-                (Level::Ok, "Íntegro y firmado")
+                (Level::Ok, tr("Íntegro y firmado"))
             }
-            Startup::Intact(_) => (Level::Warn, "Íntegro, firma sin comprobar"),
-            Startup::Blocked(_) => (Level::Error, "No íntegro"),
+            Startup::Intact(_) => (Level::Warn, tr("Íntegro, firma sin comprobar")),
+            Startup::Blocked(_) => (Level::Error, tr("No íntegro")),
         }
     }
 
@@ -755,26 +816,26 @@ impl CryptonApp {
                     .strong()
                     .color(theme::WHITE),
             )
-            .on_hover_text(format!("Versión {}", env!("CARGO_PKG_VERSION")));
+            .on_hover_text(trf("Versión {}", &[&env!("CARGO_PKG_VERSION")]));
             ui.add_space(8.0);
             let (lvl, text) = self.session_status();
             theme::badge(ui, lvl, &text);
             if let (Some(me), true, false) = (&self.me, self.active(), narrow) {
                 ui.label(
-                    RichText::new(format!("{} · {}", me.name, me.role)).color(theme::ON_NAVY_MUTED),
+                    RichText::new(format!("{} · {}", me.name, i18n::role(me.role))).color(theme::ON_NAVY_MUTED),
                 )
-                .on_hover_text("Cuenta y rol de la sesión");
+                .on_hover_text(tr("Cuenta y rol de la sesión"));
             }
             let (lvl, text) = self.integrity_status();
             if !narrow {
                 ui.add_space(6.0);
-                ui.label(RichText::new("Software").small().color(theme::ON_NAVY_MUTED));
+                ui.label(RichText::new(tr("Software")).small().color(theme::ON_NAVY_MUTED));
             }
             let short = match lvl {
-                Level::Ok => "Íntegro",
-                Level::Error => "No íntegro",
-                Level::Warn => "Sin firma",
-                Level::Info => "Local",
+                Level::Ok => tr("Íntegro"),
+                Level::Error => tr("No íntegro"),
+                Level::Warn => tr("Sin firma"),
+                Level::Info => tr("Local"),
             };
             ui.add(egui::Label::new(
                 RichText::new(format!("{} {short}", lvl.symbol())).color(match lvl {
@@ -784,25 +845,25 @@ impl CryptonApp {
                     Level::Error => egui::Color32::from_rgb(0xF2, 0x8B, 0x8B),
                 }),
             ))
-            .on_hover_text(format!("Integridad del software: {text}"));
+            .on_hover_text(trf("Integridad del software: {}", &[&text]));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
                     let left = logic::seconds_to_autolock(last_activity, now_unix());
                     if ui
-                        .add(theme::primary("🔒 Bloquear"))
+                        .add(theme::primary(tr("🔒 Bloquear")))
                         .on_hover_text(
-                            "Bloquear la sesión (Ctrl+L): oculta la información y exige volver a autenticarse.",
+                            tr("Bloquear la sesión (Ctrl+L): oculta la información y exige volver a autenticarse."),
                         )
                         .clicked()
                     {
-                        self.on_locked("Sesión bloqueada.");
+                        self.on_locked(tr("Sesión bloqueada."));
                     } else {
                         ui.label(
                             RichText::new(format!("{}:{:02}", left / 60, left % 60))
                                 .small()
                                 .color(theme::ON_NAVY_MUTED),
                         )
-                        .on_hover_text("Tiempo hasta el bloqueo automático por inactividad");
+                        .on_hover_text(tr("Tiempo hasta el bloqueo automático por inactividad"));
                     }
                 }
             });
@@ -819,13 +880,13 @@ impl CryptonApp {
                 );
                 if !self.platform.declared {
                     ui.label(
-                        RichText::new("⚠ Plataforma no soportada")
+                        RichText::new(tr("⚠ Plataforma no soportada"))
                             .small()
                             .color(theme::WARN),
                     )
-                    .on_hover_text(format!(
+                    .on_hover_text(trf(
                         "{} / {} no figura entre las plataformas soportadas: sin garantías.",
-                        self.platform.os, self.platform.arch
+                        &[&self.platform.os, &self.platform.arch],
                     ));
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -850,7 +911,7 @@ impl CryptonApp {
                             );
                         }
                         None => {
-                            ui.label(RichText::new("Listo").color(theme::MUTED));
+                            ui.label(RichText::new(tr("Listo")).color(theme::MUTED));
                         }
                     }
                 });
@@ -909,7 +970,7 @@ impl CryptonApp {
             }
             let tip = match avail {
                 Availability::ReadOnly => {
-                    format!("{} · solo consulta · Ctrl+{}", s.label(), s.number())
+                    trf("{} · solo consulta · Ctrl+{}", &[&s.label(), &s.number()])
                 }
                 _ => format!("{} · Ctrl+{}", s.label(), s.number()),
             };
@@ -928,7 +989,7 @@ impl CryptonApp {
         }
         let lock = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
         if ctx.input_mut(|i| i.consume_shortcut(&lock)) {
-            self.on_locked("Sesión bloqueada.");
+            self.on_locked(tr("Sesión bloqueada."));
             return;
         }
         let keys = [
@@ -985,7 +1046,7 @@ impl CryptonApp {
             Section::Containers => self.inspect_container(ctx, path),
             _ => self.push(
                 Level::Info,
-                "Para usar un archivo arrastrado, abre Cifrar, Descifrar o Contenedores.",
+                tr("Para usar un archivo arrastrado, abre Cifrar, Descifrar o Contenedores."),
             ),
         }
     }
@@ -995,7 +1056,7 @@ impl CryptonApp {
     fn set_encrypt_inputs(&mut self, paths: &[PathBuf]) {
         let mut files = logic::expand_inputs(paths).into_iter();
         let Some(first) = files.next() else {
-            self.push(Level::Info, "No hay archivos que cifrar en lo elegido.");
+            self.push(Level::Info, tr("No hay archivos que cifrar en lo elegido."));
             return;
         };
         self.set_encrypt_input(first);
@@ -1050,7 +1111,7 @@ impl CryptonApp {
                     if crypton_api::portable::is_inside(&root, &path) {
                         self.push(
                             Level::Error,
-                            "El archivo de clave no puede guardarse dentro del medio: elige otro dispositivo.",
+                            tr("El archivo de clave no puede guardarse dentro del medio: elige otro dispositivo."),
                         );
                         return;
                     }
@@ -1206,6 +1267,7 @@ impl CryptonApp {
             self.theme_applied = true;
         }
         ctx.set_zoom_factor(self.zoom);
+        i18n::set_lang(self.lang);
         let now = now_unix();
 
         // Eventos de la máquina de estados de sesión.
@@ -1215,13 +1277,15 @@ impl CryptonApp {
         }
         self.session.tick(now);
         if was_active && !self.active() {
-            self.on_locked("Sesión bloqueada por inactividad.");
+            self.on_locked(tr("Sesión bloqueada por inactividad."));
         }
         while let Some(done) = self.worker.poll() {
             self.handle(done);
         }
         if was_active && !self.active() && self.safe_error {
-            self.on_locked("Sesión bloqueada: la credencial de la sesión dejó de ser válida.");
+            self.on_locked(tr(
+                "Sesión bloqueada: la credencial de la sesión dejó de ser válida.",
+            ));
         }
         self.shortcuts(&ctx);
         self.dropped_file(&ctx);
@@ -1276,7 +1340,7 @@ impl CryptonApp {
                     theme::notice(
                         ui,
                         Level::Info,
-                        "Suelta el archivo para usarlo en esta sección.",
+                        tr("Suelta el archivo para usarlo en esta sección."),
                     );
                 }
                 egui::ScrollArea::both()
@@ -1327,7 +1391,10 @@ fn clear(s: &mut String) {
 }
 
 fn warnings_text(warnings: &[String]) -> String {
-    warnings.iter().map(|w| format!("\n⚠ {w}")).collect()
+    warnings
+        .iter()
+        .map(|w| format!("\n⚠ {}", tr_dyn(w)))
+        .collect()
 }
 
 fn warn_if(level: Level, warnings: &[String]) -> Level {
@@ -1348,20 +1415,24 @@ fn signature_level(s: &crypton_api::SignatureStatus) -> Level {
 
 fn trust_text(t: &crypton_api::TrustState) -> RichText {
     match t {
-        crypton_api::TrustState::Active => RichText::new("✔ activa").color(theme::OK),
-        other => RichText::new(format!("✖ {other}")).color(theme::ERR),
+        crypton_api::TrustState::Active => RichText::new(tr("✔ activa")).color(theme::OK),
+        other => RichText::new(format!("✖ {}", i18n::trust(other))).color(theme::ERR),
     }
 }
 
 fn kind_text(local: bool) -> &'static str {
     if local {
-        "propia"
+        tr("propia")
     } else {
-        "contacto"
+        tr("contacto")
     }
 }
 
-fn spanish_labels() -> FileDialogLabels {
+/// Textos del diálogo de archivos: los de la biblioteca están en inglés.
+fn file_dialog_labels(lang: Lang) -> FileDialogLabels {
+    if lang == Lang::En {
+        return FileDialogLabels::default();
+    }
     FileDialogLabels {
         title_select_directory: "Abrir carpeta".into(),
         title_select_file: "Abrir archivo".into(),
@@ -1420,7 +1491,7 @@ fn pick_identity(
     let shown = value
         .and_then(|v| options.iter().find(|(f, _)| *f == v))
         .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| "(elige)".into());
+        .unwrap_or_else(|| tr("(elige)").into());
     egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .show_ui(ui, |ui| {

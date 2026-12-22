@@ -19,6 +19,15 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Interfaz en inglés**: Configuración › Preferencias permite elegir español o inglés; el
+  cambio se aplica al momento, sin reiniciar. El idioma y el tamaño del texto se guardan en
+  `interfaz.conf`, en la carpeta de datos y nunca en el almacén de claves. Los mensajes del
+  núcleo (errores, avisos de revocación, hallazgos del diagnóstico) se traducen en la interfaz
+  mediante `logic::friendly_error` y plantillas; el núcleo y la CLI siguen en español.
+- Traducción sin dependencias nuevas (`i18n.rs`): el texto español es la clave y `i18n/en.rs`
+  la tabla inglesa; una prueba comprueba que no falta ningún texto.
+- Prueba `screens_fit_in_both_languages` (sin GPU): todas las pantallas, en los dos idiomas y a
+  540, 700, 900 y 1200 px, sin elementos fuera de la ventana.
 - **Progreso y cancelación**: barra de progreso al cifrar, descifrar y verificar, y botón
   *Cancelar*; una operación cancelada no deja ningún archivo (núcleo: `Progress`,
   `Error::Cancelled`).

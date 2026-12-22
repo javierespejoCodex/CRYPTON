@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 
+use crate::i18n::{self, tr, tr_dyn, trf};
 use crypton_api::{
     AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptReport, Error,
     Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, Progress, RevocationReason,
@@ -177,38 +178,38 @@ impl Job {
     /// Descripción para la barra de estado.
     pub fn label(&self) -> &'static str {
         match self {
-            Job::Init { .. } => "Creando el almacén de claves…",
-            Job::Restore { .. } => "Restaurando la copia de seguridad…",
-            Job::Unlock { .. } => "Comprobando la credencial…",
-            Job::CreateIdentity { .. } => "Creando la identidad…",
-            Job::ImportContact { .. } => "Importando el contacto…",
-            Job::ImportRevocation { .. } => "Aplicando la revocación…",
-            Job::ExportIdentity { .. } => "Exportando la identidad…",
-            Job::Revoke { .. } => "Revocando la identidad…",
-            Job::RemoveContact { .. } => "Eliminando el contacto…",
-            Job::RevokeContact { .. } => "Revocando el contacto…",
-            Job::AddAccount { .. } => "Creando la cuenta…",
-            Job::RemoveAccount { .. } => "Eliminando la cuenta…",
-            Job::UnblockAccount { .. } => "Desbloqueando la cuenta…",
+            Job::Init { .. } => tr("Creando el almacén de claves…"),
+            Job::Restore { .. } => tr("Restaurando la copia de seguridad…"),
+            Job::Unlock { .. } => tr("Comprobando la credencial…"),
+            Job::CreateIdentity { .. } => tr("Creando la identidad…"),
+            Job::ImportContact { .. } => tr("Importando el contacto…"),
+            Job::ImportRevocation { .. } => tr("Aplicando la revocación…"),
+            Job::ExportIdentity { .. } => tr("Exportando la identidad…"),
+            Job::Revoke { .. } => tr("Revocando la identidad…"),
+            Job::RemoveContact { .. } => tr("Eliminando el contacto…"),
+            Job::RevokeContact { .. } => tr("Revocando el contacto…"),
+            Job::AddAccount { .. } => tr("Creando la cuenta…"),
+            Job::RemoveAccount { .. } => tr("Eliminando la cuenta…"),
+            Job::UnblockAccount { .. } => tr("Desbloqueando la cuenta…"),
             Job::AddAuthority { .. } | Job::RemoveAuthority { .. } => {
-                "Cambiando las autoridades de revocación…"
+                tr("Cambiando las autoridades de revocación…")
             }
-            Job::SetRevocationPolicy { .. } => "Cambiando la política de revocación…",
-            Job::IssueRevocationList { .. } => "Emitiendo la lista de revocación…",
-            Job::ImportRevocationList { .. } => "Aplicando la lista de revocación…",
-            Job::Diagnose { .. } => "Diagnosticando…",
-            Job::Encrypt { .. } => "Cifrando…",
-            Job::EncryptMany { .. } => "Cifrando los archivos…",
-            Job::Decrypt { .. } => "Verificando y descifrando…",
-            Job::Verify { .. } => "Verificando…",
-            Job::Inspect { .. } => "Leyendo metadatos…",
-            Job::CopyFile { .. } => "Copiando el contenedor…",
-            Job::Backup { .. } => "Guardando la copia de seguridad…",
-            Job::ChangeCredential { .. } => "Cambiando la credencial…",
-            Job::SetKeyFile { .. } => "Cambiando el archivo de clave…",
-            Job::Rotate { .. } => "Rotando la identidad…",
-            Job::RevocationCert { .. } => "Emitiendo el certificado de revocación…",
-            Job::VerifyBackup { .. } => "Comprobando la copia de seguridad…",
+            Job::SetRevocationPolicy { .. } => tr("Cambiando la política de revocación…"),
+            Job::IssueRevocationList { .. } => tr("Emitiendo la lista de revocación…"),
+            Job::ImportRevocationList { .. } => tr("Aplicando la lista de revocación…"),
+            Job::Diagnose { .. } => tr("Diagnosticando…"),
+            Job::Encrypt { .. } => tr("Cifrando…"),
+            Job::EncryptMany { .. } => tr("Cifrando los archivos…"),
+            Job::Decrypt { .. } => tr("Verificando y descifrando…"),
+            Job::Verify { .. } => tr("Verificando…"),
+            Job::Inspect { .. } => tr("Leyendo metadatos…"),
+            Job::CopyFile { .. } => tr("Copiando el contenedor…"),
+            Job::Backup { .. } => tr("Guardando la copia de seguridad…"),
+            Job::ChangeCredential { .. } => tr("Cambiando la credencial…"),
+            Job::SetKeyFile { .. } => tr("Cambiando el archivo de clave…"),
+            Job::Rotate { .. } => tr("Rotando la identidad…"),
+            Job::RevocationCert { .. } => tr("Emitiendo el certificado de revocación…"),
+            Job::VerifyBackup { .. } => tr("Comprobando la copia de seguridad…"),
         }
     }
 
@@ -354,7 +355,10 @@ impl Worker {
         let progress = self.progress.clone();
         let crypton = Arc::clone(&self.crypton);
         let tx = self.tx.clone();
+        // Los mensajes del resultado, en el idioma de la interfaz.
+        let lang = i18n::lang();
         std::thread::spawn(move || {
+            i18n::set_lang(lang);
             let was_unlock = job.is_unlock();
             let session_auth = job.uses_session_credential();
             let mut slot = crypton.lock().unwrap_or_else(|p| p.into_inner());
@@ -399,10 +403,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
     {
         let kf = key_file.as_deref().map(KeyFile::read).transpose()?;
         let s = Crypton::verify_backup(&path, account.as_deref(), &credential, kf.as_ref())?;
-        return Ok(Outcome::Message(format!(
-            "Copia válida: perfil {}, {} cuentas, {} identidades ({} activas), {} contactos; todas las claves se pueden desellar.",
-            s.profile, s.accounts, s.identities, s.active_identities, s.contacts
-        )));
+        return Ok(Outcome::Message(trf("Copia válida: perfil {}, {} cuentas, {} identidades ({} activas), {} contactos; todas las claves se pueden desellar.", &[&s.profile, &s.accounts, &s.identities, &s.active_identities, &s.contacts])));
     }
     if let Job::Init {
         home,
@@ -453,13 +454,15 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             ));
             std::fs::write(&doc, &r.document_json)?;
             std::fs::write(&rev, &r.revocation_json)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Identidad «{}» sustituida por «{}» ({}). Envía a tus contactos {} y {}.",
-                r.old.name,
-                r.new.name,
-                r.new.fingerprint.display_short(),
-                doc.display(),
-                rev.display()
+                &[
+                    &r.old.name,
+                    &r.new.name,
+                    &r.new.fingerprint.display_short(),
+                    &doc.display(),
+                    &rev.display(),
+                ],
             )))
         }
         Job::RevocationCert {
@@ -473,10 +476,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 RevocationReason::Compromised,
             )?;
             std::fs::write(&path, cert)?;
-            Ok(Outcome::Message(format!(
-                "Certificado de revocación guardado en {}. La identidad sigue activa; guarda el archivo fuera de este equipo.",
-                path.display()
-            )))
+            Ok(Outcome::Message(trf("Certificado de revocación guardado en {}. La identidad sigue activa; guarda el archivo fuera de este equipo.", &[&path.display()])))
         }
         Job::Unlock {
             account,
@@ -505,33 +505,32 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         },
         Job::CreateIdentity { credential, name } => {
             let id = c.create_identity(&credential, &name)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Identidad «{}» creada. Huella: {}",
-                id.name, id.fingerprint
+                &[&id.name, &id.fingerprint],
             )))
         }
         Job::ImportContact { credential, path } => {
             let id = c.import_contact(&credential, &std::fs::read_to_string(&path)?)?;
-            Ok(Outcome::Message(format!(
-                "Contacto «{}» importado. Huella: {} — compruébala con su titular por un canal independiente antes de cifrarle datos.",
-                id.name, id.fingerprint
-            )))
+            Ok(Outcome::Message(trf("Contacto «{}» importado. Huella: {} — compruébala con su titular por un canal independiente antes de cifrarle datos.", &[&id.name, &id.fingerprint])))
         }
         Job::ImportRevocation { path } => {
             let id = c.import_revocation(&std::fs::read_to_string(&path)?)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Revocación aplicada: «{}» ({}) → {}",
-                id.name,
-                id.fingerprint.display_short(),
-                id.trust
+                &[
+                    &id.name,
+                    &id.fingerprint.display_short(),
+                    &i18n::trust(&id.trust),
+                ],
             )))
         }
         Job::ExportIdentity { fingerprint, path } => {
             let doc = c.export_identity(&fingerprint.to_hex())?;
             std::fs::write(&path, doc)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Documento público guardado en {}",
-                path.display()
+                &[&path.display()],
             )))
         }
         Job::Revoke {
@@ -542,9 +541,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         } => {
             let record = c.revoke_identity(&credential, &fingerprint.to_hex(), reason)?;
             std::fs::write(&path, record)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Identidad revocada. Distribuye {} a tus contactos para que la apliquen.",
-                path.display()
+                &[&path.display()],
             )))
         }
         Job::RemoveContact {
@@ -552,9 +551,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             fingerprint,
         } => {
             let id = c.remove_contact(&credential, &fingerprint.to_hex())?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Contacto «{}» eliminado.",
-                id.name
+                &[&id.name],
             )))
         }
         Job::RevokeContact {
@@ -563,10 +562,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             reason,
         } => {
             let id = c.revoke_contact(&credential, &fingerprint.to_hex(), reason)?;
-            Ok(Outcome::Message(format!(
-                "Contacto «{}» revocado ({}). Emite una lista de revocación para que otras instalaciones lo apliquen.",
-                id.name, id.trust
-            )))
+            Ok(Outcome::Message(trf("Contacto «{}» revocado ({}). Emite una lista de revocación para que otras instalaciones lo apliquen.", &[&id.name, &i18n::trust(&id.trust)])))
         }
         Job::AddAccount {
             credential,
@@ -575,20 +571,20 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             new,
         } => {
             let a = c.add_account(&credential, &name, role, &new)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Cuenta «{}» creada ({}).",
-                a.name, a.role
+                &[&a.name, &i18n::role(a.role)],
             )))
         }
         Job::RemoveAccount { credential, name } => {
             let a = c.remove_account(&credential, &name)?;
-            Ok(Outcome::Message(format!("Cuenta «{}» eliminada.", a.name)))
+            Ok(Outcome::Message(trf("Cuenta «{}» eliminada.", &[&a.name])))
         }
         Job::UnblockAccount { credential, name } => {
             let a = c.unblock_account(&credential, &name)?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Cuenta «{}» desbloqueada.",
-                a.name
+                &[&a.name],
             )))
         }
         Job::AddAuthority {
@@ -596,9 +592,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             fingerprint,
         } => {
             let id = c.add_revocation_authority(&credential, &fingerprint.to_hex())?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "«{}» es ahora autoridad de revocación. Aplica sus listas con «Aplicar lista…».",
-                id.name
+                &[&id.name],
             )))
         }
         Job::RemoveAuthority {
@@ -606,9 +602,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             fingerprint,
         } => {
             let fp = c.remove_revocation_authority(&credential, &fingerprint.to_hex())?;
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "{} ya no es autoridad de revocación.",
-                fp.display_short()
+                &[&fp.display_short()],
             )))
         }
         Job::SetRevocationPolicy {
@@ -618,7 +614,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         } => {
             c.set_revocation_policy(&credential, max_age_days, on_stale)?;
             Ok(Outcome::Message(
-                "Política de revocación actualizada.".into(),
+                tr("Política de revocación actualizada.").into(),
             ))
         }
         Job::IssueRevocationList {
@@ -628,23 +624,22 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         } => {
             let list = c.issue_revocation_list(&credential, &issuer.to_hex())?;
             std::fs::write(&path, list)?;
-            Ok(Outcome::Message(format!(
-                "Lista de revocación guardada en {}. Distribúyela a las instalaciones que confían en esta autoridad.",
-                path.display()
-            )))
+            Ok(Outcome::Message(trf("Lista de revocación guardada en {}. Distribúyela a las instalaciones que confían en esta autoridad.", &[&path.display()])))
         }
         Job::ImportRevocationList { path } => {
             let r = c.import_revocation_list(&std::fs::read_to_string(&path)?)?;
             let revoked: Vec<String> = r.newly_revoked.iter().map(|i| i.name.clone()).collect();
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Lista n.º {} de «{}» aplicada. {}",
-                r.sequence,
-                r.issuer.name,
-                if revoked.is_empty() {
-                    "Ninguna identidad conocida cambia de estado.".to_owned()
-                } else {
-                    format!("Revocadas: {}.", revoked.join(", "))
-                }
+                &[
+                    &r.sequence,
+                    &r.issuer.name,
+                    &if revoked.is_empty() {
+                        tr("Ninguna identidad conocida cambia de estado.").to_owned()
+                    } else {
+                        trf("Revocadas: {}.", &[&revoked.join(", ")])
+                    },
+                ],
             )))
         }
         Job::Diagnose { credential } => c.diagnose(&credential).map(Outcome::Diagnosed),
@@ -696,7 +691,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                     // Si falla el primero (credencial, rol…), es un error normal.
                     Err(e) if batch.reports.is_empty() => return Err(e),
                     Err(e) => {
-                        batch.failed = Some((input.clone(), e.to_string()));
+                        batch.failed = Some((input.clone(), tr_dyn(&e.to_string())));
                         batch.pending = n - k - 1;
                         break;
                     }
@@ -732,17 +727,14 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 let _ = std::fs::remove_file(&to);
                 return Err(e.into());
             }
-            Ok(Outcome::Message(format!(
+            Ok(Outcome::Message(trf(
                 "Contenedor copiado a {}. Su contenido no se ha modificado.",
-                to.display()
+                &[&to.display()],
             )))
         }
         Job::Backup { credential, output } => {
             let p = c.backup(&credential, &output, true)?;
-            Ok(Outcome::Message(format!(
-                "Copia de seguridad guardada en {}. Las claves siguen protegidas por tu credencial.",
-                p.display()
-            )))
+            Ok(Outcome::Message(trf("Copia de seguridad guardada en {}. Las claves siguen protegidas por tu credencial.", &[&p.display()])))
         }
     }
 }

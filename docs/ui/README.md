@@ -55,6 +55,11 @@ lateral se pliega a iconos, la cabecera omite los textos accesorios y el conteni
 en lugar de recortarse. El tamaño del texto se puede ampliar en
 Configuración (100 %, 115 %, 130 %).
 
+Idioma: español (por defecto) o inglés, a elegir en Configuración › Preferencias; el cambio
+se aplica al momento, sin reiniciar. El idioma y el tamaño del texto se guardan en
+`interfaz.conf`, en la carpeta de datos y fuera del almacén de claves (no son secretos y se
+leen antes de iniciar sesión).
+
 La ruta del almacén solo se muestra en Configuración › Acerca de; la pantalla de acceso
 muestra la cuenta con la que se entra (la cuenta, p. ej. `admin`, no es el nombre de la
 identidad).
@@ -127,7 +132,7 @@ plataforma); *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones
 controlada*: reparar el software del medio desde su copia firmada (verifica la firma antes,
 con confirmación), aplicar listas de revocación, ir a copias de seguridad.
 
-**Configuración.** Preferencias (tamaño del texto, perfil, almacén, bloqueo, atajos);
+**Configuración.** Preferencias (idioma, tamaño del texto, perfil, almacén, bloqueo, atajos);
 credencial; archivo de clave (segundo factor); para el administrador: copias de seguridad
 (guardar y comprobar), cuentas y roles, revocación (antigüedad, acción, autoridades, emitir
 lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
@@ -219,7 +224,7 @@ porque no dependen del estado de la aplicación.
 | Arrastrar archivos, atajos, tamaño de texto | Actual |
 | Cancelar una operación a mitad | Actual: cifrar, descifrar y verificar, con barra de progreso |
 | Cifrar varios archivos o una carpeta | Actual: un contenedor por archivo |
-| Interfaz en inglés | Futuro: toda la interfaz está en español |
+| Interfaz en inglés | Actual: español o inglés, a elegir en Configuración; se aplica sin reiniciar |
 | Restaurar copia desde la interfaz | Actual: pantalla de primer uso, «Restaurar una copia» |
 | Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
 | Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
@@ -232,6 +237,8 @@ porque no dependen del estado de la aplicación.
 crypton-desktop
  ├─ theme.rs     identidad visual y componentes (sin estado)
  ├─ logic.rs     reglas de presentación comprobables (secciones por rol, mensajes, avisos)
+ ├─ i18n.rs      idioma: tr / trf / tr_dyn; i18n/en.rs, tabla «español → inglés»
+ ├─ prefs.rs     preferencias de la interfaz (interfaz.conf, fuera del almacén)
  ├─ app.rs       estado, armazón, teclado, arrastrar, despacho de resultados
  ├─ app/*.rs     una sección por archivo
  └─ worker.rs    hilo que llama a crypton-api (Job → Outcome)
@@ -244,11 +251,23 @@ crypton-desktop
 La interfaz no contiene criptografía ni toca claves: recoge datos, lanza trabajos al hilo y
 muestra resultados (RF-19).
 
+**Traducción.** El texto español es la clave: el código usa `tr("Cifrar")` para un texto fijo
+y `trf("{} archivos cifrados.", &[&n])` para uno con valores (`{}` en orden, `{0}`, `{1}`… si
+la traducción cambia el orden). Los mensajes del núcleo (errores, avisos, hallazgos) siguen
+en español en `crypton-api`; la interfaz los traduce con `tr_dyn`, que reconoce también las
+plantillas con valores (p. ej. «contenedor malformado: {}»), y `logic::friendly_error`. Un
+texto sin traducción se muestra en español. El idioma es propio de cada hilo: el trabajador
+recibe el de la interfaz con cada operación. La prueba
+`i18n::tests::every_text_has_an_english_translation` falla si algún `tr`/`trf` del código no
+tiene traducción o no tiene los mismos huecos.
+
 ## 14. Revisión visual
 
 `apps/crypton-desktop/src/app/snapshots.rs` crea un almacén temporal (identidades y contactos
-con nombres largos y un contenedor) y guarda capturas de todas las pantallas a 540, 700, 900 y
-1200 px de ancho:
+con nombres largos y un contenedor) y recorre todas las pantallas, en español y en inglés, a
+540, 700, 900 y 1200 px de ancho. `screens_fit_in_both_languages` (sin GPU, en el CI)
+comprueba con el árbol de accesibilidad que ningún elemento pasa del borde derecho; la prueba
+`snapshots` guarda además las capturas (`es-…png`, `en-…png`):
 
 ```
 CRYPTON_SNAPSHOT_DIR=<carpeta> cargo test -p crypton-desktop snapshots -- --ignored

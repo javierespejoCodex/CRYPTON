@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crypton_api::{ContainerInfo, Error, Fingerprint, IdentitySummary, InspectReport, Role};
 
+use crate::i18n::{tr, tr_dyn, trf};
+
 /// Bloqueo automático por inactividad (CU-08, evento `after(T_inactividad)`).
 pub const INACTIVITY_TIMEOUT_SECS: u64 = 5 * 60;
 
@@ -80,18 +82,20 @@ pub fn check_recipients(all: &[IdentitySummary], selected: &[Fingerprint]) -> Re
         .filter(|i| selected.contains(&i.fingerprint))
         .collect();
     if chosen.is_empty() {
-        c.errors.push("Selecciona al menos un destinatario.".into());
+        c.errors
+            .push(tr("Selecciona al menos un destinatario.").into());
         return c;
     }
     for i in chosen.iter().filter(|i| !i.trust.is_active()) {
-        c.errors.push(format!(
+        c.errors.push(trf(
             "«{}» está revocada y no puede recibir contenedores.",
-            i.name
+            &[&i.name],
         ));
     }
     if !chosen.iter().any(|i| i.local) {
         c.warnings.push(
-            "No te incluyes como destinatario: no podrás abrir este contenedor tú mismo.".into(),
+            tr("No te incluyes como destinatario: no podrás abrir este contenedor tú mismo.")
+                .into(),
         );
     }
     // Nombres repetidos entre los elegidos: fácil confundir identidades.
@@ -100,9 +104,9 @@ pub fn check_recipients(all: &[IdentitySummary], selected: &[Fingerprint]) -> Re
             .iter()
             .any(|o| o.name.eq_ignore_ascii_case(&i.name))
         {
-            c.warnings.push(format!(
+            c.warnings.push(trf(
                 "Hay varias identidades llamadas «{}»: comprueba las huellas.",
-                i.name
+                &[&i.name],
             ));
         }
     }
@@ -136,13 +140,13 @@ impl Section {
 
     pub fn label(self) -> &'static str {
         match self {
-            Section::Home => "Inicio",
-            Section::Encrypt => "Cifrar",
-            Section::Decrypt => "Descifrar",
-            Section::Containers => "Contenedores",
-            Section::Identities => "Identidades",
-            Section::Guardian => "Guardian",
-            Section::Settings => "Configuración",
+            Section::Home => tr("Inicio"),
+            Section::Encrypt => tr("Cifrar"),
+            Section::Decrypt => tr("Descifrar"),
+            Section::Containers => tr("Contenedores"),
+            Section::Identities => tr("Identidades"),
+            Section::Guardian => tr("Guardian"),
+            Section::Settings => tr("Configuración"),
         }
     }
 
@@ -202,42 +206,46 @@ pub enum Op {
 
 /// Mensaje breve y orientado a la acción (especificación § 11). Nunca incluye
 /// secretos: parte de los mensajes tipados del núcleo, que ya no los llevan.
+///
+/// Los mensajes del núcleo están en español; aquí se traducen al idioma de
+/// la interfaz, también los detalles que llevan dentro (motivos, roles…).
 pub fn friendly_error(op: Op, e: &Error) -> String {
     let base = match e {
-        Error::AuthenticationFailed => "Credencial incorrecta.".to_owned(),
-        Error::Locked { retry_after_secs } => format!(
-            "Acceso bloqueado temporalmente por intentos fallidos. Espera {retry_after_secs} s."
-        ),
-        Error::SessionLocked => "Sesión bloqueada. Vuelve a autenticarte.".to_owned(),
+        Error::AuthenticationFailed => tr("Credencial incorrecta.").to_owned(),
+        Error::Locked { retry_after_secs } => trf("Acceso bloqueado temporalmente por intentos fallidos. Espera {} s.", &[&retry_after_secs]),
+        Error::SessionLocked => tr("Sesión bloqueada. Vuelve a autenticarte.").to_owned(),
         Error::NotRecipient => {
-            "Ninguna identidad propia activa puede abrir este contenedor.".to_owned()
+            tr("Ninguna identidad propia activa puede abrir este contenedor.").to_owned()
         }
         Error::IntegrityFailure | Error::Malformed(_) => {
-            "No se ha podido verificar la integridad del contenedor: está alterado, truncado o dañado."
+            tr("No se ha podido verificar la integridad del contenedor: está alterado, truncado o dañado.")
                 .to_owned()
         }
         Error::UnsupportedVersion { major, minor } => {
-            format!("La versión del contenedor (CRP {major}.{minor}) no es compatible.")
+            trf("La versión del contenedor (CRP {}.{}) no es compatible.", &[&major, &minor])
         }
         Error::UnsupportedSuite(_) => {
-            "El contenedor usa un algoritmo que esta versión no admite.".to_owned()
+            tr("El contenedor usa un algoritmo que esta versión no admite.").to_owned()
         }
-        Error::UntrustedSignature(why) => format!("Autoría no garantizada: {why}."),
+        Error::UntrustedSignature(why) => trf("Autoría no garantizada: {}.", &[&tr_dyn(why)]),
         Error::Forbidden {
             account,
             role,
             operation,
-        } => format!("Operación no autorizada: la cuenta «{account}» ({role}) no puede {operation}."),
+        } => trf("Operación no autorizada: la cuenta «{}» ({}) no puede {}.", &[account, &tr_dyn(role), &tr_dyn(operation)]),
         Error::StaleRevocationList(why) => {
-            format!("La información de revocación está obsoleta: {why}.")
+            trf(
+                "La información de revocación está obsoleta: {}.",
+                &[&tr_dyn(why)],
+            )
         }
-        Error::IdentityRevoked(who) => format!("La identidad {who} está revocada."),
-        Error::Cancelled => "Operación cancelada: no se ha guardado nada.".to_owned(),
+        Error::IdentityRevoked(who) => trf("La identidad {} está revocada.", &[&who]),
+        Error::Cancelled => tr("Operación cancelada: no se ha guardado nada.").to_owned(),
         Error::OutputExists(_) => {
-            "El archivo de destino ya existe. Marca «Sobrescribir» o elige otro nombre.".to_owned()
+            tr("El archivo de destino ya existe. Marca «Sobrescribir» o elige otro nombre.").to_owned()
         }
         other => {
-            let mut s = other.to_string();
+            let mut s = tr_dyn(&other.to_string());
             if let Some(first) = s.get(..1) {
                 let up = first.to_uppercase();
                 s.replace_range(..1, &up);
@@ -249,10 +257,11 @@ pub fn friendly_error(op: Op, e: &Error) -> String {
         }
     };
     match op {
-        Op::Encrypt => format!(
-            "{base} El archivo original no se ha modificado y no se ha escrito ningún contenedor."
+        Op::Encrypt => trf(
+            "{} El archivo original no se ha modificado y no se ha escrito ningún contenedor.",
+            &[&base],
         ),
-        Op::Decrypt => format!("{base} No se ha escrito ningún archivo en claro."),
+        Op::Decrypt => trf("{} No se ha escrito ningún archivo en claro.", &[&base]),
         Op::Verify | Op::Other => base,
     }
 }
@@ -264,9 +273,9 @@ pub fn crp_version_text(info: &ContainerInfo) -> String {
         info.version.0,
         info.version.1,
         if info.signed {
-            "con firma"
+            tr("con firma")
         } else {
-            "sin firma"
+            tr("sin firma")
         }
     )
 }
@@ -274,9 +283,9 @@ pub fn crp_version_text(info: &ContainerInfo) -> String {
 /// Versión de formato que tendrá un contenedor nuevo.
 pub fn crp_output_version(signed: bool) -> &'static str {
     if signed {
-        "CRP 0.2 (con firma del remitente)"
+        tr("CRP 0.2 (con firma del remitente)")
     } else {
-        "CRP 0.1 (sin firma)"
+        tr("CRP 0.1 (sin firma)")
     }
 }
 
@@ -458,6 +467,41 @@ mod tests {
         assert_eq!(m, "La versión del contenedor (CRP 9.1) no es compatible.");
         let m = friendly_error(Op::Other, &Error::Policy("algo pasó".into()));
         assert!(m.starts_with('O') && m.ends_with('.'), "{m}");
+    }
+
+    /// En inglés también se traducen los detalles del núcleo.
+    #[test]
+    fn error_messages_in_english() {
+        use crate::i18n::{set_lang, Lang};
+        set_lang(Lang::En);
+        let m = friendly_error(Op::Decrypt, &Error::IntegrityFailure);
+        assert_eq!(
+            m,
+            "The container's integrity could not be verified: it is tampered with, truncated or damaged. No plaintext file has been written."
+        );
+        let m = friendly_error(
+            Op::Other,
+            &Error::Forbidden {
+                account: "lector".into(),
+                role: "usuario".into(),
+                operation: "ejecutar el diagnóstico".into(),
+            },
+        );
+        assert_eq!(
+            m,
+            "Operation not authorized: the account “lector” (user) cannot run diagnostics."
+        );
+        let m = friendly_error(
+            Op::Other,
+            &Error::Policy("la cuenta «ana» exige su archivo de clave (segundo factor)".into()),
+        );
+        assert_eq!(
+            m,
+            "Operation outside policy: the account “ana” requires its key file (second factor)."
+        );
+        let m = friendly_error(Op::Other, &Error::Policy("algo pasó".into()));
+        assert_eq!(m, "Operation outside policy: algo pasó.");
+        set_lang(Lang::Es);
     }
 
     #[test]
