@@ -14,12 +14,12 @@ decisión o revisión) · **No iniciado**.
 | 1 | Núcleo criptográfico independiente de la interfaz y del SO | **Cumplido** | `crypton-core` sin interfaz; módulos por capas (ADR-0001, 0002); la CLI y el escritorio solo usan `crypton-api`; compila y pasa pruebas en Windows x86-64, Linux x86-64 y Linux ARM64 (Windows ARM64 compila) | — |
 | 2 | Proteger archivos y contenedores con autenticación e integridad verificables | **Cumplido** (formato experimental) | Formato CRP 0.1 y 0.2: AEAD por bloques, cabecera autenticada, firma del remitente (ADR-0012); vectores, pruebas negativas y *fuzzing* | Fijar el formato definitivo (D-04) y las bibliotecas (D-01) |
 | 3 | Identidades, autorización y ciclo de vida de claves | **Parcial** | Identidades, roles usuario/administrador/operador (ADR-0013), revocación y listas firmadas (ST-14), rotación, certificados y copias selladas (ADR-0011) | Revisión de identidad y autenticación por otra persona (puerta G2); alternativa B de D-03 |
-| 4 | Ejecución portable y operaciones esenciales sin Internet | **Cumplido** (etapa 2) | Medio portable con manifiesto firmado, anti-*rollback*, actualización y reparación; nada usa la red; el CI arma y verifica el medio en tres plataformas | Repetir la medición de rastros como administrador, en Linux y con un USB real (en Windows: ningún dato de la sesión fuera del medio; el sistema registra la ejecución) |
+| 4 | Ejecución portable y operaciones esenciales sin Internet | **Cumplido** (etapa 2) | Medio portable con manifiesto firmado, anti-*rollback*, actualización y reparación; nada usa la red; el CI arma y verifica el medio en tres plataformas | Medir los rastros con un USB real, y los de la aplicación de escritorio en un Linux con GPU (en Windows: ningún dato de la sesión fuera del medio; el sistema registra la ejecución) |
 | 5 | Comunicaciones directas seguras entre identidades | **No iniciado** | — (etapa 3) | Empieza tras la puerta G2 → 3; antes, estudio de HPKE y MLS (D-05) |
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Parcial** (adelantado) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Asistente de IA aislado, monitor y políticas (etapa 4) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
-| 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 14 ADR, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003–0006); mediciones de Linux y ARM64 en el repositorio |
-| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 142 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
+| 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 15 ADR, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003–0006) |
+| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 158 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
 
 ## 2. Etapas del plan maestro
 
@@ -79,7 +79,7 @@ Trabajo técnico en curso:
 6. Medición de rastros (R13): hecha en Windows (equipo real) y en el CI en Linux x86-64, Linux
    ARM64 y Windows como administrador ([informe](../measurements/2026-12-22-rastros-ci.md)): ningún
    dato de la sesión fuera del medio; Windows registra la ejecución (D3DSCache, BAM). Falta: la
-   aplicación de escritorio en un Linux con GPU (sin GPU se cierra al arrancar) y una memoria USB
+   aplicación de escritorio en un Linux con GPU (sin GPU avisa y sale con el código 3) y una memoria USB
    real.
-7. Interfaz en inglés: pendiente; es un trabajo propio (unos 620 textos de la interfaz y los
-   mensajes de error del núcleo).
+7. Interfaz en inglés: **hecha** (Configuración › Preferencias). El núcleo, la CLI y el aviso de
+   arranque sin GPU siguen en español.

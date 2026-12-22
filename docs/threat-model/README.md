@@ -107,6 +107,6 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   forense en Windows ([informe](../measurements/2026-12-22-rastros-windows.md)): ningún dato de
   la sesión fuera del medio; Windows sí registra la ejecución y la ruta del medio. Tratamiento
   parcial por diseño, como prevé la memoria: se informa al usuario del límite.
-* **Pendiente:** repetir la medición de rastros como administrador (Prefetch, BAM, Amcache), en
-  Linux y con una memoria USB real. El empaquetado del medio para Windows x86-64, Linux x86-64 y
+* **Pendiente:** medir Prefetch y Amcache, la aplicación de escritorio en un Linux con GPU y una
+  memoria USB real (BAM y la CLI en Linux ya están [medidos](../measurements/2026-12-22-rastros-ci.md)). El empaquetado del medio para Windows x86-64, Linux x86-64 y
   Linux ARM64 ya se arma, firma y verifica en el CI.

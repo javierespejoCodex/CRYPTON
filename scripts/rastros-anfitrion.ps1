@@ -68,17 +68,41 @@ function Hide-Profile([string]$text) {
 
 Write-Host 'Estado previo del registro…'
 $regBefore = Get-RegistryHits
+# Cada lectura devuelve los nombres encontrados o el motivo por el que no se pudo
+# medir: una lista vacía es un cero medido, no una falta de permisos.
+$needsAdmin = 'no medible: hace falta ejecutar como administrador'
+function New-Reading($names, [string]$reason) {
+    [pscustomobject]@{ Names = @($names | Where-Object { $_ }); Reason = $reason }
+}
+function Format-Reading($before, $after) {
+    if ($after.Reason) { return $after.Reason }
+    $prev = if ($before.Reason) { $before.Reason } else { $before.Names.Count }
+    "$($after.Names.Count) (antes: $prev)"
+}
 function Get-Prefetch {
+    $dir = 'C:\Windows\Prefetch'
+    if (-not [IO.Directory]::Exists($dir)) { return New-Reading @() 'no medible: la carpeta no existe en este sistema' }
+    # Get-ChildItem -Filter calla el acceso denegado y devuelve vacío; .NET no.
     try {
-        @(Get-ChildItem 'C:\Windows\Prefetch' -Filter 'CRYPTON*.pf' -ErrorAction Stop)
-    } catch { $null }
+        New-Reading @([IO.Directory]::GetFiles($dir, 'CRYPTON*.pf') | ForEach-Object { [IO.Path]::GetFileName($_) }) ''
+    } catch [UnauthorizedAccessException] {
+        New-Reading @() $needsAdmin
+    } catch {
+        New-Reading @() "no medible: $($_.Exception.Message)"
+    }
 }
 function Get-Bam {
     $sid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
     try {
         $k = Get-Item "HKLM:\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\$sid" -ErrorAction Stop
-        @($k.Property | Where-Object { $_ -match '(?i)crypton' })
-    } catch { $null }
+        New-Reading @($k.Property | Where-Object { $_ -match '(?i)crypton' }) ''
+    } catch [Security.SecurityException], [UnauthorizedAccessException] {
+        New-Reading @() $needsAdmin
+    } catch [Management.Automation.ItemNotFoundException] {
+        New-Reading @() 'no medible: este sistema no tiene registro BAM para el usuario'
+    } catch {
+        New-Reading @() "no medible: $($_.Exception.Message)"
+    }
 }
 $prefetchBefore = Get-Prefetch
 $bamBefore = Get-Bam
@@ -176,8 +200,8 @@ $lines = @(
     "| Archivos con «crypton» en la ruta, fuera del medio | $($byName.Count) |",
     "| Archivos fuera del medio con el contenido en claro, su nombre, la credencial o la ruta del medio | $($byContent.Count) |",
     "| Claves nuevas de HKCU que mencionan CRYPTON | $($regNew.Count) |",
-    "| Prefetch (C:\Windows\Prefetch\CRYPTON*.pf) | $(if ($null -ne $prefetchAfter) { "$($prefetchAfter.Count) (antes: $(@($prefetchBefore).Count))" } else { 'no medible: hace falta ejecutar como administrador' }) |",
-    "| BAM (registro de programas ejecutados) que nombra CRYPTON | $(if ($null -ne $bamAfter) { "$($bamAfter.Count) (antes: $(@($bamBefore).Count))" } else { 'no medible: hace falta ejecutar como administrador' }) |",
+    "| Prefetch (C:\Windows\Prefetch\CRYPTON*.pf) | $(Format-Reading $prefetchBefore $prefetchAfter) |",
+    "| BAM (registro de programas ejecutados) que nombra CRYPTON | $(Format-Reading $bamBefore $bamAfter) |",
     "| Elementos recientes y Jump Lists que nombran CRYPTON o el archivo | $($recentHits.Count) |",
     "| Volcados o informes de error de CRYPTON | $($wer.Count) |",
     "| Otros archivos del perfil modificados durante la sesión (otros programas; no se listan) | $($changed.Count - $byName.Count) |",
@@ -204,9 +228,9 @@ if ($regNew.Count) {
     $lines += $regNew | ForEach-Object { "* ``$_``" }
     $lines += ''
 }
-if (@($prefetchAfter).Count) {
+if ($prefetchAfter.Names.Count) {
     $lines += '## Prefetch', ''
-    $lines += $prefetchAfter | ForEach-Object { "* ``$($_.Name)``" }
+    $lines += $prefetchAfter.Names | ForEach-Object { "* ``$_``" }
     $lines += ''
 }
 $lines | Set-Content -Path $Report -Encoding utf8

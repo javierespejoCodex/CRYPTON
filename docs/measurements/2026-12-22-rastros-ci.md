@@ -26,10 +26,11 @@ verificación del medio, y 8 s de la aplicación de escritorio.
   ruta del medio, al usar la aplicación de escritorio; y **BAM**, que registra la ruta del
   programa y la hora de la última ejecución. BAM se mide por fin como administrador y confirma
   lo que se suponía en la primera medición.
-* **Prefetch** no se pudo medir ni siquiera como administrador. La causa no está comprobada:
-  lo más probable es que Windows Server no tenga Prefetch activo o que la carpeta no exista. El
-  informe dice «hace falta administrador» porque el script no distingue ese caso (pendiente de
-  corregir). En Windows 11 de escritorio sigue siendo previsible que se cree una entrada.
+* **Prefetch** no se pudo medir ni siquiera como administrador. El
+  «hace falta administrador» de ese informe no es fiable: el script confundía «cero entradas» con
+  «sin permiso». Ya está corregido y distingue sin permiso, carpeta inexistente y cero entradas;
+  el dato de Windows Server queda pendiente de la siguiente ejecución del CI. En Windows 11 de
+  escritorio sigue siendo previsible que se cree una entrada.
 * **Linux, CLI:** sin rastros.
 
 ## Limitación: aplicación de escritorio en Linux

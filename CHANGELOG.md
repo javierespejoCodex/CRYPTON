@@ -3,6 +3,10 @@
 ## [Sin publicar]
 
 ### Corregido
+- Medición de rastros en Windows: el informe ya no confunde «cero entradas» de Prefetch o BAM con
+  «hace falta administrador».
+- Escritorio: si la ventana no se puede abrir (equipo sin GPU), un mensaje explica la causa y
+  propone la CLI; sale con el código 3.
 - Comprobar una copia con una credencial equivocada ya no bloquea la sesión como «error seguro»:
   solo un fallo de la credencial de la sesión la invalida.
 - Interfaz: ningún botón ni texto se sale de su panel. Las filas «etiqueta: valor» y las listas
