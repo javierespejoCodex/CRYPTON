@@ -23,3 +23,15 @@ construcción se inspira en STREAM/age pero su combinación concreta requiere re
 
 ## Verificación
 KAT RFC 8439; pruebas ST-06…ST-09 en `crates/crypton-format/tests/tamper.rs`.
+
+## Decisión del autor sobre el tamaño de bloque (2026-12-22)
+D-10 **no se cierra.** Se mantienen como provisionales **64 KiB** (desktop, portable) y
+**16 KiB** (minimal).
+
+Pendiente de aclarar: el **mínimo de 4 KiB**. Hoy el lector acepta bloques desde 1 KiB
+(`MIN_BLOCK_SIZE`). El escritor usa 64 o 16 KiB según el perfil, salvo el perfil `embedded`
+(previsto para el hardware de las etapas 6–7), que usa **4 KiB** por la memoria de un MCU. En
+un PC, 4 KiB rinde claramente peor. Hay que decidir si 4 KiB pasa a ser el mínimo del
+**formato** (un lector 1.0 rechazaría bloques menores) o solo una **recomendación** del
+escritor, teniendo en cuenta el perfil `embedded`. También faltan las mediciones de Linux y
+ARM64.

@@ -1,5 +1,5 @@
 # ADR-0004: Selección de bibliotecas criptográficas
-Estado: propuesta (D-01 abierta)
+Estado: propuesta; D-01 cerrada parcialmente (se mantiene la elección; falta el inventario de auditorías)
 Fecha: 2026-12-21
 
 ## Contexto
@@ -18,3 +18,14 @@ Revisar auditorías publicadas de cada crate y versión, política de mantenimie
 
 ## Verificación
 KAT por primitiva en `crates/crypton-crypto/tests/known_answers.rs`; `cargo deny check`.
+
+## Decisión del autor (2026-12-22)
+**Se mantienen RustCrypto y dalek**, sujeto a un **inventario de auditorías y versiones**. D-01
+queda **cerrada parcialmente**: la elección se mantiene y no se buscan alternativas, pero el ADR
+no pasa a «aceptada» hasta completar el inventario.
+
+Para pasar a «aceptada»:
+1. Tabla por crate: versión fijada en `Cargo.lock`, auditorías publicadas (quién, cuándo, qué
+   versión), avisos de seguridad conocidos (RustSec) y estado de mantenimiento.
+2. Revisión del comportamiento ante errores de cada primitiva usada.
+3. Nota sobre soporte `no_std` para las etapas de hardware.

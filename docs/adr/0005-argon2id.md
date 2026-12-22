@@ -1,5 +1,5 @@
 # ADR-0005: Derivación desde credencial (Argon2id) y parámetros
-Estado: propuesta (D-09 abierta)
+Estado: propuesta (D-09 abierta: valores provisionales, faltan mediciones)
 Fecha: 2026-12-21
 
 ## Decisión provisional
@@ -17,3 +17,12 @@ almacén manipulado provoque una denegación de servicio.
 ## Pendiente
 Calibrar con mediciones reales en x86-64, ARM64 y MCU (objetivo de latencia aceptable para el
 usuario); definir el procedimiento de cambio de parámetros y de credencial.
+
+## Decisión del autor (2026-12-22)
+D-09 **no se cierra: faltan mediciones.** Valores provisionales:
+
+* **64 MiB / 3 iteraciones** (desktop, portable): candidato principal.
+* **19 MiB / 2 iteraciones** (minimal): mínimo provisional.
+
+Para cerrar D-09: mediciones en Linux x86-64 y ARM64 (el CI las publica en el resumen de cada
+ejecución) y en un equipo modesto; criterio de latencia aceptable para el usuario.

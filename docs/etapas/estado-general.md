@@ -1,6 +1,6 @@
 # Estado general del proyecto frente a la memoria técnica
 
-Fecha: 2026-12-22. Versión entregable: **1.0.0**. Referencia: memoria técnica
+Fecha: 2026-12-22 (actualizado con las decisiones del autor). Versión entregable: **1.0.0**. Referencia: memoria técnica
 BITCRAFT-CRYPTON-MT-001 v2.0 (cap. 1 «Objetivos generales», cap. 14 «Plan maestro», cap. 15
 «Criterios de aceptación» y cap. 17 «Qué se considera éxito de la fase inicial»).
 
@@ -26,8 +26,8 @@ decisión o revisión) · **No iniciado**.
 | Etapa | Producto | Estado |
 |---|---|---|
 | 0 | Investigación | **Cumplida.** ADR iniciales, especificaciones y modelo de amenazas |
-| 1 | CRYPTON Software | **Implementada; cierre formal pendiente.** Cumple los 7 criterios de aceptación mínimos (§ 3). Para cerrarla, la memoria pide además ADR aceptados para D-01, D-04 y D-08: D-08 está cerrada (ADR-0011), pero **D-01 (ADR-0004) y D-04 (ADR-0006) siguen en «propuesta»** |
-| 2 | CRYPTON USB Portable | **Implementada y probada; puerta G2 → 3 sin cruzar** ([etapa-2.md](etapa-2.md)) |
+| 1 | CRYPTON Software | **Implementada; cierre formal pendiente.** Cumple los 7 criterios de aceptación mínimos (§ 3). Para cerrarla, la memoria pide además ADR aceptados para D-01, D-04 y D-08: D-08 está cerrada (ADR-0011); **D-01 está cerrada parcialmente** (falta el inventario de auditorías) y **D-04 sigue abierta** por decisión del autor |
+| 2 | CRYPTON USB Portable | **Implementada y probada; puerta G2 → 3 sin cruzar:** revisión independiente solicitada; D-03 cerrada (ADR-0015) ([etapa-2.md](etapa-2.md)) |
 | 3 | CRYPTON Communications | **No iniciada** |
 | 4 | CRYPTON Guardian | **Adelantada en parte:** diagnóstico determinista, recomendaciones por reglas, reparación firmada. Falta lo propio de la etapa: asistente de IA aislado, monitor y políticas |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
@@ -50,18 +50,28 @@ cruzar la puerta G2 → 3.
 
 ## 4. Qué falta para cerrar las etapas 1 y 2
 
-Decisiones y revisiones que corresponden al autor (no las puede tomar quien escribió el código):
+### Decisiones del autor (2026-12-22)
 
-1. **D-01:** aceptar o cambiar las bibliotecas criptográficas (ADR-0004).
-2. **D-04:** fijar el formato CRP definitivo (ADR-0006, especificaciones `crp-v0.1` y `crp-v0.2`).
-3. **D-09 y D-10:** parámetros de Argon2id y tamaño de bloque (ADR-0005; ya hay mediciones).
-4. **Revisión de identidad y autenticación** por otra persona (puerta G2 → 3).
-5. **D-03:** evaluar la alternativa B (token físico); requiere un token real.
+| Decisión | Decisión del autor | ¿Cerrada? | Dónde |
+|---|---|---|---|
+| D-01 | Mantener RustCrypto y dalek, sujeto a inventario de auditorías y versiones | Parcialmente | ADR-0004 |
+| D-04 | Mantener CRP 0.2 experimental; resolver extensibilidad, privacidad y firma antes de 1.0 | No | ADR-0006 |
+| D-09 | 64 MiB / 3 como candidato principal; 19 MiB / 2 como mínimo provisional | No, faltan mediciones | ADR-0005 |
+| D-10 | 64 KiB / 16 KiB como valores provisionales | No: aclarar el mínimo de 4 KiB y completar mediciones | ADR-0003 |
+| G2 → 3 | Solicitar revisión independiente de identidad y autenticación | No cruzar aún | [Solicitud](../revision/identidad-autenticacion.md) |
+| D-03 | Mantener A y posponer B hasta definir los requisitos del token | Sí, como decisión de alcance provisional | ADR-0015 |
+
+Lo que queda para cerrar las etapas 1 y 2:
+
+1. **Inventario de auditorías y versiones** de las bibliotecas (cierra D-01).
+2. **Extensibilidad, privacidad de destinatarios y firma** del formato (cierra D-04).
+3. **Mediciones de Linux y ARM64** y decisión sobre el mínimo de 4 KiB (cierran D-09 y D-10).
+4. **Resultado de la revisión independiente** (cruza G2 → 3).
 
 Trabajo técnico que se puede hacer ya:
 
-6. Añadir al repositorio las mediciones de Linux x86-64 y ARM64. El CI las publica desde ahora
+5. Añadir al repositorio las mediciones de Linux x86-64 y ARM64. El CI las publica desde ahora
    también en el resumen de cada ejecución (legible sin iniciar sesión); se copian a
    `docs/measurements` tras la próxima ejecución.
-7. Medición de rastros (R13): hecha en Windows sin administrador; falta como administrador, en
+6. Medición de rastros (R13): hecha en Windows sin administrador; falta como administrador, en
    Linux y con una memoria USB real.

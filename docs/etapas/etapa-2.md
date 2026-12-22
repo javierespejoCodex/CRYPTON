@@ -23,15 +23,21 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 
 | Condición | Estado |
 |---|---|
-| Identidad y autenticación revisadas | **Pendiente de revisión humana.** Implementadas y documentadas (ADR-0007, 0011, 0013 y 0014); la memoria exige revisarlas, y esa revisión no la puede hacer quien las escribió |
+| Identidad y autenticación revisadas | **Revisión independiente solicitada** (2026-12-22, [solicitud](../revision/identidad-autenticacion.md)). Implementadas y documentadas (ADR-0007, 0011, 0013, 0014 y 0015); la revisión no la puede hacer quien las escribió |
 | Interoperabilidad del formato probada | **Cumplida entre plataformas.** Los vectores CRP 0.1 y 0.2 fijos pasan en Windows x86-64, Linux x86-64 y Linux ARM64 (CI, commit `8580484`); Windows ARM64 compila. El formato sigue siendo experimental hasta decidir D-04 |
 | Límites del anfitrión documentados | **Cumplida.** Modelo de amenazas, § «Límites del anfitrión» y guía § 11 |
 
-Decisiones abiertas que afectan a la etapa:
-* **D-03:** alternativa A implementada como prototipo; B queda por evaluar con un token real.
-* **D-01 y D-04:** bibliotecas criptográficas y formato CRP definitivo.
-* **D-09 y D-10:** parámetros de Argon2id y de antigüedad de revocación.
+Decisiones del autor (2026-12-22):
+* **D-03: cerrada** como decisión de alcance provisional: se mantiene A y se pospone B hasta
+  definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)).
+* **D-01: cerrada parcialmente:** se mantienen RustCrypto y dalek, sujeto al inventario de
+  auditorías y versiones (ADR-0004).
+* **D-04: abierta:** CRP 0.2 sigue experimental hasta resolver extensibilidad, privacidad y
+  firma (ADR-0006).
+* **D-09 y D-10: abiertas:** valores provisionales de Argon2id y de tamaño de bloque; faltan
+  mediciones y aclarar el mínimo de 4 KiB (ADR-0005, ADR-0003).
 
 **Conclusión.** La etapa 2 está implementada y probada en Windows x86-64, Linux x86-64 y Linux
-ARM64. **La puerta G2 → 3 no se cruza todavía.** Faltan la revisión de identidad y autenticación
-y las decisiones D-03 y D-04. Hasta entonces, las etapas 3 y siguientes no empiezan.
+ARM64. **La puerta G2 → 3 no se cruza todavía**, por decisión del autor: falta la revisión
+independiente de identidad y autenticación (ya solicitada). D-03 ya no la bloquea. Hasta
+entonces, las etapas 3 y siguientes no empiezan.

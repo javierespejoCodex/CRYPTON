@@ -19,6 +19,11 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Decisiones del autor (2026-12-22)** registradas: D-01 cerrada parcialmente (ADR-0004),
+  D-03 cerrada como alcance provisional con el nuevo ADR-0015 (A ahora, token B pospuesto),
+  D-04, D-09 y D-10 abiertas con valores provisionales (ADR-0006, 0005, 0003). Solicitud de
+  revisión independiente de identidad y autenticación para la puerta G2 → 3
+  (`docs/revision/identidad-autenticacion.md`).
 - **Medición forense de rastros en el anfitrión (R13)**: `scripts/rastros-anfitrion.ps1` e
   informe `docs/measurements/2026-12-22-rastros-windows.md`. En Windows, ningún dato de la sesión
   (contenido, nombre de archivo, credencial) queda fuera del medio; el sistema sí registra la

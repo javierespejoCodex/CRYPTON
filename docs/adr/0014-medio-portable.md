@@ -119,7 +119,7 @@ factor y la derivación depende de él.
   `portable::*`. El núcleo no depende de ellos.
 
 ## Pendiente
-* **D-03.** Evaluar la alternativa B con un token real (coste, interoperabilidad, usabilidad).
+* **D-03.** Cerrada como decisión de alcance provisional por [ADR-0015](0015-autorizacion-alternativa-a.md): A ahora; B pospuesta hasta definir los requisitos del token.
 * Medición de rastros en el anfitrión: hecha en Windows sin administrador
   ([informe](../measurements/2026-12-22-rastros-windows.md), `scripts/rastros-anfitrion.ps1`).
   Falta repetirla como administrador, en Linux y con una memoria USB real.
