@@ -75,6 +75,29 @@ jobs:
         if: runner.os == 'Linux'
         run: bash ./scripts/package-portable.sh "${{ runner.temp }}/ci-release.key" "${{ runner.temp }}/CRYPTON"
         shell: bash
+      # R13 en Windows: el ejecutor es administrador, así que mide Prefetch y BAM.
+      - name: Rastros en el anfitrión (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          ./scripts/rastros-anfitrion.ps1 -Medium "${{ runner.temp }}/CRYPTON" -Report rastros.md
+          Get-Content rastros.md | Add-Content $env:GITHUB_STEP_SUMMARY
+          $msg = ((Get-Content rastros.md) -join "`n").Replace('%','%25').Replace("`r",'').Replace("`n",'%0A')
+          Write-Output "::notice title=rastros ${{ matrix.os }}::$msg"
+      # R13: rastros en el anfitrión Linux desde el medio recién armado (informativo).
+      - name: Rastros en el anfitrión (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        env:
+          # El ejecutor registra cada orden (con la ruta del medio) en sus propias carpetas.
+          RASTROS_EXCLUIR: '/runners/|/_diag/|/actions-runner/|/work/_temp/[^/]*\.sh$|/work/_temp/_runner_file_commands/'
+        run: |
+          sudo apt-get install -y xvfb >/dev/null
+          bash ./scripts/rastros-anfitrion.sh "${{ runner.temp }}/CRYPTON" rastros.md 8
+          cat rastros.md >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=rastros ${{ matrix.os }}::$(sed 's/%/%25/g' rastros.md | awk '{printf "%s%%0A", $0}')"
 
   dependencies:
     runs-on: ubuntu-latest
@@ -122,6 +145,8 @@ jobs:
         run: |
           echo "## Mediciones: ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
           cat mediciones.md >> "$GITHUB_STEP_SUMMARY"
+          # Las anotaciones se leen sin sesión (API de check-runs).
+          echo "::notice title=mediciones ${{ matrix.os }}::$(sed 's/%/%25/g' mediciones.md | awk '{printf "%s%%0A", $0}')"
       - uses: actions/upload-artifact@v4
         with:
           name: mediciones-${{ matrix.os }}
