@@ -1,5 +1,5 @@
 # ADR-0003: Suite AEAD por defecto, construcción por bloques y reglas de nonce
-Estado: propuesta (provisional hasta revisión; D-01, D-10)
+Estado: propuesta (provisional hasta revisión; D-10)
 Fecha: 2026-12-21
 
 ## Contexto

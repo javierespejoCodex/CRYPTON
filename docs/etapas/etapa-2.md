@@ -30,8 +30,8 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 Decisiones del autor (2026-12-22):
 * **D-03: cerrada** como decisión de alcance provisional: se mantiene A y se pospone B hasta
   definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)).
-* **D-01: cerrada parcialmente:** se mantienen RustCrypto y dalek, sujeto al inventario de
-  auditorías y versiones (ADR-0004).
+* **D-01: cerrada:** se aceptan RustCrypto y dalek con los riesgos declarados en el inventario
+  (ADR-0004).
 * **D-04: abierta:** CRP 0.2 sigue experimental hasta resolver extensibilidad, privacidad y
   firma (ADR-0006).
 * **D-09 y D-10: abiertas:** valores provisionales de Argon2id y de tamaño de bloque; faltan

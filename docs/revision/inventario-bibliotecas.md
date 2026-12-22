@@ -6,8 +6,8 @@ se compila. Hay un aviso abierto de `curve25519-dalek` que no afecta y se ignora
 explícita en `deny.toml` (§ 3).
 
 Este inventario es lo que ADR-0004 pedía para cerrar D-01 (decisión del autor del
-2026-12-22: mantener RustCrypto y dalek, sujeto a este inventario). **La validación final es del
-autor.**
+2026-12-22: mantener RustCrypto y dalek, sujeto a este inventario). **El autor lo
+validó el 2026-12-22 (§ 6): D-01 queda cerrada.**
 
 ## 1. Bibliotecas y versiones
 
@@ -74,11 +74,13 @@ decisión aparte que debe ir con sus pruebas.
   tienen auditorías publicadas sin hallazgos graves; uso defensivo de las API; sustitución
   aislada en un solo módulo.
 * **Riesgos que se aceptan:** auditorías antiguas; sin auditoría publicada de `argon2`, `hkdf`,
-  `hmac` y `sha2`. Estas cuatro implementan estándares sencillos y se comprueban con los
-  vectores oficiales.
+  `hmac` y `sha2`. Se comprueban con los vectores oficiales, que prueban que calculan bien, no
+  que estén libres de otros fallos. La más relevante es `argon2`: su estándar no es sencillo y
+  protege la credencial si alguien copia el almacén. Además, el aviso RUSTSEC-2026-0620 sigue
+  abierto, aunque no afecta a lo que se compila (§ 3).
 * **Propuesta:** aceptar ADR-0004 con estos riesgos declarados y revisar este inventario en cada
-  subida de versión mayor de una biblioteca criptográfica.
+  subida de versión mayor de una biblioteca criptográfica o ante un aviso de seguridad nuevo.
 
 | Fecha | Validado por | Decisión |
 |---|---|---|
-| — | (pendiente del autor) | — |
+| 2026-12-22 | Autor del proyecto | **Aceptadas** con los riesgos declarados; cierra D-01. No equivale a una auditoría ni a una certificación |

@@ -24,7 +24,7 @@ control continuo. Hasta ahora `ci.yml` y `deny.toml` citaban este ADR, que no ex
 * **Dependencias:**
   * licencias permisivas en la lista de `deny.toml`; las excepciones se hacen por paquete y
     llevan una justificación;
-  * prohibidas las implementaciones criptográficas alternativas (p. ej. OpenSSL) mientras D-01
+  * prohibidas las implementaciones criptográficas alternativas (p. ej. OpenSSL) mientras ADR-0004
     no lo cambie;
   * sin versiones comodín;
   * `Cargo.lock` versionado (`--locked` en CI).

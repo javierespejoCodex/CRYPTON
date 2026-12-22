@@ -5,7 +5,7 @@ Plataforma criptográfica modular, portable y *offline-first*.
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no
 > protege frente a un equipo anfitrión comprometido, análisis físico, canales laterales ni coerción,
-> y su formato y parámetros son *provisionales* (decisiones D-01…D-10 abiertas). No lo uses todavía
+> y su formato y parámetros son *provisionales* (D-04, D-09 y D-10 siguen abiertas, entre otras). No lo uses todavía
 > con datos reales. Ver [límites](docs/threat-model/README.md).
 
 Autor y titular: Javier Espejo Sánchez — BITCRAFT Research Division (nombre del proyecto).
