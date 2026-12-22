@@ -1,9 +1,12 @@
 //! Utilidades compartidas por las pruebas.
 
+mod sim_token;
+
 use std::path::Path;
 
 use crypton_types::Credential;
 
+pub use sim_token::SimToken;
 pub use tempfile::{tempdir, TempDir};
 
 /// Marcador que se incluye en los datos de prueba para buscarlo después en

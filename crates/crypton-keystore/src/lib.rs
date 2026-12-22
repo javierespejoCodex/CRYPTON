@@ -23,11 +23,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crypton_crypto::{aead, hash, kdf, rng};
 use crypton_identity::{
-    IdentityChange, IdentityDocument, IdentityKeys, PublicIdentity, RevocationList,
-    RevocationListEntry, RevocationReason, RevocationRecord, TrustState, CHANGE_FORMAT,
+    validate_name, IdentityChange, IdentityDocument, IdentityKeys, KeyToken, PrivateIdentity,
+    PublicIdentity, RevocationList, RevocationListEntry, RevocationReason, RevocationRecord,
+    TrustState, CHANGE_FORMAT,
 };
 use crypton_storage::{ensure_private_dir, read_json, write_json_atomic, EventLog, WriteLock};
 use crypton_types::words::WORDS;
@@ -230,7 +232,37 @@ pub enum RevokedBy {
     Admin { account: String },
 }
 
-/// Identidad propia guardada: documento público, estado y claves selladas.
+/// Dónde están las claves privadas de una identidad propia (ADR-0019). En el
+/// archivo es un solo campo, `sealed_keys` o `token`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+enum Custody {
+    /// En este almacén, selladas con su KEK.
+    #[serde(rename = "sealed_keys")]
+    Sealed(SealedBlob),
+    /// En un token, de donde no salen. Aquí no hay ningún secreto.
+    #[serde(rename = "token")]
+    Token(TokenRef),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TokenRef {
+    serial: String,
+}
+
+const MAX_TOKEN_SERIAL_LEN: usize = 64;
+
+/// El número de serie se guarda y se muestra: sin caracteres que confundan.
+fn validate_token_serial(serial: &str) -> Result<()> {
+    let ok = !serial.is_empty()
+        && serial.len() <= MAX_TOKEN_SERIAL_LEN
+        && serial
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b));
+    ok.then_some(())
+        .ok_or_else(|| Error::Token("número de serie no válido".into()))
+}
+
+/// Identidad propia guardada: documento público, estado y dónde están sus claves.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredIdentity {
     pub document: IdentityDocument,
@@ -239,7 +271,19 @@ pub struct StoredIdentity {
     pub revocation: Option<RevocationRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_by: Option<RevokedBy>,
-    sealed_keys: SealedBlob,
+    #[serde(flatten)]
+    custody: Custody,
+}
+
+impl StoredIdentity {
+    /// Número de serie del token que guarda sus claves; `None` si están
+    /// selladas en este almacén.
+    pub fn token(&self) -> Option<&str> {
+        match &self.custody {
+            Custody::Token(t) => Some(&t.serial),
+            Custody::Sealed(_) => None,
+        }
+    }
 }
 
 /// Identidad de un tercero (solo pública).
@@ -539,6 +583,8 @@ pub struct Keystore {
     contacts: ContactsFile,
     /// Archivo de clave aportado para las cuentas que lo exigen.
     key_file: Option<KeyFile>,
+    /// Tokens conectados ahora mismo. No se guarda.
+    tokens: Vec<Arc<dyn KeyToken>>,
     /// Lo que había en disco la última vez que se leyó o escribió.
     seen: Seen,
 }
@@ -744,6 +790,9 @@ impl KeystoreFile {
             if let Some(r) = &id.revocation {
                 r.verify(&public)?;
             }
+            if let Some(serial) = id.token() {
+                validate_token_serial(serial).map_err(|e| Error::Corrupt(e.to_string()))?;
+            }
         }
         for a in &self.revocation.authorities {
             a.fingerprint()?;
@@ -869,6 +918,7 @@ impl Keystore {
             },
             contacts: ContactsFile::default(),
             key_file: None,
+            tokens: vec![],
         };
         ks.save_new()?;
         Ok(ks)
@@ -886,6 +936,7 @@ impl Keystore {
             file,
             contacts,
             key_file: None,
+            tokens: vec![],
         })
     }
 
@@ -897,6 +948,28 @@ impl Keystore {
 
     pub fn has_key_file(&self) -> bool {
         self.key_file.is_some()
+    }
+
+    /// Pone un token a disposición de las operaciones. Sustituye al que tenga
+    /// el mismo número de serie.
+    pub fn connect_token(&mut self, token: Arc<dyn KeyToken>) -> Result<()> {
+        let serial = token.serial();
+        validate_token_serial(&serial)?;
+        self.disconnect_token(&serial);
+        self.tokens.push(token);
+        Ok(())
+    }
+
+    pub fn disconnect_token(&mut self, serial: &str) {
+        self.tokens.retain(|t| t.serial() != serial);
+    }
+
+    fn connected_token(&self, serial: &str) -> Result<&dyn KeyToken> {
+        self.tokens
+            .iter()
+            .find(|t| t.serial() == serial)
+            .map(AsRef::as_ref)
+            .ok_or_else(|| Error::Token(format!("conecta el token {serial}")))
     }
 
     /// Primera escritura de un almacén nuevo: nunca sobre otro.
@@ -1168,29 +1241,88 @@ impl Keystore {
         &self.file.identities
     }
 
-    /// Aprovisiona una identidad nueva (CU-09).
+    /// Aprovisiona una identidad nueva (CU-09), con las claves selladas en el
+    /// almacén.
     pub fn create_identity(
         &mut self,
         unlocked: &Unlocked,
         name: &str,
         now: u64,
     ) -> Result<PublicIdentity> {
-        let keys = IdentityKeys::generate();
-        let document = IdentityDocument::issue(&keys, name, now)?;
-        let fp = keys.fingerprint();
-        let sealed_keys = seal(
-            unlocked.kek.expose(),
-            &identity_aad(&fp),
-            keys.to_secret_bytes().expose(),
-        )?;
+        self.add_identity(unlocked, None, name, now)
+    }
+
+    /// Como [`Keystore::create_identity`], pero las claves se generan dentro del
+    /// token y no salen de él. Si no se pudiera guardar, quedan en el token unas
+    /// claves que nadie usa.
+    pub fn create_token_identity(
+        &mut self,
+        unlocked: &Unlocked,
+        serial: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<PublicIdentity> {
+        self.add_identity(unlocked, Some(serial), name, now)
+    }
+
+    /// Genera las claves de una identidad donde se indique y emite su documento.
+    fn provision(
+        &self,
+        unlocked: &Unlocked,
+        token: Option<&str>,
+        name: &str,
+        now: u64,
+    ) -> Result<(IdentityDocument, PublicIdentity, Custody)> {
+        let (document, custody) = match token {
+            None => {
+                let keys = IdentityKeys::generate();
+                let sealed = seal(
+                    unlocked.kek.expose(),
+                    &identity_aad(&keys.fingerprint()),
+                    keys.to_secret_bytes().expose(),
+                )?;
+                (
+                    IdentityDocument::issue(&keys, name, now)?,
+                    Custody::Sealed(sealed),
+                )
+            }
+            Some(serial) => {
+                let token = self.connected_token(serial)?;
+                validate_name(name)?;
+                let keys = token.generate()?;
+                if keys.xwing().is_none() {
+                    // Las identidades v0 ya no se crean (ADR-0017).
+                    return Err(Error::Token(format!(
+                        "el token {serial} no admite la clave post-cuántica"
+                    )));
+                }
+                (
+                    IdentityDocument::issue(keys.as_ref(), name, now)?,
+                    Custody::Token(TokenRef {
+                        serial: serial.to_owned(),
+                    }),
+                )
+            }
+        };
         let public = document.verify()?;
+        Ok((document, public, custody))
+    }
+
+    fn add_identity(
+        &mut self,
+        unlocked: &Unlocked,
+        token: Option<&str>,
+        name: &str,
+        now: u64,
+    ) -> Result<PublicIdentity> {
+        let (document, public, custody) = self.provision(unlocked, token, name, now)?;
         let mut file = self.file.clone();
         file.identities.push(StoredIdentity {
             document,
             trust: TrustState::Active,
             revocation: None,
             revoked_by: None,
-            sealed_keys,
+            custody,
         });
         self.commit_file(file)?;
         Ok(public)
@@ -1230,12 +1362,28 @@ impl Keystore {
             .map(|i| self.contacts.contacts[i].trust)
     }
 
-    /// Desella las claves privadas de una identidad propia.
-    pub fn identity_keys(&self, unlocked: &Unlocked, fp: &Fingerprint) -> Result<IdentityKeys> {
-        unseal_identity(
-            &unlocked.kek,
-            &self.file.identities[self.find_identity(fp)?],
-        )
+    /// Una identidad propia lista para operar: desella sus claves o la abre en
+    /// su token, que debe estar conectado (`Error::Token` si no).
+    pub fn identity_keys(
+        &self,
+        unlocked: &Unlocked,
+        fp: &Fingerprint,
+    ) -> Result<Box<dyn PrivateIdentity>> {
+        let id = &self.file.identities[self.find_identity(fp)?];
+        match &id.custody {
+            Custody::Sealed(blob) => Ok(Box::new(unseal_identity(&unlocked.kek, fp, blob)?)),
+            Custody::Token(t) => {
+                let keys = self.connected_token(&t.serial)?.open(fp)?;
+                if keys.fingerprint() != *fp {
+                    return Err(Error::Token(format!(
+                        "las claves del token {} no son las de la identidad {}",
+                        t.serial,
+                        fp.display_short()
+                    )));
+                }
+                Ok(keys)
+            }
+        }
     }
 
     /// Rota una identidad propia (CU-15): crea una nueva y revoca la anterior
@@ -1243,6 +1391,9 @@ impl Keystore {
     /// nombra a la nueva. La antigua conserva la capacidad de descifrar lo ya
     /// cifrado, pero nadie puede volver a cifrar hacia ella. Todo se guarda en
     /// una única escritura atómica.
+    ///
+    /// La nueva se crea donde estaba la antigua: rotar una identidad de un token
+    /// nunca saca sus claves al almacén.
     pub fn rotate_identity(
         &mut self,
         unlocked: &Unlocked,
@@ -1255,15 +1406,10 @@ impl Keystore {
             return Err(Error::IdentityRevoked(old_fp.display_short()));
         }
         let old_keys = self.identity_keys(unlocked, old_fp)?;
-        let new_keys = IdentityKeys::generate();
-        let document = IdentityDocument::issue(&new_keys, new_name, now)?;
-        let new_fp = new_keys.fingerprint();
-        let sealed_keys = seal(
-            unlocked.kek.expose(),
-            &identity_aad(&new_fp),
-            new_keys.to_secret_bytes().expose(),
-        )?;
-        let record = RevocationRecord::issue_superseded_by(&old_keys, &new_fp, now);
+        let token = self.file.identities[idx].token();
+        let (document, public, custody) = self.provision(unlocked, token, new_name, now)?;
+        let record =
+            RevocationRecord::issue_superseded_by(old_keys.as_ref(), &public.fingerprint(), now)?;
 
         let mut file = self.file.clone();
         let old = &mut file.identities[idx];
@@ -1271,14 +1417,14 @@ impl Keystore {
             .revoke(RevocationReason::Superseded, now, old_fp)?;
         old.revocation = Some(record.clone());
         file.identities.push(StoredIdentity {
-            document: document.clone(),
+            document,
             trust: TrustState::Active,
             revocation: None,
             revoked_by: None,
-            sealed_keys,
+            custody,
         });
         self.commit_file(file)?;
-        Ok((document.verify()?, record))
+        Ok((public, record))
     }
 
     /// Certificado de revocación anticipado (D-08): un registro firmado que
@@ -1303,7 +1449,7 @@ impl Keystore {
             ));
         }
         let keys = self.identity_keys(unlocked, fp)?;
-        Ok(RevocationRecord::issue(&keys, reason, now))
+        RevocationRecord::issue(keys.as_ref(), reason, now)
     }
 
     /// Revoca una identidad propia y devuelve el registro firmado (CU-10).
@@ -1319,7 +1465,7 @@ impl Keystore {
             return Err(Error::IdentityRevoked(fp.display_short()));
         }
         let keys = self.identity_keys(unlocked, fp)?;
-        let record = RevocationRecord::issue(&keys, reason, now);
+        let record = RevocationRecord::issue(keys.as_ref(), reason, now)?;
         let mut file = self.file.clone();
         let id = &mut file.identities[idx];
         id.trust.revoke(reason, now, fp)?;
@@ -1687,7 +1833,7 @@ impl Keystore {
         let auth = &mut file.revocation.authorities[a];
         let sequence = auth.last_sequence.map_or(1, |s| s + 1);
         let issued_at = now.max(auth.last_issued_unix.unwrap_or(0));
-        let list = RevocationList::issue(&keys, issued_at, sequence, entries)?;
+        let list = RevocationList::issue(keys.as_ref(), issued_at, sequence, entries)?;
         auth.last_sequence = Some(sequence);
         auth.last_issued_unix = Some(issued_at);
         self.commit_file(file)?;
@@ -1840,7 +1986,8 @@ impl Keystore {
     /// Serializa una copia de seguridad. Las claves privadas siguen selladas
     /// y la KEK del almacén, envuelta por las credenciales de las cuentas: la
     /// copia sin una credencial no permite descifrar. Exige haber
-    /// autenticado (`Unlocked`).
+    /// autenticado (`Unlocked`). De una identidad en un token solo lleva su
+    /// parte pública: sin el token, la copia no la recupera.
     pub fn export_backup(&self, _proof: &Unlocked, now: u64) -> Result<String> {
         crypton_storage::to_json_pretty(&BackupFile {
             format: BACKUP_FORMAT,
@@ -1853,7 +2000,8 @@ impl Keystore {
     /// Comprueba una copia de seguridad sin restaurarla (HU-11): formato,
     /// documentos y revocaciones firmados, que la cuenta `account` (o la
     /// única, si hay una) la abre y que todas las claves privadas se pueden
-    /// desellar.
+    /// desellar. Las que están en un token solo se cuentan
+    /// ([`BackupSummary::on_token`]).
     pub fn verify_backup(
         backup_json: &str,
         account: Option<&str>,
@@ -1863,8 +2011,14 @@ impl Keystore {
         let b = parse_backup(backup_json)?;
         let access = open_backup_account(&b.keystore, account, credential, key_file)?;
         let keys = access.keys()?;
+        let mut on_token = 0;
         for id in &b.keystore.identities {
-            unseal_identity(&keys.kek, id)?;
+            match &id.custody {
+                Custody::Sealed(blob) => {
+                    unseal_identity(&keys.kek, &id.document.fingerprint()?, blob)?;
+                }
+                Custody::Token(_) => on_token += 1,
+            }
         }
         Ok(BackupSummary {
             created_unix: b.created_unix,
@@ -1878,6 +2032,7 @@ impl Keystore {
                 .filter(|i| i.trust.is_active())
                 .count(),
             contacts: b.contacts.contacts.len(),
+            on_token,
         })
     }
 
@@ -1909,6 +2064,7 @@ impl Keystore {
             file: b.keystore,
             contacts: b.contacts,
             key_file: key_file.cloned(),
+            tokens: vec![],
         };
         ks.save_new()?;
         Ok(ks)
@@ -1924,6 +2080,8 @@ pub struct BackupSummary {
     pub identities: usize,
     pub active_identities: usize,
     pub contacts: usize,
+    /// Identidades cuya clave está en un token y, por tanto, no en la copia.
+    pub on_token: usize,
 }
 
 fn check_credential_policy(credential: &Credential) -> Result<()> {
@@ -1945,13 +2103,15 @@ fn corrupt_sealed(e: Error) -> Error {
     }
 }
 
-fn unseal_identity(kek: &Secret<[u8; 32]>, id: &StoredIdentity) -> Result<IdentityKeys> {
-    let fp = id.document.fingerprint()?;
-    let mut bytes =
-        unseal(kek.expose(), &identity_aad(&fp), &id.sealed_keys).map_err(corrupt_sealed)?;
+fn unseal_identity(
+    kek: &Secret<[u8; 32]>,
+    fp: &Fingerprint,
+    sealed: &SealedBlob,
+) -> Result<IdentityKeys> {
+    let mut bytes = unseal(kek.expose(), &identity_aad(fp), sealed).map_err(corrupt_sealed)?;
     let keys = IdentityKeys::from_secret_bytes(bytes.expose())?;
     bytes.expose_mut().zeroize();
-    if keys.fingerprint() != fp {
+    if keys.fingerprint() != *fp {
         return Err(Error::Corrupt(
             "las claves selladas no corresponden a la identidad".into(),
         ));
@@ -2577,16 +2737,18 @@ mod tests {
         let old_fp = old.fingerprint();
         let mut file = ks.file.clone();
         file.identities[0].document = IdentityDocument::issue(&old, "Ana", 1).unwrap();
-        file.identities[0].sealed_keys = seal(
-            u.kek.expose(),
-            &identity_aad(&old_fp),
-            old.to_secret_bytes().expose(),
-        )
-        .unwrap();
+        file.identities[0].custody = Custody::Sealed(
+            seal(
+                u.kek.expose(),
+                &identity_aad(&old_fp),
+                old.to_secret_bytes().expose(),
+            )
+            .unwrap(),
+        );
         ks.commit_file(file).unwrap();
 
         let mut ks = Keystore::open(d.path()).unwrap();
-        assert!(ks.identity_keys(u, &old_fp).unwrap().xwing.is_none());
+        assert!(ks.identity_keys(u, &old_fp).unwrap().xwing().is_none());
         let (new, record) = ks.rotate_identity(u, &old_fp, "Ana", 2).unwrap();
         assert!(new.xwing_public.is_some());
         assert_eq!(record.successor().unwrap(), Some(new.fingerprint()));
@@ -2608,7 +2770,13 @@ mod tests {
         assert_eq!(ks2.identity_keys(&u2, &fp).unwrap().fingerprint(), fp);
 
         let disk = std::fs::read_to_string(d.path().join(KEYSTORE_FILE)).unwrap();
-        let x = ks2.identity_keys(&u2, &fp).unwrap().x25519.to_bytes();
+        let Custody::Sealed(blob) = &ks2.identities()[0].custody else {
+            panic!("sin token, las claves van selladas en el almacén");
+        };
+        let x = unseal_identity(&u2.kek, &fp, blob)
+            .unwrap()
+            .x25519
+            .to_bytes();
         assert!(
             !disk.contains(&hex::encode(x.expose())),
             "clave privada en claro en disco"
@@ -2617,5 +2785,12 @@ mod tests {
             !disk.contains(&hex::encode(u2.kek.expose())),
             "KEK del almacén en claro en disco"
         );
+        // La forma en disco no cambia: las versiones anteriores la leen.
+        let v: serde_json::Value = serde_json::from_str(&disk).unwrap();
+        let id = v["identities"][0].as_object().unwrap();
+        assert!(
+            id["sealed_keys"]["nonce"].is_string() && id["sealed_keys"]["ciphertext"].is_string()
+        );
+        assert_eq!(id.len(), 3, "document, trust y sealed_keys");
     }
 }

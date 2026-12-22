@@ -1080,6 +1080,7 @@ dependencies = [
  "crypton-crypto",
  "crypton-identity",
  "crypton-storage",
+ "crypton-testkit",
  "crypton-types",
  "hex",
  "serde",
@@ -1122,6 +1123,8 @@ dependencies = [
 name = "crypton-testkit"
 version = "1.0.0"
 dependencies = [
+ "crypton-crypto",
+ "crypton-identity",
  "crypton-types",
  "serde_json",
  "tempfile",

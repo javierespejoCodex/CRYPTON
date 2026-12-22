@@ -71,6 +71,10 @@ pub enum Error {
     #[error("contenedor malformado: {0}")]
     Malformed(&'static str),
 
+    /// La clave privada está en un token que no está conectado o que falló.
+    #[error("token: {0}")]
+    Token(String),
+
     #[error("operación fuera de política: {0}")]
     Policy(String),
 

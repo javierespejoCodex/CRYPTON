@@ -483,6 +483,7 @@ mod tests {
 
     pub(super) fn id(byte: u8, name: &str, local: bool, active: bool) -> IdentitySummary {
         IdentitySummary {
+            token: None,
             fingerprint: Fingerprint::from_bytes([byte; 32]),
             name: name.into(),
             created_unix: 0,

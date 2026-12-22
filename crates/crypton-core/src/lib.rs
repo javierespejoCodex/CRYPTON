@@ -16,7 +16,7 @@ use crypton_format::{
     DecryptionKey, EncryptOptions, RecipientKey, Signer, SignerPublic, WriteFormat,
 };
 use crypton_identity::{
-    fingerprint_of, IdentityDocument, IdentityKeys, RevocationList, RevocationRecord,
+    fingerprint_of, IdentityDocument, KeyToken, PrivateIdentity, RevocationList, RevocationRecord,
 };
 use crypton_keystore::{Access, Keystore, ReceivedIdentity, Unlocked};
 use crypton_storage::{AtomicOutput, BulkWriter, EventLog, Outcome};
@@ -42,8 +42,12 @@ pub struct IdentitySummary {
     pub name: String,
     pub created_unix: u64,
     pub trust: TrustState,
-    /// `true` si es una identidad propia (con claves privadas en el keystore).
+    /// `true` si es una identidad propia (con claves privadas en el keystore o
+    /// en un token).
     pub local: bool,
+    /// Número de serie del token que guarda sus claves privadas, si es propia y
+    /// no están en el keystore (ADR-0019).
+    pub token: Option<String>,
     /// Identidad que la sustituyó (revocación por rotación firmada).
     pub successor: Option<Fingerprint>,
     /// Identidad anterior que la nombró como sucesora: quien confiaba en
@@ -319,6 +323,13 @@ pub struct InspectReport {
     /// Solo en CRP 0.x: referencia de cada destinatario y, si se conoce, a
     /// quién corresponde. Los contenedores CRP 1.0 no dicen para quién son.
     pub recipients: Vec<(String, Option<IdentitySummary>)>,
+}
+
+/// Identidades con las que se puede intentar abrir un contenedor.
+struct ActiveKeys {
+    keys: Vec<Box<dyn PrivateIdentity>>,
+    /// Por qué no se pudo abrir alguna de un token.
+    unavailable: Option<Error>,
 }
 
 /// Instancia de CRYPTON sobre un directorio de datos.
@@ -744,6 +755,7 @@ impl Crypton {
                 i.revocation.as_ref(),
                 i.revoked_by.as_ref(),
                 true,
+                i.token(),
                 true,
             )
         });
@@ -754,18 +766,20 @@ impl Crypton {
                 c.revocation.as_ref(),
                 c.revoked_by.as_ref(),
                 false,
+                None,
                 c.verified_unix.is_some(),
             )
         });
         let mut out: Vec<IdentitySummary> = own
             .chain(others)
-            .filter_map(|(d, trust, rev, by, local, verified)| {
+            .filter_map(|(d, trust, rev, by, local, token, verified)| {
                 Some(IdentitySummary {
                     fingerprint: d.fingerprint().ok()?,
                     name: d.name.clone(),
                     created_unix: d.created_unix,
                     trust,
                     local,
+                    token: token.map(str::to_owned),
                     // Los registros guardados ya se verificaron al aplicarse.
                     successor: rev.and_then(|r| r.successor().ok().flatten()),
                     predecessor: None,
@@ -833,11 +847,41 @@ impl Crypton {
         }
     }
 
+    /// Pone un token a disposición de las operaciones mientras esté conectado
+    /// (ADR-0019). Todavía no hay ninguno real: solo el simulado de las pruebas.
+    pub fn connect_token(&mut self, token: Arc<dyn KeyToken>) -> Result<()> {
+        self.keystore.connect_token(token)
+    }
+
+    pub fn disconnect_token(&mut self, serial: &str) {
+        self.keystore.disconnect_token(serial);
+    }
+
     /// CU-09: aprovisiona una identidad propia.
     pub fn create_identity(
         &mut self,
         credential: &Credential,
         name: &str,
+    ) -> Result<IdentitySummary> {
+        self.create_identity_in(credential, name, None)
+    }
+
+    /// Como `create_identity`, con las claves generadas y guardadas en el token
+    /// conectado con ese número de serie.
+    pub fn create_token_identity(
+        &mut self,
+        credential: &Credential,
+        name: &str,
+        serial: &str,
+    ) -> Result<IdentitySummary> {
+        self.create_identity_in(credential, name, Some(serial))
+    }
+
+    fn create_identity_in(
+        &mut self,
+        credential: &Credential,
+        name: &str,
+        token: Option<&str>,
     ) -> Result<IdentitySummary> {
         if self
             .identities()
@@ -849,7 +893,12 @@ impl Crypton {
             )));
         }
         let unlocked = self.unlock_for(credential, Operation::CreateIdentity)?;
-        let r = self.keystore.create_identity(&unlocked, name, now_unix());
+        let r = match token {
+            None => self.keystore.create_identity(&unlocked, name, now_unix()),
+            Some(t) => self
+                .keystore
+                .create_token_identity(&unlocked, t, name, now_unix()),
+        };
         match r {
             Ok(p) => {
                 let fp = p.fingerprint();
@@ -1237,9 +1286,9 @@ impl Crypton {
                     &EncryptOptions {
                         block_size: self.profile().default_block_size(),
                         signer: signer_keys.as_ref().map(|k| Signer {
-                            x25519_public: k.x25519.public_key(),
+                            x25519_public: k.x25519().public_key(),
                             xwing_digest: k.xwing_digest(),
-                            ed25519: &k.ed25519,
+                            ed25519: k.ed25519(),
                         }),
                         hide_recipient_count,
                         format: if hybrid {
@@ -1290,17 +1339,31 @@ impl Crypton {
 
     /// Claves privadas con las que se puede descifrar: identidades propias
     /// activas o *sustituidas* por rotación. Una identidad comprometida o
-    /// dada de baja no opera (ST-13).
-    fn active_keys(&self, unlocked: &Unlocked) -> Result<Vec<IdentityKeys>> {
-        self.keystore
+    /// dada de baja no opera (ST-13). Las de un token van al final, para no
+    /// usarlo sin necesidad, y las que no se pueden abrir ahora se devuelven
+    /// aparte: pueden no hacer falta.
+    fn active_keys(&self, unlocked: &Unlocked) -> Result<ActiveKeys> {
+        let mut ids: Vec<_> = self
+            .keystore
             .identities()
             .iter()
             .filter(|i| i.trust.can_decrypt())
-            .map(|i| {
-                self.keystore
-                    .identity_keys(unlocked, &i.document.fingerprint()?)
-            })
-            .collect()
+            .collect();
+        ids.sort_by_key(|i| i.token().is_some());
+        let (mut keys, mut unavailable) = (vec![], None);
+        for i in ids {
+            match self
+                .keystore
+                .identity_keys(unlocked, &i.document.fingerprint()?)
+            {
+                Ok(k) => keys.push(k),
+                Err(e @ Error::Token(_)) => {
+                    unavailable.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(ActiveKeys { keys, unavailable })
     }
 
     /// ST-14, D-11: avisa si la información de revocación está obsoleta. Si
@@ -1345,17 +1408,22 @@ impl Crypton {
         input: &Path,
         output: W,
     ) -> Result<crypton_format::DecryptSummary> {
-        let keys = self.active_keys(unlocked)?;
+        let ActiveKeys { keys, unavailable } = self.active_keys(unlocked)?;
         let dks: Vec<DecryptionKey<'_>> = keys
             .iter()
             .map(|k| DecryptionKey {
                 fingerprint: k.fingerprint(),
-                secret: &k.x25519,
-                xwing: k.xwing.as_ref(),
+                secret: k.x25519(),
+                xwing: k.xwing(),
             })
             .collect();
         let reader = self.progress_reader(input)?;
-        crypton_format::decrypt(reader, output, &dks).map_err(|e| self.cancelled_or(e))
+        crypton_format::decrypt(reader, output, &dks).map_err(|e| match (e, unavailable) {
+            // Quizá era para la identidad de un token que falta: no se afirma
+            // que no se es destinatario sin haberlo comprobado.
+            (Error::NotRecipient, Some(missing)) => missing,
+            (e, _) => self.cancelled_or(e),
+        })
     }
 
     /// CU-03: descifra. El resultado solo aparece en `output` si todo el

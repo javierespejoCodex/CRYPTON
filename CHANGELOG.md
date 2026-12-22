@@ -13,6 +13,9 @@
   usadas, las secuencias y las repeticiones. Las que ya tienes siguen valiendo.
 - **Recordatorio de copia de seguridad**: si no hay ninguna, si le falta una identidad, si usa la credencial
   anterior o si tiene 90 días.
+- **Almacén preparado para un token físico** (ADR-0019): una identidad puede tener su clave privada en un
+  token que descifra y firma en su interior. Solo hay uno simulado para las pruebas; ni la aplicación ni la
+  CLI lo ofrecen todavía. Los almacenes existentes no cambian.
 - Escritorio: **modo oscuro** (claro, oscuro o el del sistema), **tiempo de bloqueo** de 1, 2, 5, 10 o 15
   minutos y **primeros pasos** guiados en Inicio.
 

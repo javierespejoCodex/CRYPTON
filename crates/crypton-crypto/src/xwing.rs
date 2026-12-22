@@ -65,6 +65,23 @@ impl XWingSecret {
     }
 }
 
+/// Clave privada X-Wing en uso: en memoria o en un token (ADR-0019).
+pub trait XWingKey: core::fmt::Debug {
+    fn public_key(&self) -> [u8; PUBLIC_LEN];
+    /// Ver [`XWingSecret::decapsulate`].
+    fn decapsulate(&self, ct: &[u8; CIPHERTEXT_LEN]) -> Result<Secret<[u8; 32]>>;
+}
+
+impl XWingKey for XWingSecret {
+    fn public_key(&self) -> [u8; PUBLIC_LEN] {
+        self.public_key()
+    }
+
+    fn decapsulate(&self, ct: &[u8; CIPHERTEXT_LEN]) -> Result<Secret<[u8; 32]>> {
+        self.decapsulate(ct)
+    }
+}
+
 impl core::fmt::Debug for XWingSecret {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("XWingSecret([REDACTED])")

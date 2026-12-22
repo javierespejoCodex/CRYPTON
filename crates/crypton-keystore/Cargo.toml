@@ -19,6 +19,7 @@ serde_json.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+crypton-testkit.workspace = true
 tempfile.workspace = true
 
 [lints]

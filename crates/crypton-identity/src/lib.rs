@@ -21,10 +21,10 @@
 use core::fmt;
 use core::str::FromStr;
 
-use crypton_crypto::ed25519::{self, Ed25519Secret};
+use crypton_crypto::ed25519::{self, Ed25519Key, Ed25519Secret};
 use crypton_crypto::hash;
-use crypton_crypto::x25519::X25519Secret;
-use crypton_crypto::xwing::{self, XWingSecret};
+use crypton_crypto::x25519::{X25519Key, X25519Secret};
+use crypton_crypto::xwing::{self, XWingKey, XWingSecret};
 use crypton_types::{Error, Fingerprint, Result, Secret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -60,7 +60,44 @@ pub fn fingerprint_of(
     })
 }
 
-/// Claves privadas de una identidad. Nunca salen del keystore en claro.
+/// Identidad propia lista para operar. No dice dónde están las claves privadas
+/// ni permite extraerlas: están en memoria ([`IdentityKeys`]) o en un token
+/// ([`KeyToken`]) que hace la operación en su interior (D-03, ADR-0019).
+pub trait PrivateIdentity: fmt::Debug {
+    fn x25519(&self) -> &dyn X25519Key;
+    fn ed25519(&self) -> &dyn Ed25519Key;
+    /// `None` en las identidades v0.
+    fn xwing(&self) -> Option<&dyn XWingKey>;
+
+    /// Resumen de la clave pública X-Wing, si la tiene.
+    fn xwing_digest(&self) -> Option<[u8; 32]> {
+        self.xwing().map(|k| xwing::public_digest(&k.public_key()))
+    }
+
+    fn fingerprint(&self) -> Fingerprint {
+        fingerprint_of(
+            &self.x25519().public_key(),
+            &self.ed25519().public_key(),
+            self.xwing_digest().as_ref(),
+        )
+    }
+}
+
+/// Token criptográfico: guarda claves privadas y opera con ellas sin
+/// entregarlas. El desbloqueo del propio token (PIN, pulsación) es cosa suya.
+/// Todo fallo se devuelve como [`Error::Token`].
+pub trait KeyToken: fmt::Debug + Send + Sync {
+    /// Número de serie: identifica al token, no lo autentica. Lo que lo
+    /// autentica es tener las claves de la huella guardada.
+    fn serial(&self) -> String;
+    /// Genera dentro del token las claves de una identidad nueva.
+    fn generate(&self) -> Result<Box<dyn PrivateIdentity>>;
+    /// Identidad guardada en el token con esa huella.
+    fn open(&self, fp: &Fingerprint) -> Result<Box<dyn PrivateIdentity>>;
+}
+
+/// Claves privadas de una identidad en memoria. Nunca salen del keystore en
+/// claro.
 #[derive(Debug)]
 pub struct IdentityKeys {
     pub x25519: X25519Secret,
@@ -125,20 +162,19 @@ impl IdentityKeys {
         e.zeroize();
         Ok(keys)
     }
+}
 
-    /// Resumen de la clave pública X-Wing, si la tiene.
-    pub fn xwing_digest(&self) -> Option<[u8; 32]> {
-        self.xwing
-            .as_ref()
-            .map(|k| xwing::public_digest(&k.public_key()))
+impl PrivateIdentity for IdentityKeys {
+    fn x25519(&self) -> &dyn X25519Key {
+        &self.x25519
     }
 
-    pub fn fingerprint(&self) -> Fingerprint {
-        fingerprint_of(
-            &self.x25519.public_key(),
-            &self.ed25519.public_key(),
-            self.xwing_digest().as_ref(),
-        )
+    fn ed25519(&self) -> &dyn Ed25519Key {
+        &self.ed25519
+    }
+
+    fn xwing(&self) -> Option<&dyn XWingKey> {
+        self.xwing.as_ref().map(|k| k as _)
     }
 }
 
@@ -204,16 +240,16 @@ pub struct IdentityDocument {
 }
 
 impl IdentityDocument {
-    pub fn issue(keys: &IdentityKeys, name: &str, created_unix: u64) -> Result<Self> {
+    pub fn issue(keys: &dyn PrivateIdentity, name: &str, created_unix: u64) -> Result<Self> {
         validate_name(name)?;
         let public = PublicIdentity {
             name: name.to_owned(),
             created_unix,
-            x25519_public: keys.x25519.public_key(),
-            ed25519_public: keys.ed25519.public_key(),
-            xwing_public: keys.xwing.as_ref().map(|k| Box::new(k.public_key())),
+            x25519_public: keys.x25519().public_key(),
+            ed25519_public: keys.ed25519().public_key(),
+            xwing_public: keys.xwing().map(|k| Box::new(k.public_key())),
         };
-        let sig = keys.ed25519.sign(&public.signing_bytes());
+        let sig = ed25519::sign_checked(keys.ed25519(), &public.signing_bytes())?;
         Ok(Self {
             format: match public.xwing_public {
                 Some(_) => IDENTITY_FORMAT.into(),
@@ -425,33 +461,38 @@ impl RevocationRecord {
         b
     }
 
-    pub fn issue(keys: &IdentityKeys, reason: RevocationReason, at: u64) -> Self {
+    pub fn issue(keys: &dyn PrivateIdentity, reason: RevocationReason, at: u64) -> Result<Self> {
         Self::build(keys, reason, at, None)
     }
 
     /// Revocación por rotación que nombra a la identidad sucesora.
-    pub fn issue_superseded_by(keys: &IdentityKeys, successor: &Fingerprint, at: u64) -> Self {
+    pub fn issue_superseded_by(
+        keys: &dyn PrivateIdentity,
+        successor: &Fingerprint,
+        at: u64,
+    ) -> Result<Self> {
         Self::build(keys, RevocationReason::Superseded, at, Some(successor))
     }
 
     fn build(
-        keys: &IdentityKeys,
+        keys: &dyn PrivateIdentity,
         reason: RevocationReason,
         at: u64,
         successor: Option<&Fingerprint>,
-    ) -> Self {
+    ) -> Result<Self> {
         let fp = keys.fingerprint();
-        let sig = keys
-            .ed25519
-            .sign(&Self::signing_bytes(&fp, reason, at, successor));
-        Self {
+        let sig = ed25519::sign_checked(
+            keys.ed25519(),
+            &Self::signing_bytes(&fp, reason, at, successor),
+        )?;
+        Ok(Self {
             format: REVOCATION_FORMAT.into(),
             fingerprint: fp.to_hex(),
             reason,
             revoked_at_unix: at,
             successor: successor.map(Fingerprint::to_hex),
             signature: hex::encode(sig),
-        }
+        })
     }
 
     pub fn fingerprint(&self) -> Result<Fingerprint> {
@@ -610,7 +651,7 @@ impl RevocationList {
     /// Emite y firma una lista. Ordena las entradas y rechaza duplicados,
     /// motivos no admitidos o que el emisor se incluya a sí mismo.
     pub fn issue(
-        keys: &IdentityKeys,
+        keys: &dyn PrivateIdentity,
         issued_at_unix: u64,
         sequence: u64,
         entries: Vec<RevocationListEntry>,
@@ -619,12 +660,10 @@ impl RevocationList {
         let mut parsed = parse_entries(&entries)?;
         parsed.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         check_entries(&issuer, &parsed)?;
-        let sig = keys.ed25519.sign(&Self::signing_bytes(
-            &issuer,
-            issued_at_unix,
-            sequence,
-            &parsed,
-        ));
+        let sig = ed25519::sign_checked(
+            keys.ed25519(),
+            &Self::signing_bytes(&issuer, issued_at_unix, sequence, &parsed),
+        )?;
         Ok(Self {
             format: REVOCATION_LIST_FORMAT.into(),
             issuer: issuer.to_hex(),
@@ -838,7 +877,7 @@ mod tests {
             .unwrap()
             .verify()
             .unwrap();
-        let r = RevocationRecord::issue(&k, RevocationReason::Compromised, 5);
+        let r = RevocationRecord::issue(&k, RevocationReason::Compromised, 5).unwrap();
         r.verify(&p).unwrap();
 
         let mut forged = r.clone();
@@ -846,7 +885,8 @@ mod tests {
         assert!(forged.verify(&p).is_err());
 
         let mallory = IdentityKeys::generate();
-        let mut forged = RevocationRecord::issue(&mallory, RevocationReason::Compromised, 5);
+        let mut forged =
+            RevocationRecord::issue(&mallory, RevocationReason::Compromised, 5).unwrap();
         forged.fingerprint = p.fingerprint().to_hex();
         assert!(forged.verify(&p).is_err(), "firmada por otra clave");
     }
@@ -859,7 +899,7 @@ mod tests {
             .unwrap()
             .verify()
             .unwrap();
-        let r = RevocationRecord::issue_superseded_by(&old, &new.fingerprint(), 9);
+        let r = RevocationRecord::issue_superseded_by(&old, &new.fingerprint(), 9).unwrap();
         r.verify(&p).unwrap();
         assert_eq!(r.successor().unwrap(), Some(new.fingerprint()));
 

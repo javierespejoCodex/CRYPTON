@@ -30,7 +30,7 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 Decisiones del autor (2026-12-22):
 * **D-03: cerrada** como decisión de alcance provisional: se mantiene A y se pospone B hasta
   definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)). El
-  token **descifrará en su interior**. Queda preparar el almacén antes de congelarlo.
+  token **descifrará en su interior**. El almacén ya está preparado (ADR-0019).
 * **D-02: adelantada:** suite híbrida experimental con X-Wing antes de congelar CRP 1.0
   ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)); implementada, con
   identidades v1 y huella nueva. Falta su revisión externa.
@@ -46,4 +46,4 @@ Decisiones del autor (2026-12-22):
 **Conclusión.** La etapa 2 está implementada y probada en Windows x86-64, Linux x86-64 y Linux
 ARM64. **La puerta G2 → 3 se cruza sin la revisión independiente** de identidad y autenticación, por
 decisión del autor: se hará una sola revisión al terminar las etapas 3 y 4. El riesgo que supone está en el
-[estado general](estado-general.md), § 4. Antes de la etapa 3 falta preparar el almacén para el token.
+[estado general](estado-general.md), § 4. El almacén ya está preparado para el token (ADR-0019).

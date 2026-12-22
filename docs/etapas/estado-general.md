@@ -18,8 +18,8 @@ decisión o revisión) · **No iniciado**.
 | 5 | Comunicaciones directas seguras entre identidades | **No iniciado** | — (etapa 3) | Empieza tras la puerta G2 → 3; al prepararla se cierra D-05: de partida, HPKE con firma del remitente entre dos identidades; MLS, para grupos |
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Parcial** (adelantado) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Asistente de IA aislado, monitor y políticas (etapa 4) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
-| 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 18 ADR, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003 y 0005) y declarar estable el 0016 |
-| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 211 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
+| 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 19 ADR, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003 y 0005) y declarar estable el 0016 |
+| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 220 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
 
 ## 2. Etapas del plan maestro
 
@@ -27,14 +27,14 @@ decisión o revisión) · **No iniciado**.
 |---|---|---|
 | 0 | Investigación | **Cumplida.** ADR iniciales, especificaciones y modelo de amenazas |
 | 1 | CRYPTON Software | **Implementada; cierre formal pendiente.** Cumple los 7 criterios de aceptación mínimos (§ 3). Para cerrarla, la memoria pide además ADR aceptados para D-01, D-04 y D-08: D-08 está cerrada (ADR-0011); D-01 también (ADR-0004); **D-04** está implementada como candidata (ADR-0016) y espera la revisión externa |
-| 2 | CRYPTON USB Portable | **Implementada y probada.** Puerta G2 → 3 cruzada sin revisión independiente, por decisión del autor; D-03 cerrada (ADR-0015); falta preparar el almacén para el token ([etapa-2.md](etapa-2.md)) |
+| 2 | CRYPTON USB Portable | **Implementada y probada.** Puerta G2 → 3 cruzada sin revisión independiente, por decisión del autor; D-03 cerrada (ADR-0015); almacén preparado para el token (ADR-0019) ([etapa-2.md](etapa-2.md)) |
 | 3 | CRYPTON Communications | **No iniciada** |
 | 4 | CRYPTON Guardian | **Adelantada en parte:** diagnóstico determinista, recomendaciones por reglas, reparación firmada. Falta lo propio de la etapa: asistente de IA aislado, monitor y políticas |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
 
 **Dónde estamos:** al final de la etapa 2. El software de las etapas 1 y 2 está hecho y es la
-versión entregable 1.0.0. Antes de empezar la etapa 3 queda
-preparar el almacén para el token. La revisión externa se hará tras la etapa 4 (§ 4).
+versión entregable 1.0.0. El almacén ya admite
+un token (ADR-0019), así que se puede empezar la etapa 3. La revisión externa se hará tras la etapa 4 (§ 4).
 
 ## 3. Criterios de aceptación mínimos del prototipo software (cap. 15)
 
@@ -59,7 +59,7 @@ preparar el almacén para el token. La revisión externa se hará tras la etapa 
 | D-09 | 64 MiB / 3 como candidato principal; 19 MiB / 2 como mínimo provisional. La medición en un equipo modesto se deja para mucho más adelante | No, aplazada: siguen los valores provisionales | ADR-0005 |
 | D-10 | Mínimo de 4 KiB en el formato; bloque de 64 KiB / 16 KiB, con la escritura agrupada en 4 MiB / 256 KiB | Sí, sin medir en un equipo modesto | ADR-0003, 0016 |
 | G2 → 3 | Entregar todo a un revisor externo al terminar las etapas que no dependen del hardware (3 y 4). Se cruza la puerta **sin** la revisión que pide la memoria | Cruzada con ese riesgo aceptado | [Solicitud](../revision/identidad-autenticacion.md) |
-| D-03 | Mantener A hasta las etapas de hardware; el token **descifrará en su interior** (la clave privada no sale) | Sí. Falta preparar el almacén antes de congelarlo | ADR-0015 |
+| D-03 | Mantener A hasta las etapas de hardware; el token **descifrará en su interior** (la clave privada no sale) | Sí. El almacén ya está preparado, con un token simulado | ADR-0015, 0019 |
 | Firma de código | No comprar un certificado por ahora: es un proyecto personal | Sí, de momento | [firma-de-codigo.md](../revision/firma-de-codigo.md) |
 | D-02 | Suite híbrida experimental con X-Wing antes de congelar CRP 1.0; sin mezclar destinatarios; ML-DSA más adelante | Implementada, con huella nueva (opción B); falta la revisión externa | ADR-0017 |
 | D-05 | Se cierra al preparar la etapa 3. De partida, HPKE con firma del remitente entre dos identidades; MLS para grupos (exige un orden común de los cambios, difícil sin conexión); si se requiere secreto adelantado, evaluar un diseño como el de Signal | No, por decisión | Esta tabla |
@@ -77,7 +77,8 @@ Lo que queda para cerrar las etapas 1 y 2:
    * ~~Suite híbrida X-Wing~~ **Hecha** (D-02, [ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)): se
      revisa junto con el formato y las identidades.
    * ~~Papel del token~~ **Decidido** (D-03, ADR-0015): descifra en su interior.
-   * **Preparar el almacén** para identidades sin clave privada local, antes de congelarlo.
+   * ~~Preparar el almacén~~ **Hecho** ([ADR-0019](../adr/0019-identidades-en-token.md)): admite identidades
+     sin clave privada local. Queda decidir cómo recuperar el acceso si se pierde el token.
 
 > **Riesgo aceptado (2026-12-22).** La memoria pide revisar la identidad y la autenticación antes de la
 > etapa 3. El autor prefiere una sola revisión con todo el software terminado. Consecuencia: si el

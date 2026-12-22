@@ -1,10 +1,37 @@
 //! Firmas Ed25519 (RFC 8032).
 
-use crypton_types::Secret;
+use crypton_types::{Error, Result, Secret};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rand_core::OsRng;
 
 pub const SIGNATURE_LEN: usize = 64;
+
+/// Clave privada de firma en uso: en memoria o en un token (ADR-0019), que
+/// puede fallar (desconectado, sin autorizar).
+pub trait Ed25519Key: core::fmt::Debug {
+    fn public_key(&self) -> [u8; 32];
+    fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN]>;
+}
+
+impl Ed25519Key for Ed25519Secret {
+    fn public_key(&self) -> [u8; 32] {
+        self.public_key()
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN]> {
+        Ok(self.sign(message))
+    }
+}
+
+/// Firma y comprueba el resultado antes de entregarlo: una firma errónea de un
+/// token averiado o manipulado no debe llegar a un contenedor o a un registro.
+pub fn sign_checked(key: &dyn Ed25519Key, message: &[u8]) -> Result<[u8; SIGNATURE_LEN]> {
+    let sig = key.sign(message)?;
+    if !verify(&key.public_key(), message, &sig) {
+        return Err(Error::Crypto("la firma generada no es válida"));
+    }
+    Ok(sig)
+}
 
 /// Clave privada de firma. Se borra al destruirse y nunca se imprime.
 pub struct Ed25519Secret(SigningKey);

@@ -4,6 +4,24 @@ use crypton_types::{Error, Result, Secret};
 use rand_core::OsRng;
 use x25519_dalek::{PublicKey, StaticSecret};
 
+/// Clave privada X25519 en uso: en memoria ([`X25519Secret`]) o en un token que
+/// no la entrega (ADR-0019).
+pub trait X25519Key: core::fmt::Debug {
+    fn public_key(&self) -> [u8; 32];
+    /// Ver [`X25519Secret::agree`].
+    fn agree(&self, peer: &[u8; 32]) -> Result<Secret<[u8; 32]>>;
+}
+
+impl X25519Key for X25519Secret {
+    fn public_key(&self) -> [u8; 32] {
+        self.public_key()
+    }
+
+    fn agree(&self, peer: &[u8; 32]) -> Result<Secret<[u8; 32]>> {
+        self.agree(peer)
+    }
+}
+
 /// Clave privada X25519. Se borra al destruirse y nunca se imprime.
 pub struct X25519Secret(StaticSecret);
 

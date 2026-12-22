@@ -3,10 +3,10 @@
 use std::io::{Read, Write};
 
 use crypton_crypto::aead::{self, AeadKey, NONCE_LEN, TAG_LEN};
-use crypton_crypto::ed25519::{self, Ed25519Secret};
+use crypton_crypto::ed25519::{self, Ed25519Key};
 use crypton_crypto::hash::Sha256Stream;
-use crypton_crypto::x25519::X25519Secret;
-use crypton_crypto::xwing::{self, XWingSecret};
+use crypton_crypto::x25519::{X25519Key, X25519Secret};
+use crypton_crypto::xwing::{self, XWingKey, XWingSecret};
 use crypton_crypto::{
     hash, kdf, rng, suite_name, SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 as SUITE_1,
     SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305 as SUITE_2,
@@ -74,9 +74,9 @@ pub struct RecipientKey {
 #[derive(Debug)]
 pub struct DecryptionKey<'a> {
     pub fingerprint: Fingerprint,
-    pub secret: &'a X25519Secret,
+    pub secret: &'a dyn X25519Key,
     /// Clave de la suite híbrida, si la identidad la tiene.
-    pub xwing: Option<&'a XWingSecret>,
+    pub xwing: Option<&'a dyn XWingKey>,
 }
 
 /// Claves del remitente para firmar un contenedor (CU-02).
@@ -87,7 +87,7 @@ pub struct Signer<'a> {
     pub x25519_public: [u8; 32],
     /// SHA-256 de su clave pública X-Wing, que también cubre la huella.
     pub xwing_digest: Option<[u8; 32]>,
-    pub ed25519: &'a Ed25519Secret,
+    pub ed25519: &'a dyn Ed25519Key,
 }
 
 /// Claves públicas del remitente de un contenedor firmado, ya verificadas.
@@ -308,8 +308,19 @@ fn shuffle<T>(items: &mut [T]) -> Result<()> {
     Ok(())
 }
 
-/// Intenta abrir una entrada con una identidad. `None` si no es para ella.
-fn unwrap_cek(e: &RecipientEntry, key: &DecryptionKey<'_>) -> Option<Secret<[u8; 32]>> {
+/// Un fallo criptográfico significa «no es para esta clave». Uno del token, no:
+/// hay que contarlo, o parecería que no se es destinatario.
+fn not_ours<T>(r: Result<T>) -> Result<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e @ Error::Token(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Intenta abrir una entrada con una identidad. `None` si no es para ella;
+/// error solo si falló el token que guarda su clave.
+fn unwrap_cek(e: &RecipientEntry, key: &DecryptionKey<'_>) -> Result<Option<Secret<[u8; 32]>>> {
     let (key_ref, ephemeral, wrapped, labels) = match e {
         RecipientEntry::Anonymous {
             ephemeral_public,
@@ -321,7 +332,7 @@ fn unwrap_cek(e: &RecipientEntry, key: &DecryptionKey<'_>) -> Option<Secret<[u8;
             wrapped_cek,
         } => {
             if *key_ref != key.fingerprint.short() {
-                return None;
+                return Ok(None);
             }
             (Some(key_ref), ephemeral_public, wrapped_cek, &LABELS_V0)
         }
@@ -331,17 +342,23 @@ fn unwrap_cek(e: &RecipientEntry, key: &DecryptionKey<'_>) -> Option<Secret<[u8;
         } => {
             // ML-KEM no avisa si el cifrado no era para esta clave: lo dice la
             // etiqueta de la CEK envuelta.
-            let sk = key.xwing?;
-            let shared = sk.decapsulate(ciphertext).ok()?;
+            let Some(sk) = key.xwing else {
+                return Ok(None);
+            };
+            let Some(shared) = not_ours(sk.decapsulate(ciphertext))? else {
+                return Ok(None);
+            };
             let wk = hybrid_wrap_key(shared.expose(), ciphertext, &sk.public_key());
-            return open_cek(&wk, &hybrid_wrap_aad(ciphertext), wrapped_cek);
+            return Ok(open_cek(&wk, &hybrid_wrap_aad(ciphertext), wrapped_cek));
         }
-        RecipientEntry::Unknown { .. } => return None,
+        RecipientEntry::Unknown { .. } => return Ok(None),
     };
     let own_pub = key.secret.public_key();
-    let shared = key.secret.agree(ephemeral).ok()?;
+    let Some(shared) = not_ours(key.secret.agree(ephemeral))? else {
+        return Ok(None);
+    };
     let wk = wrap_key(shared.expose(), ephemeral, &own_pub, labels.wrap);
-    open_cek(&wk, &wrap_aad(key_ref, ephemeral), wrapped)
+    Ok(open_cek(&wk, &wrap_aad(key_ref, ephemeral), wrapped))
 }
 
 fn open_cek(key: &Secret<[u8; 32]>, aad: &[u8], wrapped: &[u8; 48]) -> Option<Secret<[u8; 32]>> {
@@ -464,7 +481,7 @@ pub fn encrypt<R: Read, W: Write>(
     }
     if let (Some(sg), Some(h)) = (&opts.signer, signed_content) {
         let digest = h.finalize();
-        let sig = sg.ed25519.sign(&[labels.signature, &digest].concat());
+        let sig = ed25519::sign_checked(sg.ed25519, &[labels.signature, &digest].concat())?;
         let key = kdf::hkdf_sha256(cek.expose(), &salt, labels.trailer);
         let trailer = aead::seal(key.expose(), &[0u8; NONCE_LEN], &header.mac, &sig)?;
         debug_assert_eq!(trailer.len(), TRAILER_LEN);
@@ -477,6 +494,28 @@ pub fn encrypt<R: Read, W: Write>(
         blocks: index,
         container_sha256,
     })
+}
+
+/// Clave por clave y en su orden, para no usar un token si basta con una clave
+/// anterior. Si falla un token, se prueban las demás antes de dar el error.
+fn find_cek(
+    entries: &[RecipientEntry],
+    keys: &[DecryptionKey<'_>],
+) -> Result<(Secret<[u8; 32]>, Fingerprint)> {
+    let mut failed = None;
+    for k in keys {
+        for e in entries {
+            match unwrap_cek(e, k) {
+                Ok(Some(cek)) => return Ok((cek, k.fingerprint)),
+                Ok(None) => {}
+                Err(err) => {
+                    failed.get_or_insert(err);
+                    break;
+                }
+            }
+        }
+    }
+    Err(failed.unwrap_or(Error::NotRecipient))
 }
 
 /// Descifra un contenedor. Cada bloque se autentica antes de escribirse en
@@ -497,14 +536,7 @@ pub fn decrypt<R: Read, W: Write>(
 
     // Las entradas de CRP 1.0 no dicen para quién son: se prueba cada una con
     // cada identidad propia (como mucho 64 entradas).
-    let (cek, recipient) = header
-        .recipients
-        .iter()
-        .find_map(|e| {
-            keys.iter()
-                .find_map(|k| unwrap_cek(e, k).map(|cek| (cek, k.fingerprint)))
-        })
-        .ok_or(Error::NotRecipient)?;
+    let (cek, recipient) = find_cek(&header.recipients, keys)?;
 
     let ck = derive_keys(cek.expose(), &header.salt, labels);
     if !hash::hmac_sha256_verify(
@@ -728,6 +760,6 @@ mod tests {
             secret: &sk,
             xwing: None,
         };
-        assert!(unwrap_cek(&e, &key).is_none());
+        assert!(unwrap_cek(&e, &key).unwrap().is_none());
     }
 }

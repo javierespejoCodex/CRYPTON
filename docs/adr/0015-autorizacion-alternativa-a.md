@@ -50,6 +50,9 @@ se pierde, porque una clave que no sale del token no entra en la copia de seguri
 Límite: el token protege la clave, no el contenido. Un equipo comprometido sigue viendo el archivo
 descifrado y puede pedir operaciones mientras el token esté conectado y desbloqueado.
 
+**Hecho** (2026-12-22): el almacén está preparado y probado con un token simulado
+([ADR-0019](0019-identidades-en-token.md)).
+
 ## Consecuencias
 * El medio portable se usa con credencial y, opcionalmente, archivo de clave fuera del medio.
 * El formato de cuenta ya es extensible (campo `factor`, ADR-0014): añadir un factor no exigirá

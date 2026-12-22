@@ -35,7 +35,7 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Ataque fuera de línea a la credencial.** Quien copie `keystore.json` puede probar
   credenciales sin el contador de intentos; solo le frena el coste de Argon2id. Usa credenciales
   largas o activa el archivo de clave, que hace inútil este ataque mientras el archivo no se
-  copie con el medio. Un token independiente (alternativa B de D-03) queda para las etapas 5–6.
+  copie con el medio. Un token independiente (alternativa B de D-03) queda para las etapas 5–7; el almacén ya lo admite (ADR-0019).
 * **Un USB no es una raíz de confianza (cap. 11).** Un programa alterado puede saltarse su propia
   comprobación de integridad: esta detecta daños y alteraciones torpes, no a un atacante que
   reescriba el binario. Frente a él, verifica el medio desde una copia de confianza
@@ -73,6 +73,10 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   modificado podría firmar o revocar en nombre de una identidad. Solo la cuenta de operador
   está separada criptográficamente. Para una separación real, el administrador debe custodiar
   identidades en otra instalación o en un token (etapas 2 y 6).
+* **Identidades en un token** (ADR-0019; todavía sin token real). El token protege la clave, no el
+  contenido: un equipo comprometido ve lo que se descifra en él y puede pedir operaciones mientras el
+  token esté conectado y desbloqueado. Quien escriba en `keystore.json` puede cambiar el número de serie
+  (denegación de servicio), pero no hacer pasar otras claves por las de la identidad.
 * **Distribución de revocaciones.** Es manual (archivo offline). Entre una revocación y la
   llegada de la lista siguiente, un contacto revocado puede seguir aceptándose: el riesgo se
   acota con el aviso a partir de 7 días y el bloqueo a partir de 30 (valores iniciales, D-11). Sin autoridades configuradas no hay referencia de antigüedad. Un atacante que impida
