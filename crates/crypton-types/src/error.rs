@@ -75,6 +75,10 @@ pub enum Error {
     #[error("token: {0}")]
     Token(String),
 
+    /// Mensaje rechazado o que no se puede enviar. No se muestra su contenido.
+    #[error("mensaje: {0}")]
+    Message(String),
+
     #[error("operación fuera de política: {0}")]
     Policy(String),
 

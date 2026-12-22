@@ -1,7 +1,7 @@
 # Especificación de los mensajes de CRYPTON 0.1
 
 Estado: **borrador** ([ADR-0020](../adr/0020-mensajes-con-claves-de-un-solo-uso.md)). Implementación de
-referencia: `crates/crypton-protocol`; todavía no la usan ni la CLI ni la aplicación. Solo cubre conversaciones entre dos identidades; los grupos se añadirán después.
+referencia: `crates/crypton-protocol` y, para los archivos y el almacén, `crates/crypton-core/src/messages.rs`; todavía no la usan ni la CLI ni la aplicación. Solo cubre conversaciones entre dos identidades; los grupos se añadirán después.
 
 Enteros en *big-endian*. `‖` es concatenación. `H` es SHA-256. Fechas en segundos Unix (u64). «Contenedor» es un
 [CRP 1.0](crp-v1.0.md) con la suite `0x0002` y **una sola** entrada de destinatario, sin relleno de entradas.

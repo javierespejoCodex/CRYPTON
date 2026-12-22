@@ -21,6 +21,8 @@
 //! credencial pasa a ser la cuenta «admin» y su clave derivada actúa como
 //! KEK del almacén; al cambiar esa credencial queda envuelta como las demás.
 
+pub mod messages;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

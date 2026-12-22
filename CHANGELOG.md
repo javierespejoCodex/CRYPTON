@@ -17,7 +17,10 @@
   token que descifra y firma en su interior. Solo hay uno simulado para las pruebas; ni la aplicación ni la
   CLI lo ofrecen todavía. Los almacenes existentes no cambian.
 - **Protocolo de mensajes** (etapa 3, ADR-0020): formato, tarjetas, claves de un solo uso y reglas de la
-  conversación, con vectores fijos y un modelo formal. Ni la aplicación ni la CLI lo usan todavía.
+  conversación, con vectores fijos y un modelo formal.
+- **Mensajes en el núcleo** (ADR-0021): enviar, recibir, confirmar, reenviar, conservar y cerrar, con las
+  conversaciones selladas en `mensajes/` y fuera de las copias de seguridad. Ni la aplicación ni la CLI
+  lo ofrecen todavía.
 - Escritorio: **modo oscuro** (claro, oscuro o el del sistema), **tiempo de bloqueo** de 1, 2, 5, 10 o 15
   minutos y **primeros pasos** guiados en Inicio.
 

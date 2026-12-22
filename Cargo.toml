@@ -35,6 +35,7 @@ crypton-auth = { path = "crates/crypton-auth" }
 crypton-core = { path = "crates/crypton-core" }
 crypton-api = { path = "crates/crypton-api" }
 crypton-update = { path = "crates/crypton-update" }
+crypton-protocol = { path = "crates/crypton-protocol" }
 crypton-testkit = { path = "crates/crypton-testkit" }
 
 # Criptografía (RustCrypto / dalek; D-01 cerrada, ADR-0004)

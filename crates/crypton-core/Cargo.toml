@@ -14,12 +14,14 @@ crypton-format.workspace = true
 crypton-keystore.workspace = true
 crypton-auth.workspace = true
 crypton-identity.workspace = true
+crypton-protocol.workspace = true
 crypton-storage.workspace = true
 crypton-platform.workspace = true
 hex.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+crypton-crypto.workspace = true
 crypton-testkit.workspace = true
 serde_json.workspace = true
 

@@ -10,6 +10,8 @@ pub enum Operation {
     Encrypt,
     Decrypt,
     Verify,
+    /// Leer, enviar y gestionar conversaciones.
+    Messages,
     CreateIdentity,
     RevokeIdentity,
     RotateIdentity,
@@ -35,6 +37,7 @@ impl Operation {
             Operation::Encrypt => "cifrar",
             Operation::Decrypt => "descifrar",
             Operation::Verify => "verificar contenedores",
+            Operation::Messages => "usar los mensajes",
             Operation::CreateIdentity => "aprovisionar identidades",
             Operation::RevokeIdentity => "revocar identidades",
             Operation::RotateIdentity => "rotar identidades",
@@ -59,6 +62,7 @@ impl Operation {
             Operation::Encrypt => "encrypt",
             Operation::Decrypt => "decrypt",
             Operation::Verify => "verify",
+            Operation::Messages => "messages",
             Operation::CreateIdentity => "identity.create",
             Operation::RevokeIdentity => "identity.revoke",
             Operation::RotateIdentity => "identity.rotate",
@@ -88,7 +92,7 @@ pub fn permits(role: Role, op: Operation) -> bool {
     use Operation::*;
     match op {
         ChangeOwnCredential | Login => true,
-        Encrypt | Decrypt | Verify => matches!(role, Role::User | Role::Admin),
+        Encrypt | Decrypt | Verify | Messages => matches!(role, Role::User | Role::Admin),
         Diagnose => matches!(role, Role::Operator | Role::Admin),
         CreateIdentity
         | RevokeIdentity
@@ -390,6 +394,7 @@ mod tests {
             Encrypt,
             Decrypt,
             Verify,
+            Messages,
             CreateIdentity,
             RevokeIdentity,
             RotateIdentity,

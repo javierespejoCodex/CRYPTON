@@ -36,10 +36,26 @@ pub enum ProtocolError {
     CorruptState(&'static str),
     #[error("error criptográfico: {0}")]
     Crypto(String),
+    /// El token que guarda la identidad no está o ha fallado.
+    #[error("token: {0}")]
+    Token(String),
+}
+
+impl From<ProtocolError> for crypton_types::Error {
+    fn from(e: ProtocolError) -> Self {
+        match e {
+            ProtocolError::CorruptState(what) => Self::Corrupt(format!("conversación: {what}")),
+            ProtocolError::Token(why) => Self::Token(why),
+            other => Self::Message(other.to_string()),
+        }
+    }
 }
 
 impl From<crypton_types::Error> for ProtocolError {
     fn from(e: crypton_types::Error) -> Self {
-        Self::Crypto(e.to_string())
+        match e {
+            crypton_types::Error::Token(why) => Self::Token(why),
+            e => Self::Crypto(e.to_string()),
+        }
     }
 }

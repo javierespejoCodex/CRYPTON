@@ -37,7 +37,7 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-protocol | types, crypto, identity — no conoce CRP, el disco ni la red (ADR-0020) |
 | crypton-keystore | types, crypto, storage, identity |
 | crypton-auth | types, crypto, keystore |
-| crypton-core | types, format, keystore, auth, identity, storage, **platform** (ver ADR-0002) |
+| crypton-core | types, format, keystore, auth, identity, storage, protocol, **platform** (ver ADR-0002) |
 | crypton-api | core, platform, update (expone `portable::*`, ADR-0014) |
 | crypton-update | types, crypto, platform |
 | crypton-cli / crypton-desktop | api |
@@ -81,6 +81,7 @@ autenticarse contra el almacén, con la misma política de intentos que la CLI.
 | Archivo | Contenido | Secretos |
 |---|---|---|
 | `keystore.json` (`crypton-keystore/v1`) | cuentas (nombre, rol, parámetros Argon2id y sal, KEK del almacén **envuelta**; el operador solo tiene un bloque de comprobación), identidades propias con claves privadas **selladas**, autoridades y política de revocación | solo sellados |
+| `mensajes/` | por conversación, un estado (`.conv`) y sus mensajes (`.pieza`), todo **sellado**; fuera de las copias de seguridad (ADR-0021) | sí, selladas |
 | `contacts.json` | documentos públicos de terceros, su estado, quién los revocó y cuándo se comprobó su huella | no |
 | `backup-state.json` | fecha de la última copia y huellas propias que incluía, para recordarla | no |
 | `auth-state.json` | contador de intentos y fin de bloqueo de cada cuenta | no |

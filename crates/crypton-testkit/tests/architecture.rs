@@ -41,6 +41,7 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
                 "crypton-identity",
                 "crypton-storage",
                 "crypton-platform",
+                "crypton-protocol",
             ][..],
         ),
         // La API expone también el medio portable (etapa 2, ADR-0014).

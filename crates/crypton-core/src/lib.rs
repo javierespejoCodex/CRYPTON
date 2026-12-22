@@ -5,6 +5,8 @@
 //! incluye CU-07 (autenticar y autorizar según el rol de la cuenta) y deja un
 //! evento sin secretos (RF-09).
 
+mod messages;
+
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +34,11 @@ pub use crypton_keystore::{
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
 pub use crypton_types::credential_check::{check as check_credential, Strength};
 pub use crypton_types::{
-    Credential, Error, Fingerprint, Profile, Result, Role, DAY_SECS, MIN_CREDENTIAL_LEN,
+    Credential, Error, Fingerprint, Profile, Result, Role, Secret, DAY_SECS, MIN_CREDENTIAL_LEN,
+};
+pub use messages::{
+    ConversationState, ConversationSummary, Conversations, MessageDraft, MessageReceived,
+    MessageReport, MessageView, PendingMessage, StoredMessage,
 };
 
 /// Resumen de una identidad (propia o contacto).
@@ -664,6 +670,9 @@ impl Crypton {
     /// operación concreta) y devuelve su resumen.
     pub fn authenticate(&self, credential: &Credential) -> Result<AccountSummary> {
         let access = self.authorize(credential, Operation::Login)?;
+        if let Ok(unlocked) = access.keys() {
+            self.tidy_messages(unlocked);
+        }
         self.account_summary(&access.account)
     }
 
