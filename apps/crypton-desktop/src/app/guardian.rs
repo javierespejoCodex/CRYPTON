@@ -253,6 +253,44 @@ impl CryptonApp {
                 "Para restaurar una copia del almacén, abre CRYPTON en un equipo o carpeta sin almacén y elige «Restaurar una copia» (con la credencial de la copia).",
             );
         });
+        ui.add_space(4.0);
+
+        // --- Rastros en este equipo (R13)
+        theme::card(ui, "Rastros en este equipo", |ui| {
+            ui.label(
+                "CRYPTON no guarda en el equipo ni tus archivos, ni sus nombres, ni tu credencial. El sistema sí registra que se ejecutó un programa.",
+            );
+            if crypton_api::host::gpu_cache_dir().is_some() {
+                ui.add_space(3.0);
+                theme::hint(
+                    ui,
+                    "Windows guarda en la caché de la tarjeta gráfica (D3DSCache) la ruta de esta aplicación. Puedes borrar esas entradas; la de la sesión actual está en uso y se vuelve a crear: para borrarla del todo, cierra la aplicación y ejecuta «crypton host clean-gpu-cache».",
+                );
+                if ui
+                    .button("Limpiar la caché de la GPU")
+                    .on_hover_text(
+                        "Borra solo las entradas de CRYPTON; las de otros programas no se tocan.",
+                    )
+                    .clicked()
+                {
+                    let r = crypton_api::host::clean_gpu_cache();
+                    let msg = match (r.found, r.in_use) {
+                        (0, _) => "No hay entradas de CRYPTON en la caché de la GPU.".to_owned(),
+                        (_, 0) => format!("Caché de la GPU: {} entradas de CRYPTON borradas.", r.removed),
+                        (_, n) => format!(
+                            "Caché de la GPU: {} borradas; {n} en uso por esta sesión (se borra con la aplicación cerrada: crypton host clean-gpu-cache).",
+                            r.removed
+                        ),
+                    };
+                    self.push(Level::Info, msg);
+                }
+            }
+            ui.add_space(3.0);
+            theme::hint(
+                ui,
+                "Prefetch y otros registros de Windows no se pueden borrar desde CRYPTON. En un equipo ajeno, la CLI deja menos rastro que la aplicación de escritorio.",
+            );
+        });
     }
 
     fn software_detail(&self) -> String {

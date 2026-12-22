@@ -33,7 +33,7 @@ use egui_file_dialog::{FileDialog, FileDialogLabels};
 
 use crate::logic::{self, Availability, Op, Section, INACTIVITY_TIMEOUT_SECS};
 use crate::theme::{self, Level};
-use crate::worker::{Done, Job, Outcome, Worker};
+use crate::worker::{BatchReport, Done, Job, Outcome, Worker};
 
 /// Para qué se abrió el diálogo de archivos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +112,8 @@ struct EncryptForm {
     step: usize,
     input: Option<PathBuf>,
     input_size: Option<u64>,
+    /// Lote: archivos además de `input`; cada uno va a `<archivo>.crp`.
+    extra: Vec<PathBuf>,
     output: Option<PathBuf>,
     selected: BTreeSet<Fingerprint>,
     filter: String,
@@ -123,6 +125,7 @@ struct EncryptForm {
     /// Confirmación explícita de los avisos de la revisión.
     ack_warnings: bool,
     result: Option<EncryptReport>,
+    batch: Option<BatchReport>,
     verify: Option<(Level, String)>,
     error: Option<String>,
 }
@@ -380,7 +383,10 @@ impl CryptonApp {
             return;
         };
         ui.ctx().request_repaint_after(Duration::from_millis(150));
-        ui.label(label);
+        match p.item() {
+            Some((i, n)) => ui.label(format!("{label} Archivo {i} de {n}.")),
+            None => ui.label(label),
+        };
         let fraction = p.fraction();
         let bar = egui::ProgressBar::new(fraction.unwrap_or(0.0)).animate(true);
         ui.add(match fraction {
@@ -483,6 +489,7 @@ impl CryptonApp {
         clear(&mut self.cred_input);
         clear(&mut self.cred_confirm);
         self.enc.result = None;
+        self.enc.batch = None;
         self.enc.verify = None;
         if self.enc.step > enc_step::REVIEW {
             self.enc.step = enc_step::REVIEW;
@@ -602,6 +609,20 @@ impl CryptonApp {
                     self.push(Level::Warn, w.clone());
                 }
                 self.enc.result = Some(r);
+                self.enc.batch = None;
+                self.enc.error = None;
+                self.enc.step = enc_step::RESULT;
+            }
+            Ok(Outcome::EncryptedMany(b)) => {
+                self.push(Level::Ok, format!("{} archivos cifrados.", b.reports.len()));
+                if let Some((p, why)) = &b.failed {
+                    self.push(
+                        Level::Warn,
+                        format!("El lote se detuvo en {}: {why}", p.display()),
+                    );
+                }
+                self.enc.result = None;
+                self.enc.batch = Some(b);
                 self.enc.error = None;
                 self.enc.step = enc_step::RESULT;
             }
@@ -935,15 +956,29 @@ impl CryptonApp {
 
     /// Archivos arrastrados a la ventana: van a la sección visible.
     fn dropped_file(&mut self, ctx: &egui::Context) {
-        let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
-        else {
+        let paths: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        let Some(path) = paths.first().cloned() else {
             return;
         };
-        if !self.active() || !path.is_file() {
+        if !self.active() {
+            return;
+        }
+        // Cifrar admite varios archivos y carpetas; lo demás, un archivo.
+        if self.section == Section::Encrypt && self.enc.step <= enc_step::REVIEW {
+            self.set_encrypt_inputs(&paths);
+            return;
+        }
+        if !path.is_file() {
             return;
         }
         match self.section {
-            Section::Encrypt if self.enc.step <= enc_step::REVIEW => self.set_encrypt_input(path),
             Section::Decrypt if self.dec.step != dec_step::RUNNING => {
                 self.set_decrypt_input(ctx, path)
             }
@@ -955,7 +990,21 @@ impl CryptonApp {
         }
     }
 
+    /// Archivos y carpetas elegidos para cifrar: uno es una operación normal;
+    /// varios, un lote (un contenedor por archivo, junto al original).
+    fn set_encrypt_inputs(&mut self, paths: &[PathBuf]) {
+        let mut files = logic::expand_inputs(paths).into_iter();
+        let Some(first) = files.next() else {
+            self.push(Level::Info, "No hay archivos que cifrar en lo elegido.");
+            return;
+        };
+        self.set_encrypt_input(first);
+        self.enc.extra = files.collect();
+    }
+
     fn set_encrypt_input(&mut self, path: PathBuf) {
+        self.enc.extra.clear();
+        self.enc.batch = None;
         self.enc.input_size = std::fs::metadata(&path).ok().map(|m| m.len());
         self.enc.output = Some(logic::default_encrypt_output(&path));
         self.enc.input = Some(path);
@@ -1249,6 +1298,12 @@ impl CryptonApp {
         }
         self.repair_window(&ctx);
         self.dialog.update(&ctx);
+        if let Some(paths) = self.dialog.take_picked_multiple() {
+            self.target = None;
+            if self.active() {
+                self.set_encrypt_inputs(&paths);
+            }
+        }
         if let Some(path) = self.dialog.take_picked() {
             let before_session = matches!(
                 self.target,

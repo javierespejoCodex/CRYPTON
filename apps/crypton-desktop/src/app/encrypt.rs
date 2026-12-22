@@ -81,6 +81,33 @@ impl CryptonApp {
     fn enc_file(&mut self, ui: &mut egui::Ui) {
         theme::card(ui, "Paso 1 · Archivo", |ui| {
             match &self.enc.input {
+                Some(_) if !self.enc.extra.is_empty() => {
+                    let files = self.enc_inputs();
+                    let total: u64 = files
+                        .iter()
+                        .filter_map(|p| std::fs::metadata(p).ok())
+                        .map(|m| m.len())
+                        .sum();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} archivos · {}",
+                            files.len(),
+                            logic::human_bytes(total)
+                        ))
+                        .strong(),
+                    );
+                    const SHOWN: usize = 8;
+                    for p in files.iter().take(SHOWN) {
+                        theme::path_label(ui, p);
+                    }
+                    if files.len() > SHOWN {
+                        theme::hint(ui, &format!("y {} más.", files.len() - SHOWN));
+                    }
+                    theme::hint(
+                        ui,
+                        "Cada archivo se cifra en su propio contenedor, junto al original y con la extensión .crp.",
+                    );
+                }
                 Some(p) => {
                     theme::kv_grid(ui, "enc-file", |ui| {
                         theme::kv(
@@ -114,16 +141,17 @@ impl CryptonApp {
             ui.add_space(3.0);
             ui.horizontal_wrapped(|ui| {
                 let label = if self.enc.input.is_some() {
-                    "Cambiar archivo…"
+                    "Cambiar…"
                 } else {
-                    "Seleccionar archivo…"
+                    "Seleccionar archivos…"
                 };
                 if ui.button(label).clicked() {
-                    self.open_dialog(Target::EncryptInput, false);
+                    self.target = Some(Target::EncryptInput);
+                    self.dialog.pick_multiple();
                 }
                 theme::hint(
                     ui,
-                    "o arrástralo a esta ventana. No se cifra nada hasta el paso 4.",
+                    "Uno o varios archivos, o una carpeta (sus archivos, sin subcarpetas). También puedes arrastrarlos aquí. No se cifra nada hasta el paso 4.",
                 );
             });
         });
@@ -252,15 +280,24 @@ impl CryptonApp {
         }
         theme::card(ui, "Paso 3 · Revisión de la operación", |ui| {
             theme::kv_grid(ui, "enc-review", |ui| {
-                theme::kv(
-                    ui,
-                    "Archivo",
-                    self.enc
-                        .input
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
-                );
+                let batch = !self.enc.extra.is_empty();
+                if batch {
+                    theme::kv(
+                        ui,
+                        "Archivos",
+                        format!("{} (un contenedor por archivo)", self.enc_inputs().len()),
+                    );
+                } else {
+                    theme::kv(
+                        ui,
+                        "Archivo",
+                        self.enc
+                            .input
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                    );
+                }
                 let names: Vec<String> = self
                     .identities
                     .iter()
@@ -305,6 +342,10 @@ impl CryptonApp {
                     logic::crp_output_version(self.enc.sign_as.is_some()),
                 );
                 theme::kv_with(ui, "Destino", |ui, _| {
+                    if batch {
+                        ui.label("Junto a cada archivo, con la extensión .crp");
+                        return;
+                    }
                     if let Some(o) = &self.enc.output {
                         theme::path_label(ui, o);
                     }
@@ -336,8 +377,9 @@ impl CryptonApp {
             ui,
             &format!("Paso 4: se autoriza con la sesión activa de «{account}». El núcleo vuelve a comprobar tu credencial y tu rol."),
         );
+        let batch = !self.enc.extra.is_empty();
         let ready = self.enc.input.is_some()
-            && self.enc.output.is_some()
+            && (batch || self.enc.output.is_some())
             && check.can_encrypt()
             && (!needs_ack || self.enc.ack_warnings)
             && self.idle();
@@ -349,7 +391,28 @@ impl CryptonApp {
                 .add_enabled(ready, theme::primary("Autorizar y cifrar"))
                 .clicked()
             {
-                if let (Some(credential), Some(input), Some(output)) = (
+                if batch {
+                    if let Some(credential) = self.session_credential() {
+                        self.enc.error = None;
+                        self.enc.step = enc_step::RUNNING;
+                        let items = self
+                            .enc_inputs()
+                            .into_iter()
+                            .map(|p| {
+                                let out = logic::default_encrypt_output(&p);
+                                (p, out)
+                            })
+                            .collect();
+                        let job = Job::EncryptMany {
+                            credential,
+                            items,
+                            recipients: selected.clone(),
+                            sign_as: self.enc.sign_as,
+                            overwrite: self.enc.overwrite,
+                        };
+                        self.submit_from(ui.ctx(), Section::Encrypt, job);
+                    }
+                } else if let (Some(credential), Some(input), Some(output)) = (
                     self.session_credential(),
                     self.enc.input.clone(),
                     self.enc.output.clone(),
@@ -370,7 +433,89 @@ impl CryptonApp {
         });
     }
 
+    /// Todos los archivos que se van a cifrar (uno o un lote).
+    fn enc_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.enc
+            .input
+            .iter()
+            .chain(self.enc.extra.iter())
+            .cloned()
+            .collect()
+    }
+
+    fn enc_batch_result(&mut self, ui: &mut egui::Ui) {
+        let Some(b) = &self.enc.batch else {
+            return;
+        };
+        let level = if b.failed.is_some() {
+            Level::Warn
+        } else {
+            Level::Ok
+        };
+        theme::notice(
+            ui,
+            level,
+            format!(
+                "{} archivos cifrados. Cada contenedor se escribió completo.",
+                b.reports.len()
+            ),
+        );
+        ui.add_space(3.0);
+        if let Some((p, why)) = &b.failed {
+            theme::notice(
+                ui,
+                Level::Error,
+                format!(
+                    "Se detuvo en {}: {why}. Quedaron sin cifrar {} archivo(s) más; no hay contenedores a medias.",
+                    p.display(),
+                    b.pending + 1
+                ),
+            );
+            ui.add_space(3.0);
+        }
+        theme::card(ui, "Paso 5 · Resultado", |ui| {
+            for r in &b.reports {
+                theme::kv(
+                    ui,
+                    &logic::human_bytes(r.container_len),
+                    RichText::new(r.output.display().to_string()).monospace(),
+                );
+            }
+            if let Some(r) = b.reports.first() {
+                ui.add_space(3.0);
+                theme::hint(
+                    ui,
+                    &format!(
+                        "Destinatarios: {}. Firma: {}.",
+                        r.recipients
+                            .iter()
+                            .map(|i| i.name.clone())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        r.signed_by
+                            .as_ref()
+                            .map(|i| i.name.clone())
+                            .unwrap_or_else(|| "sin firma".into())
+                    ),
+                );
+            }
+        });
+        ui.add_space(3.0);
+        if ui.add(theme::primary("Cifrar otros archivos")).clicked() {
+            let sign_as = self.enc.sign_as;
+            self.enc = EncryptForm {
+                sign_as,
+                sign_defaulted: true,
+                ..EncryptForm::default()
+            };
+        }
+    }
+
     fn enc_result(&mut self, ui: &mut egui::Ui) {
+        if self.enc.batch.is_some() {
+            self.enc_batch_result(ui);
+            return;
+        }
         let Some(r) = &self.enc.result else {
             self.enc.step = enc_step::FILE;
             return;

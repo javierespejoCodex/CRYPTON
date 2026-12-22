@@ -16,6 +16,13 @@ pub use crypton_core::{
     DAY_SECS, DEFAULT_ADMIN_ACCOUNT, MIN_CREDENTIAL_LEN,
 };
 
+/// Rastros que el sistema operativo deja fuera del control de CRYPTON (R13).
+pub mod host {
+    pub use crypton_platform::host_traces::{
+        clean_gpu_cache, gpu_cache_dir, mentions_crypton, GpuCacheClean,
+    };
+}
+
 /// Medio portable (etapa 2): integridad del software, instalación,
 /// actualización y reparación con control anti-*rollback* (ADR-0014).
 pub mod portable {

@@ -5,6 +5,8 @@
 //! de la plataforma. La entropía se
 //! obtiene del CSPRNG del sistema a través de `crypton-crypto`.
 
+pub mod host_traces;
+
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 

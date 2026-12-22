@@ -252,6 +252,9 @@ struct ProgressState {
     done: AtomicU64,
     total: AtomicU64,
     cancelled: AtomicBool,
+    /// En un lote: archivo en curso (desde 1) y número de archivos.
+    item: AtomicU64,
+    items: AtomicU64,
 }
 
 impl Progress {
@@ -283,6 +286,18 @@ impl Progress {
     pub fn fraction(&self) -> Option<f32> {
         let total = self.total();
         (total > 0).then(|| (self.done() as f64 / total as f64).min(1.0) as f32)
+    }
+
+    /// En un lote, indica el archivo en curso (desde 1) de `n`.
+    pub fn set_item(&self, i: u64, n: u64) {
+        self.0.item.store(i, Ordering::Relaxed);
+        self.0.items.store(n, Ordering::Relaxed);
+    }
+
+    /// Archivo en curso y número de archivos, si es un lote.
+    pub fn item(&self) -> Option<(u64, u64)> {
+        let n = self.0.items.load(Ordering::Relaxed);
+        (n > 1).then(|| (self.0.item.load(Ordering::Relaxed), n))
     }
 
     fn start(&self, total: u64) {
@@ -353,6 +368,14 @@ impl Crypton {
     /// mirar si se han cancelado. `None` lo desactiva.
     pub fn set_progress(&self, progress: Option<Progress>) {
         *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = progress;
+    }
+
+    /// Seguimiento de progreso activo, si lo hay.
+    pub fn progress(&self) -> Option<Progress> {
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Abre `input` para leerlo con seguimiento del progreso.

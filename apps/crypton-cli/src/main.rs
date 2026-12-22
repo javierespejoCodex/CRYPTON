@@ -127,6 +127,9 @@ enum Cmd {
     Medium(MediumCmd),
     /// Muestra plataforma, perfil, directorio de datos y versión.
     Info,
+    /// Rastros que el sistema deja en este equipo (R13).
+    #[command(subcommand)]
+    Host(HostCmd),
 }
 
 #[derive(Subcommand, Debug)]
@@ -250,6 +253,14 @@ enum KeyFileCmd {
 }
 
 #[derive(Subcommand, Debug)]
+enum HostCmd {
+    /// Borra las entradas de la caché de sombreadores de Windows (D3DSCache)
+    /// que revelan que se usó la aplicación de escritorio y desde dónde.
+    /// Ejecútalo con la aplicación de escritorio cerrada.
+    CleanGpuCache,
+}
+
+#[derive(Subcommand, Debug)]
 enum MediumCmd {
     /// Comprueba firma, resúmenes, versión y archivos inesperados de un medio.
     Verify {
@@ -365,7 +376,7 @@ fn startup_gate(cmd: &Cmd) -> Result<(), Error> {
             for p in &r.problems {
                 eprintln!("problema: {p}");
             }
-            if matches!(cmd, Cmd::Medium(_) | Cmd::Info) {
+            if matches!(cmd, Cmd::Medium(_) | Cmd::Info | Cmd::Host(_)) {
                 eprintln!("aviso: el software de este medio no está íntegro; solo se permite diagnosticar y reparar");
                 Ok(())
             } else {
@@ -880,6 +891,29 @@ fn run(cli: Cli) -> Result<(), Error> {
             )?;
             println!("Almacén restaurado en {}", c.home().display());
             print_identities(&c.identities());
+        }
+
+        Cmd::Host(HostCmd::CleanGpuCache) => {
+            let r = crypton_api::host::clean_gpu_cache();
+            if !r.supported {
+                println!(
+                    "Esta plataforma no tiene una caché de sombreadores conocida que limpiar."
+                );
+            } else if r.found == 0 {
+                println!("No hay entradas de CRYPTON en la caché de sombreadores.");
+            } else {
+                println!(
+                    "Entradas de CRYPTON en la caché de sombreadores: {} encontradas, {} borradas.",
+                    r.found, r.removed
+                );
+                if r.in_use > 0 {
+                    println!(
+                        "{} en uso: cierra la aplicación de escritorio y vuelve a ejecutar esta orden.",
+                        r.in_use
+                    );
+                }
+            }
+            println!("Prefetch, BAM y Amcache no se pueden borrar desde CRYPTON (ver la guía de usuario).");
         }
 
         Cmd::Info => {

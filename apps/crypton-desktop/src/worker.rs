@@ -80,6 +80,14 @@ pub enum Job {
         sign_as: Option<Fingerprint>,
         overwrite: bool,
     },
+    /// Varios archivos, cada uno en su propio contenedor (entrada, salida).
+    EncryptMany {
+        credential: Credential,
+        items: Vec<(PathBuf, PathBuf)>,
+        recipients: Vec<Fingerprint>,
+        sign_as: Option<Fingerprint>,
+        overwrite: bool,
+    },
     Decrypt {
         credential: Credential,
         input: PathBuf,
@@ -190,6 +198,7 @@ impl Job {
             Job::ImportRevocationList { .. } => "Aplicando la lista de revocación…",
             Job::Diagnose { .. } => "Diagnosticando…",
             Job::Encrypt { .. } => "Cifrando…",
+            Job::EncryptMany { .. } => "Cifrando los archivos…",
             Job::Decrypt { .. } => "Verificando y descifrando…",
             Job::Verify { .. } => "Verificando…",
             Job::Inspect { .. } => "Leyendo metadatos…",
@@ -230,9 +239,22 @@ pub enum Outcome {
     KeyFileChanged(Option<PathBuf>),
     Message(String),
     Encrypted(EncryptReport),
+    /// Lote: contenedores creados y, si se detuvo, el archivo que falló.
+    EncryptedMany(BatchReport),
     Decrypted(DecryptReport),
     Verified(VerifyReport),
     Inspected(InspectReport),
+}
+
+/// Resultado de cifrar varios archivos.
+#[derive(Debug, Clone, Default)]
+pub struct BatchReport {
+    pub reports: Vec<EncryptReport>,
+    /// Archivo en el que se detuvo el lote y motivo; los anteriores quedan
+    /// cifrados y completos.
+    pub failed: Option<(PathBuf, String)>,
+    /// Archivos que no llegaron a procesarse.
+    pub pending: usize,
 }
 
 #[derive(Debug)]
@@ -645,6 +667,42 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 overwrite,
             )
             .map(Outcome::Encrypted)
+        }
+        Job::EncryptMany {
+            credential,
+            items,
+            recipients,
+            sign_as,
+            overwrite,
+        } => {
+            let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
+            let signer = sign_as.map(|f| f.to_hex());
+            let progress = c.progress();
+            let n = items.len();
+            let mut batch = BatchReport::default();
+            for (k, (input, output)) in items.iter().enumerate() {
+                if let Some(p) = &progress {
+                    p.set_item(k as u64 + 1, n as u64);
+                }
+                match c.encrypt_file(
+                    &credential,
+                    input,
+                    output,
+                    &sel,
+                    signer.as_deref(),
+                    overwrite,
+                ) {
+                    Ok(r) => batch.reports.push(r),
+                    // Si falla el primero (credencial, rol…), es un error normal.
+                    Err(e) if batch.reports.is_empty() => return Err(e),
+                    Err(e) => {
+                        batch.failed = Some((input.clone(), e.to_string()));
+                        batch.pending = n - k - 1;
+                        break;
+                    }
+                }
+            }
+            Ok(Outcome::EncryptedMany(batch))
         }
         Job::Decrypt {
             credential,
@@ -1124,6 +1182,76 @@ mod tests {
         assert!(matches!(d.result, Err(Error::Cancelled)), "{:?}", d.result);
         assert!(!output.exists());
         assert!(w.progress().is_none());
+    }
+
+    #[test]
+    fn encrypt_many_through_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home: home.clone(),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Ana".into(),
+            },
+        );
+        let (_, ids, _, _) = w.snapshot();
+        let items: Vec<(PathBuf, PathBuf)> = ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .map(|n| {
+                let p = dir.path().join(n);
+                std::fs::write(&p, n.as_bytes()).unwrap();
+                let mut o = p.clone().into_os_string();
+                o.push(".crp");
+                (p, PathBuf::from(o))
+            })
+            .collect();
+        // b.txt.crp ya existe y no se sobrescribe: el lote se detiene ahí.
+        std::fs::write(&items[1].1, b"ocupado").unwrap();
+        let d = run_job(
+            &mut w,
+            Job::EncryptMany {
+                credential: cred(),
+                items: items.clone(),
+                recipients: vec![ids[0].fingerprint],
+                sign_as: None,
+                overwrite: false,
+            },
+        );
+        let Ok(Outcome::EncryptedMany(b)) = d.result else {
+            panic!("{:?}", d.result);
+        };
+        assert_eq!(b.reports.len(), 1);
+        assert_eq!(b.failed.as_ref().map(|f| &f.0), Some(&items[1].0));
+        assert_eq!(b.pending, 1);
+        assert!(items[0].1.exists());
+        assert!(!items[2].1.exists());
+
+        // Con sobrescritura, el lote completo.
+        let d = run_job(
+            &mut w,
+            Job::EncryptMany {
+                credential: cred(),
+                items: items.clone(),
+                recipients: vec![ids[0].fingerprint],
+                sign_as: None,
+                overwrite: true,
+            },
+        );
+        let Ok(Outcome::EncryptedMany(b)) = d.result else {
+            panic!("{:?}", d.result);
+        };
+        assert_eq!(b.reports.len(), 3);
+        assert!(b.failed.is_none());
     }
 
     #[test]

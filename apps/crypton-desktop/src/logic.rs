@@ -16,6 +16,36 @@ pub fn default_encrypt_output(input: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Archivos que cifrar a partir de lo elegido o arrastrado: los archivos tal
+/// cual y, de cada carpeta, sus archivos directos (sin subcarpetas). Se omiten
+/// los contenedores `.crp` y los repetidos; el orden se conserva.
+pub fn expand_inputs(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut add = |p: PathBuf| {
+        let is_crp = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("crp"));
+        if !is_crp && !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    for p in paths {
+        if p.is_file() {
+            add(p.clone());
+        } else if p.is_dir() {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(p)
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .filter(|f| f.is_file())
+                        .collect()
+                })
+                .unwrap_or_default();
+            files.sort();
+            files.into_iter().for_each(&mut add);
+        }
+    }
+    out
+}
+
 pub fn default_decrypt_output(input: &Path) -> PathBuf {
     match input.extension() {
         Some(e) if e.eq_ignore_ascii_case("crp") => input.with_extension(""),
@@ -295,6 +325,30 @@ pub fn seconds_to_autolock(last_activity: u64, now: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn expand_inputs_files_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::write(d.join("b.txt"), "b").unwrap();
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        std::fs::write(d.join("a.txt.crp"), "x").unwrap();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        std::fs::write(d.join("sub").join("c.txt"), "c").unwrap();
+        let got = super::expand_inputs(&[
+            d.join("sub").join("c.txt"),
+            d.to_path_buf(),
+            d.join("a.txt"),
+        ]);
+        assert_eq!(
+            got,
+            vec![
+                d.join("sub").join("c.txt"),
+                d.join("a.txt"),
+                d.join("b.txt")
+            ]
+        );
+    }
+
     use super::*;
     use crypton_api::{RevocationReason, TrustState};
 
