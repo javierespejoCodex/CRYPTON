@@ -50,6 +50,10 @@ pub const TRAILER_LEN: usize = 64 + 16;
 
 /// Tipo de entrada: X25519 efímero-estático, sin referencia al destinatario.
 pub const ENTRY_X25519: u16 = 0x0001;
+/// Tipo reservado para la suite híbrida (X-Wing, ADR-0017). No puede aparecer
+/// en un contenedor de la suite `0x0001`: mezclar destinatarios clásicos e
+/// híbridos dejaría la protección en la del más débil.
+pub const ENTRY_XWING: u16 = 0x0002;
 /// Bit que marca una extensión como crítica: quien no la conozca debe
 /// rechazar el contenedor.
 pub const EXTENSION_CRITICAL: u16 = 0x8000;
@@ -391,6 +395,11 @@ fn read_entry(c: &mut Cursor<'_>) -> Result<RecipientEntry> {
             "entrada de destinatario fuera de política",
         ));
     }
+    if kind == ENTRY_XWING {
+        return Err(Error::Malformed(
+            "entrada de destinatario de otra suite criptográfica",
+        ));
+    }
     if kind != ENTRY_X25519 {
         return Ok(RecipientEntry::Unknown {
             kind,
@@ -542,7 +551,7 @@ mod tests {
         h.recipients.insert(
             0,
             RecipientEntry::Unknown {
-                kind: 2,
+                kind: 3,
                 data: vec![3; 1168],
             },
         );
@@ -558,6 +567,16 @@ mod tests {
         ];
         h.set_signer_box([9; SIGNER_BOX_LEN]);
         assert_eq!(read(&h.to_bytes()).unwrap(), h);
+    }
+
+    #[test]
+    fn hybrid_entries_cannot_be_mixed_with_classic_ones() {
+        let mut h = sample();
+        h.recipients.push(RecipientEntry::Unknown {
+            kind: ENTRY_XWING,
+            data: vec![3; 1168],
+        });
+        assert!(matches!(read(&h.to_bytes()), Err(Error::Malformed(_))));
     }
 
     #[test]

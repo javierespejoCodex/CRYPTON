@@ -143,15 +143,17 @@ En cada instalación que confía en ella:
 crypton revocation authority-add "Autoridad"    # administrador, una vez
 crypton revocation import lista.json            # cualquier cuenta, cada vez que llegue una lista
 crypton revocation status                       # antigüedad de la información
-crypton revocation policy --max-age-days 7 --on-stale reject
+crypton revocation policy --warn-days 7 --block-days 30   # administrador; opcional
 ```
 
-* La antigüedad máxima es, por defecto, **30 días** en los perfiles desktop y minimal y **7 días**
-  en el portable (valores provisionales). `--profile-default` vuelve a ellos.
-* Si se supera, o si hay autoridades pero aún no se aplicó ninguna lista, la información está
-  **obsoleta**. Con `--on-stale warn` (por defecto) se avisa al cifrar a un contacto y al
-  verificar su firma. Con `reject`, cifrar a contactos y `--require-signature` sobre un firmante
-  contacto fallan con el código `7`, y no se escribe nada. Cifrar solo para ti sigue funcionando.
+* **A partir de 7 días** sin lista nueva, CRYPTON avisa al cifrar a contactos, al verificar y al
+  descifrar.
+* **A partir de 30 días**, no deja cifrar a contactos ni usar `--require-signature` con la firma de
+  un contacto: falla con el código `7` y no escribe nada. Cifrar solo para ti y descifrar lo tuyo
+  sigue funcionando, con aviso.
+* Si aún no ha llegado ninguna lista, avisa siempre y los 30 días cuentan desde que añadiste la
+  autoridad. Sin autoridades no hay plazos.
+* Son valores iniciales. `--profile-default` vuelve a ellos.
 * Cada lista lleva un número de secuencia: no se puede volver a aplicar una más antigua para
   ocultar una revocación. Aplicar dos veces la misma no cambia nada.
 * Emitir una lista convierte a la identidad emisora en autoridad de su propia instalación.

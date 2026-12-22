@@ -107,19 +107,21 @@ comprueba. Exigir un administrador alargaría la ventana de exposición que ST-1
   estados:
   * sin autoridades: «no configurada», sin avisos;
   * con autoridades y sin ninguna lista aplicada: «obsoleta»;
-  * con lista: «al día» u «obsoleta» según la antigüedad máxima.
-* **Antigüedad máxima**: por perfil (provisional):
-  * desktop y minimal: 30 días;
-  * portable y embedded: 7 días, porque se usan en más equipos y lugares.
+  * con lista: «al día» u «obsoleta» según el plazo de aviso.
+* **Plazos (D-11, decisión del autor, 2026-12-22):** política configurable, con valores iniciales
+  por perfil, hoy iguales en todos:
+  * **a partir de 7 días, aviso** al cifrar a contactos y al verificar o descifrar;
+  * **a partir de 30 días, bloqueo** de cifrar a contactos y de `--require-signature` cuando el
+    firmante es un contacto (`StaleRevocationList`, código de salida 7). No se escribe nada.
 
-  El administrador puede fijar otra o volver a la del perfil.
-* **Acción** (`on_stale`):
-  * `warn` (por defecto): avisa al cifrar a contactos y al verificar o descifrar algo firmado
-    por un contacto.
-  * `reject`: además, rechaza cifrar a contactos y `--require-signature` cuando el firmante es un
-    contacto (`StaleRevocationList`, código de salida 7). No se escribe nada.
-* Cifrar solo para uno mismo, o descifrar sin exigir firma, nunca se rechaza: no depende del
-  estado de terceros.
+  El administrador puede fijar otros o volver a los del perfil; el bloqueo no puede ser anterior al
+  aviso. Si hay autoridad pero nunca llegó una lista, se avisa desde el principio y el plazo de
+  bloqueo cuenta desde que se añadió la autoridad.
+* Cifrar solo para uno mismo, o descifrar sin exigir firma, nunca se bloquea.
+
+> Sustituye al modelo anterior: una antigüedad máxima (7 o 30 días según el perfil) y una acción
+> (`warn` o `reject`). Un almacén que tuviera `reject` conserva el bloqueo inmediato al superar
+> el plazo de aviso, hasta que se fije un plazo de bloqueo.
 
 ## Consecuencias
 * **Positivas:**
@@ -140,8 +142,7 @@ comprueba. Exigir un administrador alargaría la ventana de exposición que ST-1
   * El formato del almacén cambia. El v0 se lee, pero un binario 0.1 no abrirá un almacén v1.
   * Importar y eliminar contactos exige ahora la credencial de un administrador.
 * **Pendiente:**
-  * Elegir los valores definitivos de antigüedad máxima. Igual que D-09 y D-10, conviene fijarlos
-    con experiencia de uso.
+  * Revisar los plazos de 7 y 30 días con pruebas de uso (D-11).
   * Listas incrementales si llegan a ser grandes.
   * Distribuir las listas por el canal de comunicaciones de la etapa 3.
 

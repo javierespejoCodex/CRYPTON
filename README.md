@@ -30,7 +30,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Verificar un contenedor sin escribir su contenido | CU-04 | RF-04 |
 | Ver metadatos públicos sin credencial | CU-06 | RF-05 |
 | Revocar una identidad y distribuir la revocación offline | CU-10 | RF-08 |
-| Listas de revocación firmadas por una autoridad, con antigüedad máxima por perfil y aviso o rechazo si se supera | CU-10, SC-06 | RF-08, ST-14 |
+| Listas de revocación firmadas por una autoridad, con aviso a partir de 7 días y bloqueo a partir de 30 (configurable) | CU-10, SC-06 | RF-08, ST-14 |
 | Diagnóstico del almacén sin acceso a claves | CU-11 | RF-11 |
 | Bloqueo por intentos con espera creciente | CU-07 | RF-07, ST-02 |
 | Copia de seguridad, comprobación sin restaurar y restauración | CU-15 | RF-16, HU-11 |
@@ -47,7 +47,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Publicación firmada: clave de publicación, empaquetado y firma del manifiesto | — | RNF-16 |
 
 Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de
-cobertura, parte post-cuántica (D-02) y token de autorización separado (alternativa B de D-03).
+cobertura, suite híbrida post-cuántica (D-02, diseñada en ADR-0017) y token de autorización separado (alternativa B de D-03).
 Etapas 3–8 según el plan maestro. Estado de objetivos y etapas frente a la memoria: [docs/etapas/estado-general.md](docs/etapas/estado-general.md); detalle de la etapa 2 y su puerta: [docs/etapas/etapa-2.md](docs/etapas/etapa-2.md).
 
 ## Compilar y probar

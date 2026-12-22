@@ -134,7 +134,7 @@ con confirmación), aplicar listas de revocación, ir a copias de seguridad.
 
 **Configuración.** Preferencias (idioma, tamaño del texto, perfil, almacén, bloqueo, atajos);
 credencial; archivo de clave (segundo factor); para el administrador: copias de seguridad
-(guardar y comprobar), cuentas y roles, revocación (antigüedad, acción, autoridades, emitir
+(guardar y comprobar), cuentas y roles, revocación (plazos de aviso y bloqueo, autoridades, emitir
 lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
 
 ## 6. Flujo de cifrado

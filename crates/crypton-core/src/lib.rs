@@ -23,7 +23,7 @@ pub use crypton_auth::{Session, SessionState};
 pub use crypton_format::ContainerInfo;
 pub use crypton_identity::{RevocationReason, TrustState};
 pub use crypton_keystore::{
-    BackupSummary, KeyFile, RevocationFreshness, RevokedBy, StaleAction, DEFAULT_ADMIN_ACCOUNT,
+    BackupSummary, KeyFile, RevocationFreshness, RevokedBy, DEFAULT_ADMIN_ACCOUNT,
 };
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
 pub use crypton_types::{
@@ -75,10 +75,12 @@ pub struct AuthoritySummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevocationStatus {
     pub freshness: RevocationFreshness,
-    pub max_age_secs: u64,
-    /// `true` si la antigüedad máxima es la del perfil (no se ha fijado otra).
-    pub max_age_from_profile: bool,
-    pub on_stale: StaleAction,
+    /// Se avisa a partir de esta antigüedad.
+    pub warn_age_secs: u64,
+    /// No se cifra a terceros a partir de esta antigüedad.
+    pub block_age_secs: u64,
+    /// `true` si los dos plazos son los del perfil (no se ha fijado otro).
+    pub from_profile: bool,
     pub authorities: Vec<AuthoritySummary>,
 }
 
@@ -88,15 +90,17 @@ impl RevocationStatus {
         match self.freshness {
             RevocationFreshness::Stale {
                 issued_at_unix: None,
+                ..
             } => Some(
                 "no se ha aplicado ninguna lista de revocación de las autoridades configuradas: un contacto revocado podría no constar como tal".into(),
             ),
             RevocationFreshness::Stale {
                 issued_at_unix: Some(t),
+                ..
             } => Some(format!(
-                "la última lista de revocación tiene {} días (máximo {}): un contacto revocado después podría no constar como tal; aplica una lista reciente",
+                "la última lista de revocación tiene {} días (límite para cifrar a contactos: {}): un contacto revocado después podría no constar como tal; aplica una lista reciente",
                 now.saturating_sub(t) / DAY_SECS,
-                self.max_age_secs / DAY_SECS
+                self.block_age_secs / DAY_SECS
             )),
             _ => None,
         }
@@ -983,7 +987,11 @@ impl Crypton {
             .map(|i| self.recipient_key(i))
             .collect::<Result<Vec<_>>>()?;
         // ST-14: cifrar a un contacto confía en que no esté revocado.
-        let warnings = self.revocation_check(ids.iter().any(|i| !i.local), true)?;
+        let warnings = if ids.iter().any(|i| !i.local) {
+            self.revocation_check(true)?
+        } else {
+            vec![]
+        };
 
         let res = (|| -> Result<(PathBuf, crypton_format::EncryptSummary)> {
             let reader = self.progress_reader(input)?;
@@ -1057,17 +1065,14 @@ impl Crypton {
             .collect()
     }
 
-    /// ST-14: si la información de revocación está obsoleta y la operación
-    /// depende del estado de algún contacto, avisa o, si la política lo dice
-    /// y `enforce` es cierto, rechaza.
-    fn revocation_check(&self, depends_on_contacts: bool, enforce: bool) -> Result<Vec<String>> {
-        if !depends_on_contacts {
-            return Ok(vec![]);
-        }
+    /// ST-14, D-11: avisa si la información de revocación está obsoleta. Si
+    /// además supera el plazo de bloqueo y la operación confía en un contacto
+    /// (`enforce`), la rechaza.
+    fn revocation_check(&self, enforce: bool) -> Result<Vec<String>> {
         let status = self.revocation_status();
         match status.warning(now_unix()) {
             None => Ok(vec![]),
-            Some(w) if enforce && status.on_stale == StaleAction::Reject => {
+            Some(w) if enforce && status.freshness.is_blocked() => {
                 Err(Error::StaleRevocationList(w))
             }
             Some(w) => Ok(vec![w]),
@@ -1158,9 +1163,9 @@ impl Crypton {
                 return Err(Error::UntrustedSignature(status.describe()));
             }
             // Exigir la firma de un contacto confía en que no esté revocado.
+            // Descifrar lo propio nunca se bloquea; solo se avisa.
             let warnings = self.revocation_check(
-                Self::signature_depends_on_contact(&status),
-                require_trusted_signature,
+                require_trusted_signature && Self::signature_depends_on_contact(&status),
             )?;
             let path = out.commit()?;
             Ok((path, summary, warnings))
@@ -1212,8 +1217,7 @@ impl Crypton {
             Ok(s) => {
                 self.event("verify", Outcome::Ok, Some(&format!("blocks={}", s.blocks)));
                 let signature = self.signature_status(s.signer);
-                let warnings =
-                    self.revocation_check(Self::signature_depends_on_contact(&signature), false)?;
+                let warnings = self.revocation_check(false)?;
                 Ok(VerifyReport {
                     recipient: self.resolve(&s.recipient.to_hex())?,
                     signature,
@@ -1404,9 +1408,11 @@ impl Crypton {
         let ids = self.identities();
         RevocationStatus {
             freshness: self.keystore.revocation_freshness(now_unix()),
-            max_age_secs: self.keystore.max_revocation_age_secs(),
-            max_age_from_profile: policy.max_age_secs.is_none(),
-            on_stale: policy.on_stale,
+            warn_age_secs: self.keystore.revocation_warn_age_secs(),
+            block_age_secs: self.keystore.revocation_block_age_secs(),
+            from_profile: policy.warn_age_secs.is_none()
+                && self.keystore.revocation_block_age_secs()
+                    == self.profile().revocation_block_age_secs(),
             authorities: policy
                 .authorities
                 .iter()
@@ -1423,18 +1429,18 @@ impl Crypton {
         }
     }
 
-    /// Cambia la antigüedad máxima en días (`Some(None)` vuelve a la del
-    /// perfil) o la acción ante una lista obsoleta. Solo un administrador.
+    /// Cambia los plazos de aviso y de bloqueo, en días (`Some(None)` vuelve
+    /// al del perfil). Solo un administrador.
     pub fn set_revocation_policy(
         &mut self,
         credential: &Credential,
-        max_age_days: Option<Option<u64>>,
-        on_stale: Option<StaleAction>,
+        warn_days: Option<Option<u64>>,
+        block_days: Option<Option<u64>>,
     ) -> Result<RevocationStatus> {
         self.authorize(credential, Operation::ManageRevocationPolicy)?;
-        let max_age_secs = max_age_days.map(|d| d.map(|d| d.saturating_mul(DAY_SECS)));
+        let secs = |d: Option<Option<u64>>| d.map(|d| d.map(|d| d.saturating_mul(DAY_SECS)));
         self.keystore
-            .set_revocation_policy(max_age_secs, on_stale)?;
+            .set_revocation_policy(secs(warn_days), secs(block_days))?;
         self.event("revocation.policy", Outcome::Ok, None);
         Ok(self.revocation_status())
     }

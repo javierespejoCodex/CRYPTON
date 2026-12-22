@@ -94,14 +94,16 @@ impl Profile {
         }
     }
 
-    /// Antigüedad máxima aceptable de la lista de revocación (ST-14,
-    /// ADR-0013). Valores provisionales: el perfil portable se usa en más
-    /// equipos y lugares, así que tolera menos retraso.
-    pub fn max_revocation_list_age_secs(self) -> u64 {
-        match self {
-            Profile::Desktop | Profile::Minimal => 30 * crate::DAY_SECS,
-            Profile::Portable | Profile::Embedded => 7 * crate::DAY_SECS,
-        }
+    /// Antigüedad de la lista de revocación a partir de la que se avisa
+    /// (D-11, ADR-0013). Valor inicial, igual en todos los perfiles.
+    pub fn revocation_warn_age_secs(self) -> u64 {
+        7 * crate::DAY_SECS
+    }
+
+    /// Antigüedad a partir de la que no se cifra a terceros (D-11, ADR-0013).
+    /// Valor inicial, igual en todos los perfiles.
+    pub fn revocation_block_age_secs(self) -> u64 {
+        30 * crate::DAY_SECS
     }
 
     /// Tamaño de bloque CRP por defecto (provisional, D-10).

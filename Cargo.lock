@@ -982,6 +982,7 @@ dependencies = [
  "crypton-api",
  "crypton-update",
  "rpassword",
+ "serde_json",
  "tempfile",
 ]
 

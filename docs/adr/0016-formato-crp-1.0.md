@@ -49,4 +49,5 @@ será 2.0. Así no habrá dos formatos distintos llamados 1.0.
 * *Fuzzing*: `crp_header` y `crp_decrypt`.
 
 ## Pendiente
-Revisión del formato por otra persona. Hasta entonces D-04 no se cierra del todo.
+* Suite híbrida `0x0002` antes de congelar el formato ([ADR-0017](0017-suite-hibrida-post-cuantica.md)).
+* Revisión del formato por otra persona. Hasta entonces D-04 no se cierra del todo.

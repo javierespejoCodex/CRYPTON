@@ -13,7 +13,7 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Rastros en el anfitrión (R13) | Desde un medio, datos, registro y temporales van al medio; nada en los directorios de datos ni temporales del anfitrión | IT (`portable.rs`) |
 | Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos, por cuenta | ST-02 |
 | Operación fuera del rol (CU-07 3a) | Cada operación se autoriza según el rol de la cuenta; la denegación se registra. La cuenta de operador no envuelve la KEK: no puede desellar ninguna clave aunque se salte la aplicación. El rol se autentica junto a la KEK envuelta: editarlo en disco invalida la cuenta (ADR-0013) | IT |
-| Contacto revocado del que no llegó la revocación (R08, ST-14) | Listas de revocación fechadas y firmadas por una autoridad, con secuencia anti-*rollback*; antigüedad máxima por perfil; aviso o rechazo (según política) al cifrar a contactos o exigir su firma con información obsoleta | ST-14, IT |
+| Contacto revocado del que no llegó la revocación (R08, ST-14) | Listas de revocación fechadas y firmadas por una autoridad, con secuencia anti-*rollback*; aviso a partir de 7 días y bloqueo de cifrar a contactos o exigir su firma a partir de 30 (configurable, D-11) | ST-14, IT |
 | Manipulación del contenedor | Cabecera con HMAC; bloques AEAD con índice y marca de último bloque en el nonce | ST-06…ST-09 |
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
@@ -73,23 +73,22 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   identidades en otra instalación o en un token (etapas 2 y 6).
 * **Distribución de revocaciones.** Es manual (archivo offline). Entre una revocación y la
   llegada de la lista siguiente, un contacto revocado puede seguir aceptándose: el riesgo se
-  acota con la antigüedad máxima (7 o 30 días según el perfil, provisional) y con el aviso o
-  rechazo. Sin autoridades configuradas no hay referencia de antigüedad. Un atacante que impida
+  acota con el aviso a partir de 7 días y el bloqueo a partir de 30 (valores iniciales, D-11). Sin autoridades configuradas no hay referencia de antigüedad. Un atacante que impida
   que lleguen listas nuevas solo consigue que la información quede obsoleta, lo que se avisa.
 * **Autoridad de revocación comprometida.** Puede revocar a cualquiera de las identidades que
   conozca la instalación (denegación de servicio), aunque no suplantarlas. Si se revoca su
   identidad, sus listas dejan de aceptarse.
 * **Reloj del equipo.** La antigüedad se calcula con el reloj local: un reloj atrasado hace
   parecer reciente una lista vieja. Se rechazan listas fechadas más de un día en el futuro.
-* **Metadatos.** El tamaño aproximado del archivo, el número de destinatarios y una referencia
-  estable de cada destinatario son visibles sin clave.
 * **Interfaz gráfica.** Mientras la sesión de escritorio está activa, la credencial se guarda en
   memoria (en un `Secret`, borrado al bloquear). Además, el texto tecleado pasa por los búferes
   de egui y del sistema de ventanas, que no se pueden borrar desde CRYPTON.
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
   el volcado a disco por el sistema (swap, hibernación).
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
-* **Algoritmos post-cuánticos**: no incluidos (D-02).
+* **Ordenadores cuánticos.** Todavía no hay protección: un contenedor copiado hoy podría
+  descifrarse en el futuro. La suite híbrida con X-Wing está decidida y diseñada, sin implementar
+  (D-02, ADR-0017). Las firmas post-cuánticas quedan para más adelante.
 
 ## Límites del anfitrión (puerta G2 → 3)
 

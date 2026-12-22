@@ -1,9 +1,7 @@
 //! Configuración (especificación § 4.8): preferencias, perfil, almacenamiento,
 //! opciones de seguridad e información de versión.
 
-use crypton_api::{
-    now_unix, Credential, Fingerprint, Role, StaleAction, DAY_SECS, MIN_CREDENTIAL_LEN,
-};
+use crypton_api::{now_unix, Credential, Fingerprint, Role, DAY_SECS, MIN_CREDENTIAL_LEN};
 use eframe::egui::{self, RichText};
 
 use super::{clear, guardian::freshness_text, CryptonApp, Target};
@@ -338,15 +336,15 @@ impl CryptonApp {
                 let (level, text) = freshness_text(&st);
                 theme::notice(ui, level, text);
                 ui.label(trf(
-                    "Antigüedad máxima: {} días{} · si se supera: {}",
+                    "Se avisa a partir de {} días y no se cifra a contactos a partir de {}{}.",
                     &[
-                        &(st.max_age_secs / DAY_SECS),
-                        &if st.max_age_from_profile {
-                            tr(" (la del perfil)")
+                        &(st.warn_age_secs / DAY_SECS),
+                        &(st.block_age_secs / DAY_SECS),
+                        &if st.from_profile {
+                            tr(" (plazos del perfil)")
                         } else {
                             ""
                         },
-                        &i18n::stale(st.on_stale),
                     ],
                 ));
                 let mut remove: Option<Fingerprint> = None;
@@ -386,67 +384,49 @@ impl CryptonApp {
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr("Antigüedad máxima (días):"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.admin.max_age_days)
-                        .hint_text(tr("p. ej. 7"))
-                        .desired_width(60.0),
-                );
-                let days = self.admin.max_age_days.trim().parse::<u64>().ok();
+                let mut days = [None, None];
+                for (k, (label, text)) in [
+                    (tr("Avisar (días):"), &mut self.admin.warn_days),
+                    (tr("Bloquear (días):"), &mut self.admin.block_days),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let l = ui.label(label);
+                    ui.add(egui::TextEdit::singleline(text).desired_width(50.0))
+                        .labelled_by(l.id);
+                    days[k] = text.trim().parse::<u64>().ok().filter(|d| *d > 0);
+                }
+                let [warn, block] = days;
                 let mut job = None;
                 if ui
                     .add_enabled(
-                        idle && days.is_some_and(|d| d > 0),
+                        idle && (warn.is_some() || block.is_some()),
                         egui::Button::new(tr("Fijar")),
                     )
                     .clicked()
                 {
-                    job = Some(Some(days));
+                    job = Some((warn.map(Some), block.map(Some)));
                 }
                 if ui
-                    .add_enabled(idle, egui::Button::new(tr("Usar la del perfil")))
+                    .add_enabled(idle, egui::Button::new(tr("Usar los del perfil")))
                     .clicked()
                 {
-                    job = Some(Some(None));
+                    job = Some((Some(None), Some(None)));
                 }
-                if let (Some(max_age_days), Some(credential)) = (job, self.session_credential()) {
+                if let (Some((warn_days, block_days)), Some(credential)) =
+                    (job, self.session_credential())
+                {
                     self.submit(
                         ui.ctx(),
                         Job::SetRevocationPolicy {
                             credential,
-                            max_age_days,
-                            on_stale: None,
+                            warn_days,
+                            block_days,
                         },
                     );
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(tr("Si se supera:"));
-                let current = self.revocation.as_ref().map(|r| r.on_stale);
-                for action in [StaleAction::Warn, StaleAction::Reject] {
-                    if ui
-                        .add_enabled(
-                            idle && current != Some(action),
-                            egui::Button::new(i18n::stale(action)),
-                        )
-                        .clicked()
-                    {
-                        self.admin.on_stale = Some(action);
-                    }
-                }
-            });
-            if let Some(on_stale) = self.admin.on_stale.take() {
-                if let Some(credential) = self.session_credential() {
-                    self.submit(
-                        ui.ctx(),
-                        Job::SetRevocationPolicy {
-                            credential,
-                            max_age_days: None,
-                            on_stale: Some(on_stale),
-                        },
-                    );
-                }
-            }
 
             // Autoridades: cualquier identidad activa que aún no lo sea.
             let current: Vec<Fingerprint> = self

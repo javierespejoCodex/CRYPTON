@@ -29,7 +29,12 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 
 Decisiones del autor (2026-12-22):
 * **D-03: cerrada** como decisión de alcance provisional: se mantiene A y se pospone B hasta
-  definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)).
+  definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)). Queda un
+  punto que se cierra **dentro de esta etapa**, antes de congelar el almacén: si el token solo
+  desbloquea la KEK o también descifra en su interior.
+* **D-02: adelantada:** suite híbrida experimental con X-Wing antes de congelar CRP 1.0
+  ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)); diseñada, sin implementar.
+* **D-11 (nueva): implementada:** aviso a partir de 7 días y bloqueo a partir de 30 (ADR-0013).
 * **D-01: cerrada:** se aceptan RustCrypto y dalek con los riesgos declarados en el inventario
   (ADR-0004).
 * **D-04: decidida e implementada** como CRP 1.0 candidato (ADR-0016); se cierra con la revisión

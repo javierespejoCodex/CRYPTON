@@ -11,7 +11,7 @@ use crate::i18n::{self, tr, tr_dyn, trf};
 use crypton_api::{
     AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptChoices,
     EncryptReport, Error, Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, Progress,
-    RevocationReason, RevocationStatus, Role, StaleAction, VerifyReport,
+    RevocationReason, RevocationStatus, Role, VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -160,8 +160,8 @@ pub enum Job {
     SetRevocationPolicy {
         credential: Credential,
         /// `Some(None)`: volver a la antigüedad del perfil.
-        max_age_days: Option<Option<u64>>,
-        on_stale: Option<StaleAction>,
+        warn_days: Option<Option<u64>>,
+        block_days: Option<Option<u64>>,
     },
     IssueRevocationList {
         credential: Credential,
@@ -611,10 +611,10 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         }
         Job::SetRevocationPolicy {
             credential,
-            max_age_days,
-            on_stale,
+            warn_days,
+            block_days,
         } => {
-            c.set_revocation_policy(&credential, max_age_days, on_stale)?;
+            c.set_revocation_policy(&credential, warn_days, block_days)?;
             Ok(Outcome::Message(
                 tr("Política de revocación actualizada.").into(),
             ))

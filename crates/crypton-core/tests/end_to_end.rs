@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crypton_core::{
     Crypton, EncryptChoices, Error, Profile, Progress, RevocationReason, Role, SignatureStatus,
-    StaleAction,
 };
 use crypton_testkit::{credential, dir_contains, sample_data, tempdir, TempDir, PLAINTEXT_MARKER};
 
@@ -895,6 +894,16 @@ fn with_authority() -> (User, User, User, PathBuf) {
     (alice, bob, carol, ct)
 }
 
+/// Hace que la autoridad de `u` se añadiera hace `days` días.
+fn age_authority(u: &mut User, days: u64) {
+    let path = u.c.home().join("keystore.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let then = crypton_core::now_unix() - days * crypton_core::DAY_SECS;
+    v["revocation"]["authorities"][0]["added_unix"] = then.into();
+    fs::write(&path, v.to_string()).unwrap();
+    u.c = Crypton::open(u.c.home()).unwrap();
+}
+
 #[test]
 fn st14_stale_revocation_information_warns_or_rejects() {
     let (mut alice, mut bob, _carol, _) = with_authority();
@@ -904,11 +913,8 @@ fn st14_stale_revocation_information_warns_or_rejects() {
 
     // Autoridad configurada pero ninguna lista aplicada: obsoleta.
     let st = bob.c.revocation_status();
-    assert!(st.freshness.is_stale());
-    assert_eq!(
-        st.max_age_secs,
-        Profile::Minimal.max_revocation_list_age_secs()
-    );
+    assert!(st.freshness.is_stale() && !st.freshness.is_blocked());
+    assert!(st.from_profile);
     let r = bob
         .c
         .encrypt_file(
@@ -920,12 +926,10 @@ fn st14_stale_revocation_information_warns_or_rejects() {
             false,
         )
         .unwrap();
-    assert_eq!(r.warnings.len(), 1, "aviso por defecto");
+    assert_eq!(r.warnings.len(), 1, "solo aviso");
 
-    // Política «rechazar»: cifrar a un contacto se rechaza; a uno mismo, no.
-    bob.c
-        .set_revocation_policy(&admin, None, Some(StaleAction::Reject))
-        .unwrap();
+    // D-11: pasados 30 días, cifrar a un contacto se rechaza; a uno mismo, no.
+    age_authority(&mut bob, 31);
     assert!(matches!(
         bob.c.encrypt_file(
             &admin,
@@ -964,6 +968,13 @@ fn st14_stale_revocation_information_warns_or_rejects() {
         Err(Error::StaleRevocationList(_))
     ));
     assert!(!out.exists());
+    // Lo propio se sigue descifrando, con aviso.
+    let own = bob.file("propio.txt");
+    let r = bob
+        .c
+        .decrypt_file(&admin, &bob.file("3.crp"), &own, false)
+        .unwrap();
+    assert_eq!(r.warnings.len(), 1);
     // Sin exigir firma, descifra con sus propias claves y avisa.
     let r = bob.c.decrypt_file(&admin, &signed, &out, false).unwrap();
     assert_eq!(r.warnings.len(), 1);

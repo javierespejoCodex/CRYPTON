@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crypton_api::{Fingerprint, StaleAction};
+use crypton_api::Fingerprint;
 use eframe::egui::{self, RichText};
 
 use super::{enc_step, kind_text, trust_text, CryptonApp, EncryptForm, Section, Target};
@@ -22,14 +22,14 @@ impl CryptonApp {
             let reject = self
                 .revocation
                 .as_ref()
-                .is_some_and(|r| r.on_stale == StaleAction::Reject);
+                .is_some_and(|r| r.freshness.is_blocked());
             theme::notice(
                 ui,
                 if reject { Level::Error } else { Level::Warn },
                 format!(
                     "{w}{}",
                     if reject {
-                        tr(" La política rechaza cifrar a contactos hasta que llegue una lista nueva.")
+                        tr(" No se puede cifrar a contactos hasta aplicar una lista reciente.")
                     } else {
                         ""
                     }

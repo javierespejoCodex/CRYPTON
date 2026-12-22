@@ -215,8 +215,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Create a CRP container that only the identities you choose can open.",
     ),
     (
-        " La política rechaza cifrar a contactos hasta que llegue una lista nueva.",
-        " The policy refuses to encrypt to contacts until a new list arrives.",
+        " No se puede cifrar a contactos hasta aplicar una lista reciente.",
+        " Encrypting to contacts is blocked until a recent list is applied.",
     ),
     ("Cifrando", "Encrypting"),
     (
@@ -722,8 +722,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "{} Apply a recent revocation list.",
     ),
     (
-        "Última lista de hace {} días (máximo {}).",
-        "Latest list from {} days ago (maximum {}).",
+        "Última lista de hace {} días (se avisa a partir de {}).",
+        "Latest list from {} days ago (a warning is shown after {}).",
     ),
     ("Obsoleta.", "Outdated."),
     // ------------------------------------------------------- sesión
@@ -932,18 +932,17 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Repítela", "Repeat it"),
     ("Crear cuenta", "Create account"),
     (
-        "Antigüedad máxima: {} días{} · si se supera: {}",
-        "Maximum age: {} days{} · if exceeded: {}",
+        "Se avisa a partir de {} días y no se cifra a contactos a partir de {}{}.",
+        "A warning is shown after {} days and encrypting to contacts is blocked after {}{}.",
     ),
-    (" (la del perfil)", " (the profile's)"),
+    (" (plazos del perfil)", " (the profile's limits)"),
     ("(desconocida)", "(unknown)"),
     ("lista n.º {}, hace {} días", "list no. {}, {} days ago"),
     ("sin listas aplicadas", "no lists applied"),
-    ("Antigüedad máxima (días):", "Maximum age (days):"),
-    ("p. ej. 7", "e.g. 7"),
+    ("Avisar (días):", "Warn (days):"),
+    ("Bloquear (días):", "Block (days):"),
     ("Fijar", "Set"),
-    ("Usar la del perfil", "Use the profile's"),
-    ("Si se supera:", "If exceeded:"),
+    ("Usar los del perfil", "Use the profile's"),
     ("Nueva autoridad:", "New authority:"),
     ("Confiar", "Trust"),
     ("Emitir lista firmada por:", "Issue list signed by:"),
@@ -1155,8 +1154,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("dada de baja", "retired"),
     ("sustituida (solo descifrado)", "superseded (decryption only)"),
     ("revocada ({})", "revoked ({})"),
-    ("avisar", "warn"),
-    ("rechazar", "reject"),
     (
         "sin firma: no se puede saber quién lo creó",
         "unsigned: there is no way to know who created it",
@@ -1327,8 +1324,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("indica al menos un destinatario", "give at least one recipient"),
     (
-        "la antigüedad máxima debe ser mayor que cero",
-        "the maximum age must be greater than zero",
+        "los plazos de la lista de revocación deben ser mayores que cero",
+        "the revocation list limits must be greater than zero",
+    ),
+    (
+        "el plazo de bloqueo no puede ser menor que el de aviso",
+        "the blocking limit cannot be shorter than the warning limit",
     ),
     (
         "la copia tiene varias cuentas: indica con cuál abrirla",
@@ -1404,8 +1405,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "no revocation list from the configured authorities has been applied: a revoked contact might not appear as such",
     ),
     (
-        "la última lista de revocación tiene {} días (máximo {}): un contacto revocado después podría no constar como tal; aplica una lista reciente",
-        "the latest revocation list is {} days old (maximum {}): a contact revoked since then might not appear as such; apply a recent list",
+        "la última lista de revocación tiene {} días (límite para cifrar a contactos: {}): un contacto revocado después podría no constar como tal; aplica una lista reciente",
+        "the latest revocation list is {} days old (limit for encrypting to contacts: {}): a contact revoked since then might not appear as such; apply a recent list",
     ),
     (
         "la cuenta «{}» está bloqueada por {} intentos fallidos",

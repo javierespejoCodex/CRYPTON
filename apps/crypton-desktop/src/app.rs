@@ -26,7 +26,7 @@ use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, Credential, DecryptReport, DiagnosticReport, EncryptReport,
     Fingerprint, IdentitySummary, InspectReport, PlatformInfo, Profile, RevocationReason,
-    RevocationStatus, Role, Session, SessionState, StaleAction, VerifyReport,
+    RevocationStatus, Role, Session, SessionState, VerifyReport,
 };
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -203,8 +203,8 @@ struct AdminForm {
     new_role: Role,
     new_credential: String,
     new_confirm: String,
-    max_age_days: String,
-    on_stale: Option<StaleAction>,
+    warn_days: String,
+    block_days: String,
     authority: Option<Fingerprint>,
     issuer: Option<Fingerprint>,
 }
@@ -216,8 +216,8 @@ impl Default for AdminForm {
             new_role: Role::User,
             new_credential: String::new(),
             new_confirm: String::new(),
-            max_age_days: String::new(),
-            on_stale: None,
+            warn_days: String::new(),
+            block_days: String::new(),
             authority: None,
             issuer: None,
         }

@@ -18,6 +18,13 @@
   accesible, enlazado a su etiqueta.
 
 ### Cambiado
+- **Listas de revocación: dos plazos** (D-11, ADR-0013). Se avisa a partir de 7 días y no se cifra a
+  contactos a partir de 30, en todos los perfiles. Sustituye a la antigüedad máxima y a la acción
+  «avisar o rechazar»: `crypton revocation policy` usa ahora `--warn-days` y `--block-days` en lugar
+  de `--max-age-days` y `--on-stale`. Descifrar lo propio nunca se bloquea, pero avisa.
+- **Decisiones registradas:** suite híbrida post-cuántica con X-Wing antes de congelar CRP 1.0 (D-02,
+  ADR-0017, sin implementar); límite para decidir el papel del token (D-03); HPKE como punto de
+  partida para la etapa 3 (D-05). El lector ya rechaza mezclar entradas clásicas e híbridas.
 - **Formato CRP 1.0** (ADR-0016, `docs/specs/crp-v1.0.md`), candidato hasta su revisión externa. Es
   el que se escribe ahora; los contenedores 0.1 y 0.2 se siguen abriendo. **Una instalación anterior
   no abre los contenedores nuevos: hay que actualizarla.**

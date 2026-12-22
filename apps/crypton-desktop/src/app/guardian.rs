@@ -407,12 +407,12 @@ pub(super) fn freshness_text(st: &RevocationStatus) -> (Level, String) {
         RevocationFreshness::Fresh { age_secs, .. } => (
             Level::Ok,
             trf(
-                "Última lista de hace {} días (máximo {}).",
-                &[&(age_secs / DAY_SECS), &(st.max_age_secs / DAY_SECS)],
+                "Última lista de hace {} días (se avisa a partir de {}).",
+                &[&(age_secs / DAY_SECS), &(st.warn_age_secs / DAY_SECS)],
             ),
         ),
-        RevocationFreshness::Stale { .. } => (
-            Level::Warn,
+        RevocationFreshness::Stale { blocked, .. } => (
+            if blocked { Level::Error } else { Level::Warn },
             st.warning(now_unix())
                 .map(|w| tr_dyn(&w))
                 .unwrap_or_else(|| tr("Obsoleta.").into()),

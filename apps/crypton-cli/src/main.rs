@@ -14,7 +14,7 @@ use crypton_api::portable::{self, InstallMode, MediumReport, SignatureCheck, Sta
 use crypton_api::{
     default_home, now_unix, Credential, Crypton, EncryptChoices, Error, IdentitySummary, KeyFile,
     PlatformInfo, Profile, RevocationFreshness, RevocationReason, RevocationStatus, RevokedBy,
-    Role, SignatureStatus, StaleAction, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
+    Role, SignatureStatus, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
 };
 
 #[derive(Parser, Debug)]
@@ -159,17 +159,18 @@ enum AccountCmd {
 enum RevocationCmd {
     /// Antigüedad de la información de revocación y autoridades.
     Status,
-    /// Cambia la antigüedad máxima o qué hacer cuando se supera.
+    /// Cambia los plazos de aviso y de bloqueo de la lista de revocación.
     Policy {
-        /// Antigüedad máxima en días.
+        /// Días a partir de los que se avisa.
         #[arg(long, conflicts_with = "profile_default")]
-        max_age_days: Option<u64>,
-        /// Vuelve a la antigüedad máxima del perfil.
+        warn_days: Option<u64>,
+        /// Días a partir de los que no se cifra a contactos ni se acepta su
+        /// firma como exigida.
+        #[arg(long, conflicts_with = "profile_default")]
+        block_days: Option<u64>,
+        /// Vuelve a los plazos del perfil.
         #[arg(long)]
         profile_default: bool,
-        /// warn (avisar) o reject (rechazar cifrar a contactos y exigir su firma).
-        #[arg(long)]
-        on_stale: Option<String>,
     },
     /// Confía en las listas firmadas por esta identidad.
     AuthorityAdd { selector: String },
@@ -1045,23 +1046,22 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
 
         Cmd::Revocation(RevocationCmd::Policy {
-            max_age_days,
+            warn_days,
+            block_days,
             profile_default,
-            on_stale,
         }) => {
             let mut c = ctx.open()?;
-            let on_stale: Option<StaleAction> = on_stale.map(|s| s.parse()).transpose()?;
-            let max_age = if profile_default {
-                Some(None)
+            let (warn, block) = if profile_default {
+                (Some(None), Some(None))
             } else {
-                max_age_days.map(Some)
+                (warn_days.map(Some), block_days.map(Some))
             };
-            if max_age.is_none() && on_stale.is_none() {
+            if warn.is_none() && block.is_none() {
                 print_revocation_status(&c.revocation_status());
                 return Ok(());
             }
             let cred = ctx.credential_for(&c)?;
-            let st = c.set_revocation_policy(&cred, max_age, on_stale)?;
+            let st = c.set_revocation_policy(&cred, warn, block)?;
             print_revocation_status(&st);
         }
 
@@ -1251,15 +1251,13 @@ fn print_warnings(warnings: &[String]) {
 
 fn freshness_text(st: &RevocationStatus) -> String {
     let now = now_unix();
-    let max = st.max_age_secs / DAY_SECS;
     match st.freshness {
         RevocationFreshness::NotConfigured => {
             "sin autoridades de revocación (solo registros de cada titular)".into()
         }
-        RevocationFreshness::Fresh { age_secs, .. } => format!(
-            "al día: lista de hace {} días (máximo {max})",
-            age_secs / DAY_SECS
-        ),
+        RevocationFreshness::Fresh { age_secs, .. } => {
+            format!("al día: lista de hace {} días", age_secs / DAY_SECS)
+        }
         RevocationFreshness::Stale { .. } => {
             format!("⚠ {}", st.warning(now).unwrap_or_else(|| "obsoleta".into()))
         }
@@ -1269,14 +1267,10 @@ fn freshness_text(st: &RevocationStatus) -> String {
 fn print_revocation_status(st: &RevocationStatus) {
     println!("Estado: {}", freshness_text(st));
     println!(
-        "Antigüedad máxima: {} días{} · si se supera: {}",
-        st.max_age_secs / DAY_SECS,
-        if st.max_age_from_profile {
-            " (la del perfil)"
-        } else {
-            ""
-        },
-        st.on_stale
+        "Plazos{}: aviso a partir de {} días; bloqueo de cifrar a contactos a partir de {}",
+        if st.from_profile { " (del perfil)" } else { "" },
+        st.warn_age_secs / DAY_SECS,
+        st.block_age_secs / DAY_SECS
     );
     if st.authorities.is_empty() {
         println!("Autoridades: ninguna");

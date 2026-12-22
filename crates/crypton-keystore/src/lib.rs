@@ -251,39 +251,6 @@ pub struct Contact {
     pub imported_at_unix: u64,
 }
 
-/// Qué hacer cuando la lista de revocación supera la antigüedad máxima.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StaleAction {
-    /// Avisar y continuar.
-    #[default]
-    Warn,
-    /// Rechazar las operaciones que dependen del estado de los contactos.
-    Reject,
-}
-
-impl core::fmt::Display for StaleAction {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            StaleAction::Warn => "avisar",
-            StaleAction::Reject => "rechazar",
-        })
-    }
-}
-
-impl core::str::FromStr for StaleAction {
-    type Err = Error;
-    fn from_str(s: &str) -> Result<Self> {
-        match s.trim().to_lowercase().as_str() {
-            "warn" | "avisar" => Ok(StaleAction::Warn),
-            "reject" | "rechazar" => Ok(StaleAction::Reject),
-            _ => Err(Error::Policy(format!(
-                "acción desconocida «{s}» (warn, reject)"
-            ))),
-        }
-    }
-}
-
 /// Autoridad de revocación en la que confía esta instalación.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Authority {
@@ -308,11 +275,23 @@ impl Authority {
 pub struct RevocationPolicy {
     #[serde(default)]
     pub authorities: Vec<Authority>,
-    /// Antigüedad máxima en segundos; `None` usa la del perfil.
+    /// Antigüedad a partir de la que se avisa, en segundos; `None` usa la del
+    /// perfil. En el archivo conserva su nombre anterior.
+    #[serde(
+        default,
+        rename = "max_age_secs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub warn_age_secs: Option<u64>,
+    /// Antigüedad a partir de la que se bloquea cifrar a terceros; `None` usa
+    /// la del perfil.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_age_secs: Option<u64>,
-    #[serde(default)]
-    pub on_stale: StaleAction,
+    pub block_age_secs: Option<u64>,
+    /// Acción de los almacenes anteriores a D-11. Con `reject` se bloqueaba en
+    /// cuanto se superaba la antigüedad máxima: se respeta hasta que se fije
+    /// un plazo de bloqueo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    on_stale: Option<String>,
 }
 
 /// Antigüedad de la información de revocación (ST-14).
@@ -321,15 +300,25 @@ pub enum RevocationFreshness {
     /// No hay autoridades de revocación: solo cuentan los registros que
     /// emite cada titular, sin fecha de referencia.
     NotConfigured,
-    /// La lista más reciente está dentro de la antigüedad máxima.
+    /// La lista más reciente no ha alcanzado el plazo de aviso.
     Fresh { issued_at_unix: u64, age_secs: u64 },
-    /// No hay lista (`issued_at_unix = None`) o supera la antigüedad máxima.
-    Stale { issued_at_unix: Option<u64> },
+    /// No hay lista (`issued_at_unix = None`) o supera el plazo de aviso.
+    /// `blocked`: también supera el de bloqueo; sin ninguna lista, el plazo
+    /// cuenta desde que se añadió la autoridad.
+    Stale {
+        issued_at_unix: Option<u64>,
+        blocked: bool,
+    },
 }
 
 impl RevocationFreshness {
     pub fn is_stale(&self) -> bool {
         matches!(self, RevocationFreshness::Stale { .. })
+    }
+
+    /// Demasiado antigua para cifrar a terceros.
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, RevocationFreshness::Stale { blocked: true, .. })
     }
 }
 
@@ -1331,30 +1320,58 @@ impl Keystore {
         &self.file.revocation
     }
 
-    /// Antigüedad máxima efectiva (la configurada o la del perfil).
-    pub fn max_revocation_age_secs(&self) -> u64 {
+    /// Plazo de aviso efectivo (el configurado o el del perfil).
+    pub fn revocation_warn_age_secs(&self) -> u64 {
         self.file
             .revocation
-            .max_age_secs
-            .unwrap_or_else(|| self.profile().max_revocation_list_age_secs())
+            .warn_age_secs
+            .unwrap_or_else(|| self.profile().revocation_warn_age_secs())
     }
 
+    /// Plazo de bloqueo efectivo. Nunca es menor que el de aviso.
+    pub fn revocation_block_age_secs(&self) -> u64 {
+        let warn = self.revocation_warn_age_secs();
+        let policy = &self.file.revocation;
+        match policy.block_age_secs {
+            Some(b) => b.max(warn),
+            None if policy.on_stale.as_deref() == Some("reject") => warn,
+            None => self.profile().revocation_block_age_secs().max(warn),
+        }
+    }
+
+    /// Cambia los plazos (`Some(None)` vuelve al del perfil).
     pub fn set_revocation_policy(
         &mut self,
-        max_age_secs: Option<Option<u64>>,
-        on_stale: Option<StaleAction>,
+        warn_age_secs: Option<Option<u64>>,
+        block_age_secs: Option<Option<u64>>,
     ) -> Result<()> {
-        let mut file = self.file.clone();
-        if let Some(m) = max_age_secs {
-            if m == Some(0) {
-                return Err(Error::Policy(
-                    "la antigüedad máxima debe ser mayor que cero".into(),
-                ));
-            }
-            file.revocation.max_age_secs = m;
+        if warn_age_secs == Some(Some(0)) || block_age_secs == Some(Some(0)) {
+            return Err(Error::Policy(
+                "los plazos de la lista de revocación deben ser mayores que cero".into(),
+            ));
         }
-        if let Some(a) = on_stale {
-            file.revocation.on_stale = a;
+        let mut file = self.file.clone();
+        if let Some(w) = warn_age_secs {
+            file.revocation.warn_age_secs = w;
+        }
+        if let Some(b) = block_age_secs {
+            file.revocation.block_age_secs = b;
+            file.revocation.on_stale = None;
+        }
+        let profile = self.profile();
+        let warn = file
+            .revocation
+            .warn_age_secs
+            .unwrap_or_else(|| profile.revocation_warn_age_secs());
+        let legacy_reject = file.revocation.on_stale.as_deref() == Some("reject");
+        let block = file
+            .revocation
+            .block_age_secs
+            .unwrap_or_else(|| profile.revocation_block_age_secs());
+        if block < warn && !legacy_reject {
+            return Err(Error::Policy(
+                "el plazo de bloqueo no puede ser menor que el de aviso".into(),
+            ));
         }
         self.commit_file(file)
     }
@@ -1582,9 +1599,10 @@ impl Keystore {
         match newest {
             Some(t) => {
                 let age = now.saturating_sub(t);
-                if age > self.max_revocation_age_secs() {
+                if age > self.revocation_warn_age_secs() {
                     RevocationFreshness::Stale {
                         issued_at_unix: Some(t),
+                        blocked: age > self.revocation_block_age_secs(),
                     }
                 } else {
                     RevocationFreshness::Fresh {
@@ -1593,9 +1611,13 @@ impl Keystore {
                     }
                 }
             }
-            None => RevocationFreshness::Stale {
-                issued_at_unix: None,
-            },
+            None => {
+                let since = active.iter().map(|a| a.added_unix).min().unwrap_or(0);
+                RevocationFreshness::Stale {
+                    issued_at_unix: None,
+                    blocked: now.saturating_sub(since) > self.revocation_block_age_secs(),
+                }
+            }
         }
     }
 
@@ -2153,9 +2175,14 @@ mod tests {
         assert_eq!(
             b.revocation_freshness(60),
             RevocationFreshness::Stale {
-                issued_at_unix: None
+                issued_at_unix: None,
+                blocked: false
             }
         );
+        // Sin ninguna lista, el plazo de bloqueo cuenta desde que se añadió.
+        let block = b.revocation_block_age_secs();
+        assert!(!b.revocation_freshness(50 + block).is_blocked());
+        assert!(b.revocation_freshness(51 + block).is_blocked());
         let r = b.import_revocation_list(&l1, 100).unwrap();
         assert!(r.newly_revoked.is_empty());
         assert!(!b.revocation_freshness(200).is_stale());
@@ -2185,15 +2212,42 @@ mod tests {
         // Volver a una lista anterior: rechazado (anti-rollback).
         assert!(b.import_revocation_list(&l1, 300).is_err());
 
-        // Antigüedad: supera el máximo del perfil (30 días en minimal).
-        let max = b.max_revocation_age_secs();
-        assert!(!b.revocation_freshness(200 + max).is_stale());
-        assert!(b.revocation_freshness(201 + max).is_stale());
-        b.set_revocation_policy(Some(Some(50)), Some(StaleAction::Reject))
+        // D-11: aviso a partir de 7 días y bloqueo a partir de 30.
+        let (warn, block) = (b.revocation_warn_age_secs(), b.revocation_block_age_secs());
+        assert_eq!(
+            (warn, block),
+            (7 * crypton_types::DAY_SECS, 30 * crypton_types::DAY_SECS)
+        );
+        assert!(!b.revocation_freshness(200 + warn).is_stale());
+        let f = b.revocation_freshness(201 + warn);
+        assert!(f.is_stale() && !f.is_blocked());
+        assert!(!b.revocation_freshness(200 + block).is_blocked());
+        assert!(b.revocation_freshness(201 + block).is_blocked());
+
+        b.set_revocation_policy(Some(Some(50)), Some(Some(60)))
             .unwrap();
-        let reopened = Keystore::open(b.home()).unwrap();
-        assert!(reopened.revocation_freshness(251).is_stale());
-        assert_eq!(reopened.revocation_policy().on_stale, StaleAction::Reject);
+        // Bloquear antes de avisar, o plazos a cero: rechazado.
+        assert!(b.set_revocation_policy(None, Some(Some(49))).is_err());
+        assert!(b.set_revocation_policy(Some(Some(61)), None).is_err());
+        assert!(b.set_revocation_policy(Some(Some(0)), None).is_err());
+        let mut reopened = Keystore::open(b.home()).unwrap();
+        assert!(!reopened.revocation_freshness(260).is_blocked());
+        assert!(reopened.revocation_freshness(261).is_blocked());
+
+        // Almacén anterior con la acción «reject»: se bloquea al superar el
+        // plazo de aviso, hasta que se fije otro.
+        reopened.file.revocation.block_age_secs = None;
+        reopened.file.revocation.on_stale = Some("reject".into());
+        assert!(reopened.revocation_freshness(251).is_blocked());
+        reopened.file.revocation.on_stale = Some("warn".into());
+        assert!(!reopened.revocation_freshness(251).is_blocked());
+        reopened
+            .set_revocation_policy(Some(None), Some(None))
+            .unwrap();
+        assert_eq!(
+            reopened.revocation_block_age_secs(),
+            30 * crypton_types::DAY_SECS
+        );
 
         // Fechada en el futuro: rechazada.
         let l3 = a

@@ -555,7 +555,7 @@ mod tests {
         let salt = [6u8; 16];
         let entries = vec![
             RecipientEntry::Unknown {
-                kind: 2,
+                kind: 3,
                 data: vec![0xaa; 1168],
             },
             wrap_cek(&cek, &sk.public_key(), None).unwrap(),

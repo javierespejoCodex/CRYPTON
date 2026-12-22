@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
 
-use crypton_api::{RevocationReason, Role, SignatureStatus, StaleAction, TrustState};
+use crypton_api::{RevocationReason, Role, SignatureStatus, TrustState};
 
 /// Idioma de la interfaz.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -219,14 +219,6 @@ pub fn trust(t: &TrustState) -> String {
             ..
         } => tr("sustituida (solo descifrado)").to_owned(),
         TrustState::Revoked { reason: r, .. } => trf("revocada ({})", &[&reason(*r)]),
-    }
-}
-
-/// Qué hacer con una lista de revocación obsoleta.
-pub fn stale(a: StaleAction) -> &'static str {
-    match a {
-        StaleAction::Warn => tr("avisar"),
-        StaleAction::Reject => tr("rechazar"),
     }
 }
 

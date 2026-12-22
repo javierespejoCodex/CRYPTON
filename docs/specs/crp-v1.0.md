@@ -46,10 +46,11 @@ Con entradas X25519 y sin extensiones desconocidas, `L = 70 + 84·n`, más 84 si
 | Tipo | Longitud | Datos |
 |---|---|---|
 | `0x0001` X25519 | 80 | clave pública efímera (32) ‖ CEK envuelta (32 + etiqueta 16) |
-| `0x0002` | — | Reservado para X25519 + ML-KEM-768 (D-02) |
+| `0x0002` X-Wing | 1168 | Solo en la suite `0x0002` ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)), aún sin implementar |
 
 * **Son anónimas:** no llevan ninguna referencia al destinatario.
-* Un tipo desconocido **se salta** al buscar la CEK, pero el HMAC lo cubre.
+* **No se mezclan suites:** una entrada `0x0002` en un contenedor de la suite `0x0001` es un error.
+* Cualquier otro tipo desconocido **se salta** al buscar la CEK, pero el HMAC lo cubre.
 * Un tipo `0x0001` con otra longitud es un error.
 * El escritor **baraja** las entradas con el generador aleatorio del sistema, para que la
   posición no diga nada.
@@ -161,7 +162,8 @@ Límites:
   en un programa local; un servicio que descifrara a petición de terceros debería probarlas todas.
 * No hay secreto hacia adelante (*forward secrecy*) respecto a la clave del destinatario, ni sello
   de tiempo, ni no repudio ante terceros.
-* No resiste a un ordenador cuántico (D-02).
+* La suite `0x0001` no resiste a un ordenador cuántico: quien copie hoy un contenedor podría
+  descifrarlo en el futuro. CRP 1.0 no se congela sin la suite híbrida (ADR-0017).
 
 ## 10. Compatibilidad
 

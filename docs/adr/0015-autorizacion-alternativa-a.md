@@ -25,6 +25,14 @@ están definidos.
 definir los requisitos del token. Es una **decisión de alcance provisional**: no descarta B, que
 sigue siendo la arquitectura objetivo de la memoria.
 
+**Límite del aplazamiento (decisión del autor, 2026-12-22).** Antes de congelar el formato del
+almacén, y **dentro de la etapa 2**, se decidirá qué hará el token:
+
+| Papel del token | Qué implica |
+|---|---|
+| **Solo desbloquear la KEK** | El almacén apenas cambia (`factor`). Las claves privadas pasan por la memoria del equipo al usarse |
+| **Descifrar en su interior** | La clave privada no sale del token. El almacén debe admitir identidades sin clave privada local, y el token, X25519 y X-Wing (ADR-0017) |
+
 ## Consecuencias
 * El medio portable se usa con credencial y, opcionalmente, archivo de clave fuera del medio.
 * El formato de cuenta ya es extensible (campo `factor`, ADR-0014): añadir B no exigirá cambiar

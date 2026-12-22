@@ -393,11 +393,27 @@ fn roles_and_revocation_lists() {
     ));
     let st = ok(crypton(&b, &["revocation", "status"], None));
     assert!(st.contains("ninguna lista"), "{st}");
-    ok(crypton(
+    let st = ok(crypton(
         &b,
-        &["revocation", "policy", "--on-stale", "reject"],
+        &[
+            "revocation",
+            "policy",
+            "--warn-days",
+            "3",
+            "--block-days",
+            "10",
+        ],
         Some("cred-beto-123"),
     ));
+    assert!(st.contains("a partir de 3 días"), "{st}");
+    // La autoridad se añadió hace 11 días y no ha llegado ninguna lista.
+    let ks = b.join("keystore.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&ks).unwrap()).unwrap();
+    let added = v["revocation"]["authorities"][0]["added_unix"]
+        .as_u64()
+        .unwrap();
+    v["revocation"]["authorities"][0]["added_unix"] = (added - 11 * 24 * 3600).into();
+    std::fs::write(&ks, v.to_string()).unwrap();
     std::fs::write(p("m.txt"), "mensaje").unwrap();
     let enc = |out: &str| {
         crypton(

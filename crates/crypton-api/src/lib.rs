@@ -12,8 +12,8 @@ pub use crypton_core::{
     Credential, Crypton, DecryptReport, DiagnosticReport, EncryptChoices, EncryptReport, Error,
     Fingerprint, IdentitySummary, InspectReport, KeyFile, PlatformInfo, Profile, Progress, Result,
     RevocationFreshness, RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role,
-    RotationReport, Session, SessionState, SignatureStatus, StaleAction, TrustState, VerifyReport,
-    DAY_SECS, DEFAULT_ADMIN_ACCOUNT, MIN_CREDENTIAL_LEN,
+    RotationReport, Session, SessionState, SignatureStatus, TrustState, VerifyReport, DAY_SECS,
+    DEFAULT_ADMIN_ACCOUNT, MIN_CREDENTIAL_LEN,
 };
 
 /// Rastros que el sistema operativo deja fuera del control de CRYPTON (R13).
