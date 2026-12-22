@@ -28,7 +28,7 @@ decisión o revisión) · **No iniciado**.
 | 0 | Investigación | **Cumplida.** ADR iniciales, especificaciones y modelo de amenazas |
 | 1 | CRYPTON Software | **Implementada; cierre formal pendiente.** Cumple los 7 criterios de aceptación mínimos (§ 3). Para cerrarla, la memoria pide además ADR aceptados para D-01, D-04 y D-08: D-08 está cerrada (ADR-0011); D-01 también (ADR-0004); **D-04** está implementada como candidata (ADR-0016) y espera la revisión externa |
 | 2 | CRYPTON USB Portable | **Implementada y probada.** Puerta G2 → 3 cruzada sin revisión independiente, por decisión del autor; D-03 cerrada (ADR-0015); almacén preparado para el token (ADR-0019) ([etapa-2.md](etapa-2.md)) |
-| 3 | CRYPTON Communications | **No iniciada** |
+| 3 | CRYPTON Communications | **Diseño propuesto**, sin programar ([propuesta](../revision/propuesta-etapa-3.md)) |
 | 4 | CRYPTON Guardian | **Adelantada en parte:** diagnóstico determinista, recomendaciones por reglas, reparación firmada. Falta lo propio de la etapa: asistente de IA aislado, monitor y políticas |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
 
@@ -62,7 +62,7 @@ un token (ADR-0019), así que se puede empezar la etapa 3. La revisión externa 
 | D-03 | Mantener A hasta las etapas de hardware; el token **descifrará en su interior** (la clave privada no sale) | Sí. El almacén ya está preparado, con un token simulado | ADR-0015, 0019 |
 | Firma de código | No comprar un certificado por ahora: es un proyecto personal | Sí, de momento | [firma-de-codigo.md](../revision/firma-de-codigo.md) |
 | D-02 | Suite híbrida experimental con X-Wing antes de congelar CRP 1.0; sin mezclar destinatarios; ML-DSA más adelante | Implementada, con huella nueva (opción B); falta la revisión externa | ADR-0017 |
-| D-05 | Se cierra al preparar la etapa 3. De partida, HPKE con firma del remitente entre dos identidades; MLS para grupos (exige un orden común de los cambios, difícil sin conexión); si se requiere secreto adelantado, evaluar un diseño como el de Signal | No, por decisión | Esta tabla |
+| D-05 | **Propuesta lista** ([propuesta-etapa-3.md](../revision/propuesta-etapa-3.md)): CRP con claves de recepción de un solo uso; faltan cuatro decisiones del autor. Planteamiento anterior: HPKE con firma del remitente entre dos identidades; MLS para grupos (exige un orden común de los cambios, difícil sin conexión); si se requiere secreto adelantado, evaluar un diseño como el de Signal | No, por decisión | Esta tabla |
 | D-11 | Listas de revocación: aviso a partir de 7 días, bloqueo de cifrar a terceros a partir de 30; configurable; secuencia contra listas anteriores | Sí, implementada; los plazos se revisarán con el uso | ADR-0013 |
 
 Lo que queda para cerrar las etapas 1 y 2:
