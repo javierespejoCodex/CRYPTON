@@ -14,7 +14,7 @@ decisión o revisión) · **No iniciado**.
 | 1 | Núcleo criptográfico independiente de la interfaz y del SO | **Cumplido** | `crypton-core` sin interfaz; módulos por capas (ADR-0001, 0002); la CLI y el escritorio solo usan `crypton-api`; compila y pasa pruebas en Windows x86-64, Linux x86-64 y Linux ARM64 (Windows ARM64 compila) | — |
 | 2 | Proteger archivos y contenedores con autenticación e integridad verificables | **Cumplido** (formato experimental) | Formato CRP 0.1 y 0.2: AEAD por bloques, cabecera autenticada, firma del remitente (ADR-0012); vectores, pruebas negativas y *fuzzing* | Fijar el formato definitivo (D-04) y las bibliotecas (D-01) |
 | 3 | Identidades, autorización y ciclo de vida de claves | **Parcial** | Identidades, roles usuario/administrador/operador (ADR-0013), revocación y listas firmadas (ST-14), rotación, certificados y copias selladas (ADR-0011) | Revisión de identidad y autenticación por otra persona (puerta G2); alternativa B de D-03 |
-| 4 | Ejecución portable y operaciones esenciales sin Internet | **Cumplido** (etapa 2) | Medio portable con manifiesto firmado, anti-*rollback*, actualización y reparación; nada usa la red; el CI arma y verifica el medio en tres plataformas | Medición forense de rastros en el anfitrión |
+| 4 | Ejecución portable y operaciones esenciales sin Internet | **Cumplido** (etapa 2) | Medio portable con manifiesto firmado, anti-*rollback*, actualización y reparación; nada usa la red; el CI arma y verifica el medio en tres plataformas | Repetir la medición de rastros como administrador, en Linux y con un USB real (en Windows: ningún dato de la sesión fuera del medio; el sistema registra la ejecución) |
 | 5 | Comunicaciones directas seguras entre identidades | **No iniciado** | — (etapa 3) | Empieza tras la puerta G2 → 3; antes, estudio de HPKE y MLS (D-05) |
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Parcial** (adelantado) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Asistente de IA aislado, monitor y políticas (etapa 4) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
@@ -60,6 +60,8 @@ Decisiones y revisiones que corresponden al autor (no las puede tomar quien escr
 
 Trabajo técnico que se puede hacer ya:
 
-6. Añadir al repositorio las mediciones de Linux x86-64 y ARM64 que el CI ya genera (artefactos
-   `mediciones-*`).
-7. Medición forense de rastros en el anfitrión (R13).
+6. Añadir al repositorio las mediciones de Linux x86-64 y ARM64. El CI las publica desde ahora
+   también en el resumen de cada ejecución (legible sin iniciar sesión); se copian a
+   `docs/measurements` tras la próxima ejecución.
+7. Medición de rastros (R13): hecha en Windows sin administrador; falta como administrador, en
+   Linux y con una memoria USB real.

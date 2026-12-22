@@ -116,6 +116,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo run --release --locked -p crypton-bench -- --quick > mediciones.md
+      # También en el resumen de la ejecución, que se puede leer sin iniciar sesión.
+      - name: Resumen de la ejecución
+        shell: bash
+        run: |
+          echo "## Mediciones: ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
+          cat mediciones.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: mediciones-${{ matrix.os }}

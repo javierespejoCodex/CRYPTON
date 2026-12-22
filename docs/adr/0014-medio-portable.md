@@ -120,6 +120,7 @@ factor y la derivación depende de él.
 
 ## Pendiente
 * **D-03.** Evaluar la alternativa B con un token real (coste, interoperabilidad, usabilidad).
-* Medición de rastros en el anfitrión con herramientas forenses, más allá de la prueba de
-  directorios de datos y temporales.
+* Medición de rastros en el anfitrión: hecha en Windows sin administrador
+  ([informe](../measurements/2026-12-22-rastros-windows.md), `scripts/rastros-anfitrion.ps1`).
+  Falta repetirla como administrador, en Linux y con una memoria USB real.
 * Decidir si se añade la firma de código del sistema operativo (Authenticode) a los binarios.

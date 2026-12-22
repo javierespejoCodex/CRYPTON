@@ -19,6 +19,12 @@
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Medición forense de rastros en el anfitrión (R13)**: `scripts/rastros-anfitrion.ps1` e
+  informe `docs/measurements/2026-12-22-rastros-windows.md`. En Windows, ningún dato de la sesión
+  (contenido, nombre de archivo, credencial) queda fuera del medio; el sistema sí registra la
+  ejecución (caché de sombreadores de Direct3D con la ruta del medio al usar la aplicación de
+  escritorio; previsiblemente Prefetch, BAM y Amcache, que necesitan administrador para medirse).
+- CI: las mediciones de cada plataforma también se publican en el resumen de la ejecución.
 - **Restaurar una copia desde la aplicación**: en el primer uso (carpeta sin almacén), junto a
   «Crear almacén nuevo». Pide la copia, la credencial de un administrador de la copia, la cuenta
   si hay varias y el archivo de clave si lo usaba; «Comprobar sin restaurar» no escribe nada. Un

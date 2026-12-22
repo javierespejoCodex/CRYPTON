@@ -275,8 +275,12 @@ CRYPTON/
 
 Ejecuta `bin/<tu plataforma>/crypton` (o `crypton-desktop`) desde el medio. No hay nada que
 instalar.
-* El perfil es `portable` y los datos se guardan en `keystore/` del medio. En el equipo
-  anfitrión no se escribe nada: ni configuración ni temporales.
+* El perfil es `portable` y los datos se guardan en `keystore/` del medio. CRYPTON no escribe
+  nada en el equipo anfitrión: ni configuración, ni temporales, ni rutas.
+* El sistema operativo **sí registra que se ejecutó** (Prefetch y, con la aplicación de
+  escritorio, la caché de sombreadores de la GPU, que guarda la ruta del medio). No registra
+  contenido, nombres de archivo ni la credencial. Si importa no dejar constancia de dónde se
+  usó, en un equipo ajeno usa la CLI ([medición](../measurements/2026-12-22-rastros-windows.md)).
 * Funciona sin conexión.
 * Antes de nada, el programa comprueba el software del medio:
   * firma del manifiesto;
