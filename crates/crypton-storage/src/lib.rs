@@ -81,6 +81,31 @@ impl AtomicOutput {
     }
 }
 
+/// Turno exclusivo entre procesos para escribir en una carpeta de datos. Se
+/// libera al destruirlo; el archivo queda vacío. No es reentrante.
+#[derive(Debug)]
+pub struct WriteLock(#[allow(dead_code)] File);
+
+pub const LOCK_FILE: &str = "almacen.lock";
+
+impl WriteLock {
+    /// Espera su turno. Cada escritura dura milisegundos.
+    pub fn acquire(dir: &Path) -> Result<Self> {
+        let f = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(LOCK_FILE))?;
+        match f.lock() {
+            Ok(()) => Ok(Self(f)),
+            // Sistema de archivos sin bloqueos: queda la comprobación de que
+            // el contenido no ha cambiado.
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(Self(f)),
+            Err(e) => Err(Error::Io(e)),
+        }
+    }
+}
+
 /// Escribe un valor como JSON de forma atómica (sobrescribe el anterior).
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut out = AtomicOutput::create(path, true)?;

@@ -359,6 +359,19 @@ impl Worker {
         }
     }
 
+    /// Relee el almacén si otro proceso lo cambió y no hay nada en curso.
+    pub fn refresh(&self) -> bool {
+        if self.busy.is_some() {
+            return false;
+        }
+        let Ok(mut g) = self.crypton.try_lock() else {
+            return false;
+        };
+        // Un error (p. ej. medio retirado) lo dará la siguiente operación.
+        g.as_mut()
+            .is_some_and(|c| c.may_have_changed() && c.refresh().unwrap_or(false))
+    }
+
     pub fn busy(&self) -> Option<&'static str> {
         self.busy
     }
@@ -456,6 +469,11 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
     let c = slot
         .as_mut()
         .ok_or_else(|| Error::KeystoreNotFound("(sin almacén abierto)".into()))?;
+    // La CLI puede haber cambiado identidades, contactos o revocaciones. Leer
+    // metadatos o copiar un contenedor no usa el almacén.
+    if !matches!(job, Job::Inspect { .. } | Job::CopyFile { .. }) {
+        c.refresh()?;
+    }
     match job {
         Job::Init { .. } | Job::Restore { .. } => unreachable!("tratado arriba"),
         Job::VerifyBackup { .. } => unreachable!("tratado arriba"),
@@ -1331,6 +1349,40 @@ mod tests {
         };
         assert_eq!(b.reports.len(), 3);
         assert!(b.failed.is_none());
+    }
+
+    /// La CLI cambia el almacén con la aplicación abierta: se ve y no se pierde.
+    #[test]
+    fn changes_from_another_process_are_picked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let (mut w, _) = Worker::new(&home);
+        run_job(
+            &mut w,
+            Job::Init {
+                home: home.clone(),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        let mut cli = Crypton::open(&home).unwrap();
+        cli.create_identity(&cred(), "Desde la CLI").unwrap();
+        assert!(w.refresh());
+        assert!(!w.refresh(), "solo avisa una vez");
+        assert_eq!(w.snapshot().1.len(), 1);
+
+        // Sin haber mirado antes, la operación también lo tiene en cuenta.
+        cli.create_identity(&cred(), "Otra").unwrap();
+        let d = run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Desde la aplicación".into(),
+            },
+        );
+        assert!(d.result.is_ok(), "{:?}", d.result);
+        assert_eq!(d.identities.len(), 3);
+        assert_eq!(Crypton::open(&home).unwrap().identities().len(), 3);
     }
 
     #[test]

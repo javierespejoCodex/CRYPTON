@@ -247,8 +247,9 @@ aplicación, inicias sesión y el contenedor aparece elegido en *Descifrar*; no 
 que lo autorizas. Si la aplicación ya estaba abierta, se usa esa ventana. Desde un medio portable no
 se asocia nada, para no dejar rastros: arrastra el archivo a la ventana.
 
-No cambies identidades o contactos con la CLI mientras la aplicación esté abierta: cada una guarda
-lo que leyó al empezar y podría deshacer los cambios de la otra.
+Puedes usar la CLI con la aplicación abierta: la aplicación recoge sus cambios en un segundo. Si dos
+programas guardan a la vez, el segundo no escribe nada y pide repetir la operación. No lo combines
+con una versión anterior de CRYPTON, que no hace esta comprobación.
 
 Usa el mismo directorio de datos que la CLI. Al abrirla:
 

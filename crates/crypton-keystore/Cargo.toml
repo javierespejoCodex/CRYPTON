@@ -15,10 +15,10 @@ crypton-storage.workspace = true
 crypton-identity.workspace = true
 serde.workspace = true
 hex.workspace = true
+serde_json.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

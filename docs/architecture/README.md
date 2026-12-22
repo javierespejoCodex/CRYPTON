@@ -82,6 +82,7 @@ autenticarse contra el almacén, con la misma política de intentos que la CLI.
 | `keystore.json` (`crypton-keystore/v1`) | cuentas (nombre, rol, parámetros Argon2id y sal, KEK del almacén **envuelta**; el operador solo tiene un bloque de comprobación), identidades propias con claves privadas **selladas**, autoridades y política de revocación | solo sellados |
 | `contacts.json` | documentos públicos de terceros, su estado y quién los revocó | no |
 | `auth-state.json` | contador de intentos y fin de bloqueo de cada cuenta | no |
+| `almacen.lock` | vacío: turno exclusivo para escribir. Antes de guardar se comprueba que `keystore.json` y `contacts.json` son los que se leyeron; si no, `ChangedElsewhere` | no |
 | `events.log` | eventos JSONL: hora, operación, resultado, huella corta | no |
 
 Una cuenta puede exigir además un **archivo de clave** (`"factor": "keyfile"`, ADR-0014): su

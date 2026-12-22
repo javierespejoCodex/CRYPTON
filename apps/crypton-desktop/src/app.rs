@@ -427,9 +427,10 @@ impl CryptonApp {
         }
     }
 
-    /// Atiende, una vez por segundo, a los procesos que han querido abrir otra
-    /// ventana: recoge sus archivos y pasa esta al frente.
-    fn poll_other_windows(&mut self, ctx: &egui::Context) {
+    /// Una vez por segundo: recoge los cambios que otro proceso haya hecho en el
+    /// almacén y atiende a los que han querido abrir otra ventana (toma sus
+    /// archivos y pasa esta al frente).
+    fn poll_other_processes(&mut self, ctx: &egui::Context) {
         if self
             .last_poll
             .is_some_and(|t| t.elapsed() < Duration::from_millis(900))
@@ -437,6 +438,17 @@ impl CryptonApp {
             return;
         }
         self.last_poll = Some(std::time::Instant::now());
+        if self.worker.refresh() {
+            let (_, identities, profile, view) = self.worker.snapshot();
+            self.identities = identities;
+            self.profile = profile;
+            self.accounts = view.accounts;
+            self.revocation = view.revocation;
+            self.push(
+                Level::Info,
+                tr("Otro programa ha cambiado el almacén: la vista se ha actualizado."),
+            );
+        }
         // En el primer uso la carpeta de datos no existía al arrancar.
         if matches!(self.window, Claim::Unknown) && self.has_keystore {
             self.window = instance::claim(&self.home);
@@ -1407,7 +1419,7 @@ impl CryptonApp {
 impl eframe::App for CryptonApp {
     /// También se ejecuta con la ventana minimizada.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_other_windows(ctx);
+        self.poll_other_processes(ctx);
         // El bloqueo por inactividad no puede depender de que se dibuje.
         self.lock_if_inactive(now_unix());
         ctx.request_repaint_after(Duration::from_secs(1));

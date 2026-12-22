@@ -24,12 +24,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crypton_crypto::{aead, kdf, rng};
+use crypton_crypto::{aead, hash, kdf, rng};
 use crypton_identity::{
     IdentityDocument, IdentityKeys, PublicIdentity, RevocationList, RevocationListEntry,
     RevocationReason, RevocationRecord, TrustState,
 };
-use crypton_storage::{ensure_private_dir, read_json, write_json_atomic, EventLog};
+use crypton_storage::{ensure_private_dir, read_json, write_json_atomic, EventLog, WriteLock};
 use crypton_types::{Argon2Params, Credential, Error, Fingerprint, Profile, Result, Role, Secret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -498,6 +498,63 @@ pub struct Keystore {
     contacts: ContactsFile,
     /// Archivo de clave aportado para las cuentas que lo exigen.
     key_file: Option<KeyFile>,
+    /// Lo que había en disco la última vez que se leyó o escribió.
+    seen: Seen,
+}
+
+/// Contenido de los dos archivos del almacén, para detectar cambios de otro
+/// proceso: guardar sobre ellos borraría, por ejemplo, una identidad nueva.
+#[derive(Debug, Clone, Default)]
+struct Seen {
+    hashes: [Option<[u8; 32]>; 2],
+    /// Fecha y tamaño: solo un indicio barato de que conviene releer.
+    stamps: Stamps,
+}
+
+type Stamps = [Option<(std::time::SystemTime, u64)>; 2];
+
+fn stamps(home: &Path) -> Stamps {
+    [KEYSTORE_FILE, CONTACTS_FILE].map(|n| {
+        let m = std::fs::metadata(home.join(n)).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    })
+}
+
+fn read_opt(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::Io(e)),
+    }
+}
+
+/// Los dos archivos tal cual están en disco, y su resumen.
+fn read_disk(home: &Path) -> Result<([Option<Vec<u8>>; 2], Seen)> {
+    // Las fechas, antes de leer: si cambia en medio, se volverá a mirar.
+    let stamps = stamps(home);
+    let raw = [
+        read_opt(&home.join(KEYSTORE_FILE))?,
+        read_opt(&home.join(CONTACTS_FILE))?,
+    ];
+    let hashes = [0, 1].map(|i| raw[i].as_deref().map(hash::sha256));
+    Ok((raw, Seen { hashes, stamps }))
+}
+
+fn parse_disk(home: &Path, raw: [Option<Vec<u8>>; 2]) -> Result<(KeystoreFile, ContactsFile)> {
+    let [file, contacts] = raw;
+    let file = file.ok_or_else(|| Error::KeystoreNotFound(home.display().to_string()))?;
+    let bad = |name: &str, e: serde_json::Error| {
+        Error::Corrupt(format!("{}: {e}", home.join(name).display()))
+    };
+    let any: AnyKeystore = serde_json::from_slice(&file).map_err(|e| bad(KEYSTORE_FILE, e))?;
+    let contacts: ContactsFile = match contacts {
+        Some(c) => serde_json::from_slice(&c).map_err(|e| bad(CONTACTS_FILE, e))?,
+        None => ContactsFile::default(),
+    };
+    if contacts.format != CONTACTS_FORMAT {
+        return Err(Error::Corrupt("formato de contactos no soportado".into()));
+    }
+    Ok((any.into_current()?, contacts))
 }
 
 fn seal(key: &[u8; 32], aad: &[u8], pt: &[u8]) -> Result<SealedBlob> {
@@ -759,8 +816,9 @@ impl Keystore {
             None,
         )?;
         ensure_private_dir(home)?;
-        let ks = Self {
+        let mut ks = Self {
             home: home.to_path_buf(),
+            seen: Seen::default(),
             file: KeystoreFile {
                 format: KEYSTORE_FORMAT.into(),
                 profile,
@@ -771,7 +829,7 @@ impl Keystore {
             contacts: ContactsFile::default(),
             key_file: None,
         };
-        ks.save()?;
+        ks.save_new()?;
         Ok(ks)
     }
 
@@ -779,19 +837,11 @@ impl Keystore {
         if !Self::exists(home) {
             return Err(Error::KeystoreNotFound(home.display().to_string()));
         }
-        let any: AnyKeystore = read_json(&home.join(KEYSTORE_FILE))?;
-        let file = any.into_current()?;
-        let contacts_path = home.join(CONTACTS_FILE);
-        let contacts: ContactsFile = if contacts_path.is_file() {
-            read_json(&contacts_path)?
-        } else {
-            ContactsFile::default()
-        };
-        if contacts.format != CONTACTS_FORMAT {
-            return Err(Error::Corrupt("formato de contactos no soportado".into()));
-        }
+        let (raw, seen) = read_disk(home)?;
+        let (file, contacts) = parse_disk(home, raw)?;
         Ok(Self {
             home: home.to_path_buf(),
+            seen,
             file,
             contacts,
             key_file: None,
@@ -808,16 +858,57 @@ impl Keystore {
         self.key_file.is_some()
     }
 
-    fn save(&self) -> Result<()> {
+    /// Primera escritura de un almacén nuevo: nunca sobre otro.
+    fn save_new(&mut self) -> Result<()> {
+        let _turn = WriteLock::acquire(&self.home)?;
+        if Self::exists(&self.home) {
+            return Err(Error::KeystoreExists(self.home.display().to_string()));
+        }
         write_json_atomic(&self.home.join(KEYSTORE_FILE), &self.file)?;
-        write_json_atomic(&self.home.join(CONTACTS_FILE), &self.contacts)
+        write_json_atomic(&self.home.join(CONTACTS_FILE), &self.contacts)?;
+        self.seen = read_disk(&self.home)?.1;
+        Ok(())
     }
 
-    /// Guarda `file` y, solo si se escribió, lo adopta.
-    fn commit_file(&mut self, file: KeystoreFile) -> Result<()> {
-        write_json_atomic(&self.home.join(KEYSTORE_FILE), &file)?;
-        self.file = file;
+    /// Guarda lo indicado y, solo si se escribió, lo adopta. Si otro proceso
+    /// cambió cualquiera de los dos archivos, no escribe nada. Primero los
+    /// contactos: ver `import_revocation_list`.
+    fn commit(&mut self, contacts: Option<ContactsFile>, file: Option<KeystoreFile>) -> Result<()> {
+        let _turn = WriteLock::acquire(&self.home)?;
+        if read_disk(&self.home)?.1.hashes != self.seen.hashes {
+            return Err(Error::ChangedElsewhere);
+        }
+        if let Some(c) = contacts {
+            write_json_atomic(&self.home.join(CONTACTS_FILE), &c)?;
+            self.contacts = c;
+            self.seen = read_disk(&self.home)?.1;
+        }
+        if let Some(f) = file {
+            write_json_atomic(&self.home.join(KEYSTORE_FILE), &f)?;
+            self.file = f;
+            self.seen = read_disk(&self.home)?.1;
+        }
         Ok(())
+    }
+
+    fn commit_file(&mut self, file: KeystoreFile) -> Result<()> {
+        self.commit(None, Some(file))
+    }
+
+    /// Relee el almacén si otro proceso lo ha cambiado. Devuelve si cambió.
+    pub fn refresh(&mut self) -> Result<bool> {
+        let (raw, seen) = read_disk(&self.home)?;
+        let changed = seen.hashes != self.seen.hashes;
+        if changed {
+            (self.file, self.contacts) = parse_disk(&self.home, raw)?;
+        }
+        self.seen = seen;
+        Ok(changed)
+    }
+
+    /// Indicio barato (fecha y tamaño) de que `refresh` puede traer cambios.
+    pub fn may_have_changed(&self) -> bool {
+        stamps(&self.home) != self.seen.stamps
     }
 
     pub fn home(&self) -> &Path {
@@ -1017,6 +1108,7 @@ impl Keystore {
     }
 
     pub fn save_auth_state(&self, account: &str, st: AuthState) -> Result<()> {
+        let _turn = WriteLock::acquire(&self.home)?;
         let mut states = self.auth_states()?;
         let key = account.to_lowercase();
         if st == AuthState::default() {
@@ -1203,9 +1295,7 @@ impl Keystore {
     }
 
     fn commit_contacts(&mut self, contacts: ContactsFile) -> Result<()> {
-        write_json_atomic(&self.home.join(CONTACTS_FILE), &contacts)?;
-        self.contacts = contacts;
-        Ok(())
+        self.commit(Some(contacts), None)
     }
 
     /// Importa la identidad pública de un tercero tras verificar su autofirma.
@@ -1565,9 +1655,7 @@ impl Keystore {
         auth.last_issued_unix = Some(list.issued_at_unix);
         // Contactos primero: si falla la segunda escritura, la lista se puede
         // volver a aplicar (la secuencia aún no avanzó).
-        write_json_atomic(&self.home.join(CONTACTS_FILE), &contacts)?;
-        self.contacts = contacts;
-        self.commit_file(file)?;
+        self.commit(Some(contacts), Some(file))?;
         Ok(ListImport {
             issuer,
             issued_at_unix: list.issued_at_unix,
@@ -1689,13 +1777,14 @@ impl Keystore {
             });
         }
         ensure_private_dir(home)?;
-        let ks = Self {
+        let mut ks = Self {
             home: home.to_path_buf(),
+            seen: Seen::default(),
             file: b.keystore,
             contacts: b.contacts,
             key_file: key_file.cloned(),
         };
-        ks.save()?;
+        ks.save_new()?;
         Ok(ks)
     }
 }
@@ -1793,6 +1882,68 @@ mod tests {
 
     fn cred(s: &str) -> Credential {
         Credential::new(s.to_owned())
+    }
+
+    #[test]
+    fn a_stale_copy_never_overwrites_changes_of_another_process() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("una-credencial-larga");
+        let mut a = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let mut b = Keystore::open(d.path()).unwrap();
+        let keys = a.unlock(&c).unwrap();
+        a.create_identity(&keys, "Ana", 1).unwrap();
+
+        // `b` leyó antes: ni identidades ni contactos se escriben encima.
+        assert!(b.may_have_changed());
+        assert!(matches!(
+            b.create_identity(&keys, "Luis", 1),
+            Err(Error::ChangedElsewhere)
+        ));
+        assert!(matches!(
+            b.commit_contacts(ContactsFile::default()),
+            Err(Error::ChangedElsewhere)
+        ));
+        assert!(b.identities().is_empty(), "no adopta lo que no guardó");
+        assert!(b.refresh().unwrap());
+        assert!(!b.refresh().unwrap() && !b.may_have_changed());
+        b.create_identity(&keys, "Luis", 1).unwrap();
+        assert_eq!(Keystore::open(d.path()).unwrap().identities().len(), 2);
+
+        // Si el almacén desaparece, no se recrea a partir de la memoria.
+        std::fs::remove_file(d.path().join(KEYSTORE_FILE)).unwrap();
+        assert!(matches!(
+            b.create_identity(&keys, "Eva", 1),
+            Err(Error::ChangedElsewhere)
+        ));
+        assert!(matches!(b.refresh(), Err(Error::KeystoreNotFound(_))));
+    }
+
+    #[test]
+    fn concurrent_writers_lose_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("una-credencial-larga");
+        let ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let keys = ks.unlock(&c).unwrap();
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let (keys, home) = (&keys, d.path());
+                s.spawn(move || {
+                    let mut ks = Keystore::open(home).unwrap();
+                    for n in 0..5 {
+                        loop {
+                            match ks.create_identity(keys, &format!("id-{t}-{n}"), 1) {
+                                Ok(_) => break,
+                                Err(Error::ChangedElsewhere) => {
+                                    ks.refresh().unwrap();
+                                }
+                                Err(e) => panic!("{e}"),
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(Keystore::open(d.path()).unwrap().identities().len(), 20);
     }
 
     #[test]

@@ -98,6 +98,10 @@ pub enum Error {
     #[error("el archivo de destino ya existe: {0} (usa --force para sobrescribir)")]
     OutputExists(String),
 
+    /// Otro proceso (otra ventana, la CLI) cambió el almacén después de leerlo.
+    #[error("otro programa ha cambiado el almacén de claves mientras tanto; el almacén no se ha modificado, repite la operación")]
+    ChangedElsewhere,
+
     /// El usuario canceló la operación; no se ha escrito ningún resultado.
     #[error("operación cancelada; no se ha guardado nada")]
     Cancelled,

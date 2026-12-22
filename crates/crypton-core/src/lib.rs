@@ -370,6 +370,16 @@ impl Crypton {
         Ok(Self::from_keystore(Keystore::open(home)?))
     }
 
+    /// Relee el almacén si otro proceso (la CLI, otra ventana) lo cambió.
+    pub fn refresh(&mut self) -> Result<bool> {
+        self.keystore.refresh()
+    }
+
+    /// Indicio barato de que `refresh` puede traer cambios.
+    pub fn may_have_changed(&self) -> bool {
+        self.keystore.may_have_changed()
+    }
+
     pub fn exists(home: &Path) -> bool {
         Keystore::exists(home)
     }

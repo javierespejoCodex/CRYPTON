@@ -337,6 +337,14 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Paso 1 · Contenedor", "Step 1 · Container"),
     ("Ningún contenedor seleccionado.", "No container selected."),
     ("Cambiar contenedor…", "Change container…"),
+    (
+        "Otro programa ha cambiado el almacén: la vista se ha actualizado.",
+        "Another program changed the key store: the view has been updated.",
+    ),
+    (
+        "otro programa ha cambiado el almacén de claves mientras tanto; el almacén no se ha modificado, repite la operación",
+        "another program changed the key store in the meantime; the key store was not modified, repeat the operation",
+    ),
     ("Seleccionar contenedores…", "Select containers…"),
     (
         "Uno o varios, o una carpeta (sus .crp, sin subcarpetas). También puedes arrastrarlos aquí.",

@@ -3,6 +3,9 @@
 ## [Sin publicar]
 
 ### Corregido
+- **La CLI y la aplicación ya no se pisan los cambios del almacén.** Antes de guardar se comprueba, con
+  un turno exclusivo entre procesos, que nadie lo ha cambiado desde que se leyó; si es así no se
+  escribe nada y se pide repetir. La aplicación recoge sola los cambios hechos con la CLI.
 - Escritorio: **una sola ventana por carpeta de datos**. Con dos abiertas, guardar en una podía borrar
   lo creado en la otra (incluida una identidad). La segunda pasa sus archivos a la primera y termina.
 - Escritorio: el bloqueo por inactividad también actúa con la ventana minimizada; antes esperaba a que
