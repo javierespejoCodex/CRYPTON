@@ -1,0 +1,109 @@
+(* Mensajes de CRYPTON (ADR-0020): piezas comunes a los modelos.
+
+   El atacante controla el transporte: lee, borra, cambia y crea mensajes.
+   También participa con las identidades que quiera inventarse.
+   La criptografía se supone perfecta (modelo simbólico). *)
+
+free c: channel.
+
+type ssk.   (* clave de firma, privada *)
+type spk.
+type dk.    (* clave X-Wing, privada: de identidad o de un solo uso *)
+type pk.
+type coins.
+
+(* Ed25519. *)
+fun vk(ssk): spk.
+fun sign(bitstring, ssk): bitstring.
+reduc forall m: bitstring, k: ssk; verify(sign(m, k), m, vk(k)) = true.
+
+(* Cifrado de un contenido para una clave pública: X-Wing + HKDF +
+   ChaCha20-Poly1305 como una sola operación. Es lo que hace un contenedor CRP
+   con un destinatario: cada CEK cifra un único contenido. *)
+fun pub(dk): pk.
+fun enc(bitstring, pk, coins): bitstring.
+reduc forall m: bitstring, k: dk, r: coins; dec(enc(m, pub(k), r), k) = m.
+
+fun hash(bitstring): bitstring.
+
+(* Identidad: sus dos claves públicas. La huella las cubre, así que
+   compararla equivale a comparar la pareja. *)
+type ident.
+fun id(spk, pk): ident [data].
+
+(* Contenidos. En el formato real se distinguen por su marca y su tipo, que
+   van dentro de lo cifrado y de lo firmado. *)
+fun card(ident, ident, pk): bitstring [data].                    (* de, para, clave *)
+fun message(ident, ident, pk, pk, bitstring): bitstring [data].  (* de, para, clave, respuesta, texto *)
+fun ack(ident, ident, bitstring): bitstring [data].              (* de, para, resumen *)
+fun envelope(pk, bitstring): bitstring [data].                   (* clave usada, contenedor interior *)
+
+(* Contenedor CRP firmado: la firma cubre la cabecera y el contenido cifrado, y
+   viaja cifrada junto con el remitente. *)
+fun signed_crp(bitstring, bitstring): bitstring [data].
+fun author(spk, bitstring): bitstring [data].
+
+letfun crp_signed(p: pk, m: bitstring, s: ssk, r1: coins, r2: coins) =
+  let e = enc(m, p, r1) in
+  signed_crp(e, enc(author(vk(s), sign(e, s)), p, r2)).
+
+(* Devuelve el contenido solo si la firma es válida y de `who`. *)
+letfun crp_open_signed(x: bitstring, k: dk, who: spk) =
+  let signed_crp(e, a) = x in
+  let author(=who, sig) = dec(a, k) in
+  if verify(sig, e, who) then dec(e, k).
+
+table honest(ident).
+
+(* Sucesos: de, para, clave de un solo uso y texto. ProVerif no tiene en cuenta
+   que una rama `else` exige que B no sea honesto; por eso hay sucesos que se
+   anotan siempre y otros solo con un interlocutor honesto. *)
+event Sent(ident, ident, pk, bitstring).      (* A envió algo a B *)
+event Secret(ident, ident, pk, bitstring).    (* A envió un texto secreto a B, honesto *)
+event Opened(ident, ident, pk, bitstring).    (* B abrió un mensaje de A *)
+event Accepted(ident, ident, pk, bitstring).  (* B abrió un mensaje de A, honesto *)
+event Acked(ident, ident, pk, bitstring).     (* A aceptó el acuse de B, honesto *)
+event StolenSign(ident).
+event StolenDec(ident).
+event StolenOneTime(pk).
+
+(* A envía un mensaje a cualquiera que le dé una tarjeta y espera el acuse. *)
+let Sender(A: ident, sA: ssk, dA: dk) =
+  in(c, (B: ident, k: pk, cardsig: bitstring));
+  let id(vB, pB) = B in
+  if verify(cardsig, card(B, A, k), vB) then (*@CARD*)
+  (* Los corchetes solo ayudan a la herramienta a distinguir un envío de otro. *)
+  new secret_text[B, k]: bitstring;
+  new reply[B, k]: dk;
+  new r1[B, k]: coins; new r2[B, k]: coins; new r3[B, k]: coins;
+  get honest(=B) in (
+    let inner = crp_signed(k, message(A, B, k, pub(reply), secret_text), sA, r1, r2) in
+    event Sent(A, B, k, secret_text);
+    event Secret(A, B, k, secret_text);
+    out(c, enc(envelope(k, inner), pB, r3));
+    in(c, x: bitstring);
+    let envelope(=pub(reply), ackc) = dec(x, dA) in
+    let ack(=B, =A, =hash(inner)) = crp_open_signed(ackc, reply, vB) in (*@ACK*)
+    event Acked(A, B, k, secret_text)
+  ) else (
+    (* Destinatario del atacante: el texto no es secreto. *)
+    in(c, text: bitstring);
+    let inner = crp_signed(k, message(A, B, k, pub(reply), text), sA, r1, r2) in
+    event Sent(A, B, k, text);
+    out(c, enc(envelope(k, inner), pB, r3))
+  ).
+
+(* B abre un mensaje con la clave de un solo uso y contesta con un acuse. *)
+let Open(B: ident, sB: ssk, dB: dk, A: ident, one: dk) =
+  new r1: coins; new r2: coins; new r3: coins;
+  in(c, x: bitstring);
+  let envelope(=pub(one), inner) = dec(x, dB) in
+  let id(vA, pA) = A in
+  let message(=A, =B, =pub(one), reply, text) = crp_open_signed(inner, one, vA) in (*@OPEN*)
+  let reply_c = enc(envelope(reply, crp_signed(reply, ack(B, A, hash(inner)), sB, r1, r2)), pA, r3) in
+  event Opened(A, B, pub(one), text);
+  get honest(=A) in (
+    event Accepted(A, B, pub(one), text);
+    out(c, reply_c)
+  ) else
+    out(c, reply_c).

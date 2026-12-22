@@ -1,8 +1,9 @@
 # Propuesta de diseño: etapa 3, comunicaciones (D-05)
 
-Fecha: 2026-12-22. Estado: **propuesta, segunda versión, pendiente de las decisiones del autor (§ 11).** No
-hay nada programado. Cambia respecto a la primera: los mensajes no se conservan, hay un modo para equipos
-de los que no te fías (§ 8) y se añaden grupos y envío directo (§ 9). Al aceptarla se convertirá en un ADR y en una especificación con vectores fijos.
+Fecha: 2026-12-22. Estado: **aceptada por el autor el 2026-12-22** en su segunda versión
+([ADR-0020](../adr/0020-mensajes-con-claves-de-un-solo-uso.md)). Manda la
+[especificación](../specs/mensajes-v0.1.md); este documento queda como justificación. Diferencia: las tarjetas son para un
+contacto concreto, así que no hay solicitudes de remitentes desconocidos (§ 5).
 
 ## 1. Qué hay que conseguir
 

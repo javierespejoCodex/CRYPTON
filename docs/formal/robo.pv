@@ -1,0 +1,41 @@
+(* Modelo 1: el atacante puede robar cualquier clave en cualquier momento, y
+   seguir actuando con ella. ¿Qué tiene que robar para romper cada propiedad?
+
+   proverif -lib mensajes.pvl robo.pv *)
+
+(* El texto solo se lee robando la clave de identidad del destinatario Y ADEMÁS
+   la de un solo uso (o su firma, para dar una tarjeta falsa en su nombre). *)
+query A, B: ident, k: pk, m: bitstring;
+  event(Secret(A, B, k, m)) && attacker(m) ==>
+    event(StolenDec(B)) && (event(StolenOneTime(k)) || event(StolenSign(B))).
+
+(* Cada mensaje aceptado corresponde a un envío distinto de A a B. *)
+query A, B: ident, k: pk, m: bitstring;
+  inj-event(Accepted(A, B, k, m)) ==>
+    inj-event(Sent(A, B, k, m)) || event(StolenSign(A)).
+
+(* Un acuse aceptado demuestra que B abrió ese mensaje. *)
+query A, B: ident, k: pk, m: bitstring;
+  event(Acked(A, B, k, m)) ==>
+    event(Opened(A, B, k, m)) || event(StolenSign(B)).
+
+(* Control: se llega al final. Aquí «false» es lo correcto. *)
+query A, B: ident, k: pk, m: bitstring; event(Accepted(A, B, k, m)).
+query A, B: ident, k: pk, m: bitstring; event(Acked(A, B, k, m)).
+
+let Receiver(B: ident, sB: ssk, dB: dk) =
+  in(c, A: ident);
+  new one: dk;
+  out(c, (B, pub(one), sign(card(B, A, pub(one)), sB)));
+  ( Open(B, sB, dB, A, one)
+  | (event StolenOneTime(pub(one)); out(c, one)) ).
+
+process
+  ! new sI: ssk; new dI: dk;
+    let I = id(vk(sI), pub(dI)) in
+    insert honest(I);
+    out(c, I);
+    ( !Sender(I, sI, dI)
+    | !Receiver(I, sI, dI)
+    | (event StolenSign(I); out(c, sI))
+    | (event StolenDec(I); out(c, dI)) )
