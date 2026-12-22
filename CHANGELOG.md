@@ -18,12 +18,21 @@
   accesible, enlazado a su etiqueta.
 
 ### Cambiado
+- **Formato CRP 1.0** (ADR-0016, `docs/specs/crp-v1.0.md`), candidato hasta su revisión externa. Es
+  el que se escribe ahora; los contenedores 0.1 y 0.2 se siguen abriendo. **Una instalación anterior
+  no abre los contenedores nuevos: hay que actualizarla.**
+  - Los contenedores ya no dicen para quién son. *Contenedores*, *Descifrar* y `crypton inspect`
+    muestran solo el número máximo de destinatarios.
+  - Entradas y extensiones con tipo y longitud, para añadir novedades sin rehacer el formato.
+  - Tamaño mínimo de bloque de 4 KiB (1 KiB al leer 0.x).
 - Inicio: mosaicos de acceso (icono, título y descripción) a las secciones del rol; el panel
   «Estado» parte los detalles en varias líneas.
 - Contenido centrado en pantallas anchas; en la cabecera, la integridad del software se resume
   («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ### Añadido
+- **Ocultar cuántos destinatarios hay**: casilla en la revisión de *Cifrar* y
+  `crypton encrypt --hide-recipient-count`; añade destinatarios falsos hasta 4, 8, 16, 32 o 64.
 - **Interfaz en inglés**: Configuración › Preferencias permite elegir español o inglés; el
   cambio se aplica al momento, sin reiniciar. El idioma y el tamaño del texto se guardan en
   `interfaz.conf`, en la carpeta de datos y nunca en el almacén de claves. Los mensajes del

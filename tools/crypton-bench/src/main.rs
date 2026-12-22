@@ -190,6 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     x25519_public: alice.x.public_key(),
                     ed25519: &alice.ed,
                 }),
+                ..EncryptOptions::default()
             };
             let mut buf = Vec::with_capacity(mem_size as usize + MIB as usize);
             let mut te = vec![];
@@ -234,6 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         x25519_public: alice.x.public_key(),
                         ed25519: &alice.ed,
                     }),
+                    ..EncryptOptions::default()
                 };
                 let mem = PeakMem::start();
                 let mut te = vec![];
@@ -271,16 +273,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!();
     println!("| Concepto | Bytes |");
     println!("|---|---|");
-    println!("| Cabecera fija (sin firma) | 68 |");
+    println!("| Cabecera fija (sin firma) | 70 |");
     println!("| Por destinatario | {ENTRY_LEN} |");
     println!("| Por bloque (etiqueta AEAD) | 16 |");
     println!(
         "| Firma (remitente cifrado + firma cifrada) | {} |",
-        SIGNER_BOX_LEN + TRAILER_LEN
+        4 + SIGNER_BOX_LEN + TRAILER_LEN
     );
     for (bs, label) in [(16 * 1024u64, "16 KiB"), (64 * 1024, "64 KiB")] {
         let blocks = (16 * MIB).div_ceil(bs);
-        let over = 68 + ENTRY_LEN as u64 + 16 * blocks;
+        let over = 70 + ENTRY_LEN as u64 + 16 * blocks;
         println!(
             "| Total para 16 MiB, 1 destinatario, bloque {label} | {over} ({:.3} %) |",
             over as f64 * 100.0 / (16 * MIB) as f64

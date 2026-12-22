@@ -125,6 +125,8 @@ struct EncryptForm {
     sign_as: Option<Fingerprint>,
     /// La firma toma la identidad activa una sola vez; luego manda el usuario.
     sign_defaulted: bool,
+    /// Añadir destinatarios falsos para no revelar cuántos hay.
+    hide_count: bool,
     overwrite: bool,
     /// Confirmación explícita de los avisos de la revisión.
     ack_warnings: bool,

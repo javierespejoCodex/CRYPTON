@@ -86,7 +86,7 @@ impl CryptonApp {
                 ui.label(tr("Ningún contenedor abierto."));
                 theme::hint(
                     ui,
-                    tr("Se muestran solo metadatos públicos: versión, algoritmo, tamaño y referencias de destinatarios. El contenido y el remitente no se revelan."),
+                    tr("Se muestran solo metadatos públicos: versión, algoritmo, tamaño y número máximo de destinatarios. El contenido, el remitente y los destinatarios no se revelan."),
                 );
             });
             return;
@@ -131,7 +131,16 @@ impl CryptonApp {
                         theme::kv(ui, tr("Cabecera"), format!("{} bytes", r.info.header_len));
                     });
                     ui.add_space(3.0);
-                    ui.label(RichText::new(tr("Destinatarios")).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(tr("Destinatarios")).strong());
+                        ui.label(logic::recipients_text(&r.info));
+                    });
+                    if r.info.anonymous {
+                        theme::hint(
+                            ui,
+                            tr("El contenedor no dice para quién es: solo lo sabe quien puede abrirlo."),
+                        );
+                    }
                     for (short, who) in &r.recipients {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(short).monospace().small());
@@ -146,7 +155,7 @@ impl CryptonApp {
                             }
                         });
                     }
-                    openable = logic::openable_by_me(r).is_some();
+                    openable = logic::access(r, &self.identities).can_try();
                 }
             }
         });
@@ -161,7 +170,7 @@ impl CryptonApp {
                 ),
                 None => theme::hint(
                     ui,
-                    tr("Ninguna identidad propia activa es destinataria: la integridad no se puede comprobar desde aquí."),
+                    tr("Ninguna identidad propia activa puede abrirlo: la integridad no se puede comprobar desde aquí."),
                 ),
             }
             if openable && self.has_keys() {

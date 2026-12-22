@@ -11,16 +11,42 @@ use crypton_types::{Error, Fingerprint, Result, Secret};
 use zeroize::Zeroize;
 
 use crate::header::{
-    Header, RecipientEntry, MAX_BLOCK_SIZE, MAX_RECIPIENTS, MIN_BLOCK_SIZE, TRAILER_LEN,
+    Header, RecipientEntry, ENTRY_X25519, MAX_BLOCK_SIZE, MAX_RECIPIENTS, MIN_BLOCK_SIZE,
+    MIN_BLOCK_SIZE_V0, TRAILER_LEN, VERSION, VERSION_V0,
 };
 use crate::io::{ChunkReader, DigestWriter, TailReader};
 
-const INFO_WRAP: &[u8] = b"CRYPTON/CRP/v0.1/wrap";
-const INFO_HEADER: &[u8] = b"CRYPTON/CRP/v0.1/header";
-const INFO_BLOCKS: &[u8] = b"CRYPTON/CRP/v0.1/blocks";
-const INFO_SIGNER: &[u8] = b"CRYPTON/CRP/v0.2/signer";
-const INFO_TRAILER: &[u8] = b"CRYPTON/CRP/v0.2/trailer";
-const DOMAIN_SIGNATURE: &[u8] = b"CRYPTON/CRP/v0.2/signature";
+/// Etiquetas de dominio: cada clave derivada y la firma usan la suya.
+struct Labels {
+    wrap: &'static [u8],
+    header: &'static [u8],
+    blocks: &'static [u8],
+    signer: &'static [u8],
+    trailer: &'static [u8],
+    signature: &'static [u8],
+}
+
+/// CRP 1.x: llevan la suite, no la versión del formato.
+const LABELS_SUITE_1: Labels = Labels {
+    wrap: b"CRYPTON/CRP/suite-0001/wrap",
+    header: b"CRYPTON/CRP/suite-0001/header",
+    blocks: b"CRYPTON/CRP/suite-0001/blocks",
+    signer: b"CRYPTON/CRP/suite-0001/signer",
+    trailer: b"CRYPTON/CRP/suite-0001/trailer",
+    signature: b"CRYPTON/CRP/suite-0001/signature",
+};
+
+const LABELS_V0: Labels = Labels {
+    wrap: b"CRYPTON/CRP/v0.1/wrap",
+    header: b"CRYPTON/CRP/v0.1/header",
+    blocks: b"CRYPTON/CRP/v0.1/blocks",
+    signer: b"CRYPTON/CRP/v0.2/signer",
+    trailer: b"CRYPTON/CRP/v0.2/trailer",
+    signature: b"CRYPTON/CRP/v0.2/signature",
+};
+
+/// Menor número de entradas cuando se oculta el número de destinatarios.
+const MIN_PADDED_ENTRIES: usize = 4;
 
 /// Clave pública de un destinatario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,11 +78,25 @@ pub struct SignerPublic {
     pub ed25519_public: [u8; 32],
 }
 
+/// Formato en el que se escribe un contenedor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WriteFormat {
+    #[default]
+    V1,
+    /// CRP 0.1/0.2. Solo para las pruebas de compatibilidad: revela a quién va
+    /// dirigido el contenedor.
+    LegacyV0,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct EncryptOptions<'a> {
     pub block_size: u32,
-    /// Si está presente, el contenedor se firma (CRP 0.2).
+    /// Si está presente, el contenedor se firma.
     pub signer: Option<Signer<'a>>,
+    /// Añade entradas falsas hasta la siguiente potencia de dos (mínimo 4)
+    /// para no revelar cuántos destinatarios hay.
+    pub hide_recipient_count: bool,
+    pub format: WriteFormat,
 }
 
 impl Default for EncryptOptions<'_> {
@@ -64,6 +104,8 @@ impl Default for EncryptOptions<'_> {
         Self {
             block_size: 64 * 1024,
             signer: None,
+            hide_recipient_count: false,
+            format: WriteFormat::V1,
         }
     }
 }
@@ -95,6 +137,12 @@ pub struct ContainerInfo {
     pub flags: u16,
     pub header_len: usize,
     pub block_size: u32,
+    /// Entradas de destinatario. En CRP 1.0 puede haber entradas falsas: es
+    /// el máximo de destinatarios, no el número exacto.
+    pub recipient_entries: usize,
+    /// Las entradas no dicen para quién son (CRP 1.0).
+    pub anonymous: bool,
+    /// Referencias de destinatario; solo existen en CRP 0.x.
     pub recipient_refs: Vec<[u8; Fingerprint::SHORT_LEN]>,
     /// Lleva firma. El remitente va cifrado: solo los destinatarios lo ven.
     pub signed: bool,
@@ -105,10 +153,10 @@ struct ContainerKeys {
     blocks: Secret<[u8; 32]>,
 }
 
-fn derive_keys(cek: &[u8; 32], salt: &[u8; 16]) -> ContainerKeys {
+fn derive_keys(cek: &[u8; 32], salt: &[u8; 16], labels: &Labels) -> ContainerKeys {
     ContainerKeys {
-        header: kdf::hkdf_sha256(cek, salt, INFO_HEADER),
-        blocks: kdf::hkdf_sha256(cek, salt, INFO_BLOCKS),
+        header: kdf::hkdf_sha256(cek, salt, labels.header),
+        blocks: kdf::hkdf_sha256(cek, salt, labels.blocks),
     }
 }
 
@@ -121,53 +169,114 @@ fn block_nonce(index: u64, last: bool) -> [u8; NONCE_LEN] {
     n
 }
 
-fn wrap_aad(key_ref: &[u8; 16], ephemeral: &[u8; 32]) -> [u8; 48] {
-    let mut aad = [0u8; 48];
-    aad[..16].copy_from_slice(key_ref);
-    aad[16..].copy_from_slice(ephemeral);
+/// Datos asociados de la CEK envuelta: ligan la entrada a su tipo (1.0) o a la
+/// referencia del destinatario (0.x), y a la clave efímera.
+fn wrap_aad(key_ref: Option<&[u8; 16]>, ephemeral: &[u8; 32]) -> Vec<u8> {
+    let mut aad = match key_ref {
+        Some(r) => r.to_vec(),
+        None => ENTRY_X25519.to_be_bytes().to_vec(),
+    };
+    aad.extend_from_slice(ephemeral);
     aad
 }
 
-fn wrap_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Secret<[u8; 32]> {
+fn wrap_key(
+    shared: &[u8; 32],
+    ephemeral: &[u8; 32],
+    recipient: &[u8; 32],
+    info: &[u8],
+) -> Secret<[u8; 32]> {
     let mut salt = [0u8; 64];
     salt[..32].copy_from_slice(ephemeral);
     salt[32..].copy_from_slice(recipient);
-    kdf::hkdf_sha256(shared, &salt, INFO_WRAP)
+    kdf::hkdf_sha256(shared, &salt, info)
 }
 
 /// Encapsula la CEK para un destinatario (estilo HPKE base: X25519 efímero +
 /// HKDF + AEAD). La clave efímera es única por entrada, por lo que el nonce
 /// fijo no se repite nunca con la misma clave.
-fn wrap_cek(cek: &[u8; 32], r: &RecipientKey) -> Result<RecipientEntry> {
+fn wrap_cek(
+    cek: &[u8; 32],
+    recipient: &[u8; 32],
+    key_ref: Option<[u8; 16]>,
+) -> Result<RecipientEntry> {
+    let labels = if key_ref.is_some() {
+        &LABELS_V0
+    } else {
+        &LABELS_SUITE_1
+    };
     let eph = X25519Secret::generate();
-    let eph_pub = eph.public_key();
-    let shared = eph.agree(&r.x25519_public)?;
-    let key = wrap_key(shared.expose(), &eph_pub, &r.x25519_public);
-    let key_ref = r.fingerprint.short();
-    let ct = aead::seal(
+    let ephemeral_public = eph.public_key();
+    let shared = eph.agree(recipient)?;
+    let key = wrap_key(shared.expose(), &ephemeral_public, recipient, labels.wrap);
+    let wrapped_cek = aead::seal(
         key.expose(),
         &[0u8; NONCE_LEN],
-        &wrap_aad(&key_ref, &eph_pub),
+        &wrap_aad(key_ref.as_ref(), &ephemeral_public),
         cek,
-    )?;
-    Ok(RecipientEntry {
-        key_ref,
-        ephemeral_public: eph_pub,
-        wrapped_cek: ct
-            .try_into()
-            .map_err(|_| Error::Crypto("longitud de CEK envuelta"))?,
+    )?
+    .try_into()
+    .map_err(|_| Error::Crypto("longitud de CEK envuelta"))?;
+    Ok(match key_ref {
+        Some(key_ref) => RecipientEntry::Referenced {
+            key_ref,
+            ephemeral_public,
+            wrapped_cek,
+        },
+        None => RecipientEntry::Anonymous {
+            ephemeral_public,
+            wrapped_cek,
+        },
     })
 }
 
-fn unwrap_cek(e: &RecipientEntry, secret: &X25519Secret) -> Option<Secret<[u8; 32]>> {
-    let own_pub = secret.public_key();
-    let shared = secret.agree(&e.ephemeral_public).ok()?;
-    let key = wrap_key(shared.expose(), &e.ephemeral_public, &own_pub);
+/// Entrada falsa: se construye igual que una real, pero con una clave
+/// aleatoria para un destinatario que se descarta. Rellenar con bytes al azar
+/// se podría distinguir, porque no toda cadena de 32 B es una clave X25519.
+fn decoy_entry() -> Result<RecipientEntry> {
+    let nobody = X25519Secret::generate().public_key();
+    let random = Secret::new(rng::random_array::<32>()?);
+    wrap_cek(random.expose(), &nobody, None)
+}
+
+/// Baraja las entradas: su orden no debe decir nada (p. ej. que el remitente
+/// se incluya siempre el primero).
+fn shuffle<T>(items: &mut [T]) -> Result<()> {
+    for i in (1..items.len()).rev() {
+        // El sesgo de módulo es despreciable: 64 bits frente a un máximo de 64.
+        let r = u64::from_be_bytes(rng::random_array::<8>()?);
+        items.swap(i, (r % (i as u64 + 1)) as usize);
+    }
+    Ok(())
+}
+
+/// Intenta abrir una entrada con una identidad. `None` si no es para ella.
+fn unwrap_cek(e: &RecipientEntry, key: &DecryptionKey<'_>) -> Option<Secret<[u8; 32]>> {
+    let (key_ref, ephemeral, wrapped, labels) = match e {
+        RecipientEntry::Anonymous {
+            ephemeral_public,
+            wrapped_cek,
+        } => (None, ephemeral_public, wrapped_cek, &LABELS_SUITE_1),
+        RecipientEntry::Referenced {
+            key_ref,
+            ephemeral_public,
+            wrapped_cek,
+        } => {
+            if *key_ref != key.fingerprint.short() {
+                return None;
+            }
+            (Some(key_ref), ephemeral_public, wrapped_cek, &LABELS_V0)
+        }
+        RecipientEntry::Unknown { .. } => return None,
+    };
+    let own_pub = key.secret.public_key();
+    let shared = key.secret.agree(ephemeral).ok()?;
+    let wk = wrap_key(shared.expose(), ephemeral, &own_pub, labels.wrap);
     let mut pt = aead::open(
-        key.expose(),
+        wk.expose(),
         &[0u8; NONCE_LEN],
-        &wrap_aad(&e.key_ref, &e.ephemeral_public),
-        &e.wrapped_cek,
+        &wrap_aad(key_ref, ephemeral),
+        wrapped,
     )
     .ok()?;
     let cek = Secret::new(<[u8; 32]>::try_from(pt.as_slice()).ok()?);
@@ -198,24 +307,45 @@ pub fn encrypt<R: Read, W: Write>(
             return Err(Error::Policy("destinatario duplicado".into()));
         }
     }
-    if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&opts.block_size) {
+    let legacy = opts.format == WriteFormat::LegacyV0;
+    let (version, min_block, labels) = if legacy {
+        (VERSION_V0, MIN_BLOCK_SIZE_V0, &LABELS_V0)
+    } else {
+        (VERSION, MIN_BLOCK_SIZE, &LABELS_SUITE_1)
+    };
+    if !(min_block..=MAX_BLOCK_SIZE).contains(&opts.block_size) {
         return Err(Error::Policy("tamaño de bloque fuera de política".into()));
     }
 
     let cek = Secret::new(rng::random_array::<32>()?);
     let salt = rng::random_array::<16>()?;
-    let entries = recipients
+    let mut entries = recipients
         .iter()
-        .map(|r| wrap_cek(cek.expose(), r))
+        .map(|r| {
+            wrap_cek(
+                cek.expose(),
+                &r.x25519_public,
+                legacy.then(|| r.fingerprint.short()),
+            )
+        })
         .collect::<Result<Vec<_>>>()?;
+    if !legacy {
+        if opts.hide_recipient_count {
+            let target = entries.len().next_power_of_two().max(MIN_PADDED_ENTRIES);
+            while entries.len() < target {
+                entries.push(decoy_entry()?);
+            }
+        }
+        shuffle(&mut entries)?;
+    }
 
-    let mut header = Header::new(entries, salt, opts.block_size);
-    let keys = derive_keys(cek.expose(), &salt);
+    let mut header = Header::new(version, entries, salt, opts.block_size);
+    let keys = derive_keys(cek.expose(), &salt, labels);
     if let Some(sg) = &opts.signer {
         let mut pk = [0u8; 64];
         pk[..32].copy_from_slice(&sg.x25519_public);
         pk[32..].copy_from_slice(&sg.ed25519.public_key());
-        let key = kdf::hkdf_sha256(cek.expose(), &salt, INFO_SIGNER);
+        let key = kdf::hkdf_sha256(cek.expose(), &salt, labels.signer);
         let sealed = aead::seal(key.expose(), &[0u8; NONCE_LEN], &[], &pk)?;
         header.set_signer_box(
             sealed
@@ -255,8 +385,8 @@ pub fn encrypt<R: Read, W: Write>(
     }
     if let (Some(sg), Some(h)) = (&opts.signer, signed_content) {
         let digest = h.finalize();
-        let sig = sg.ed25519.sign(&[DOMAIN_SIGNATURE, &digest].concat());
-        let key = kdf::hkdf_sha256(cek.expose(), &salt, INFO_TRAILER);
+        let sig = sg.ed25519.sign(&[labels.signature, &digest].concat());
+        let key = kdf::hkdf_sha256(cek.expose(), &salt, labels.trailer);
         let trailer = aead::seal(key.expose(), &[0u8; NONCE_LEN], &header.mac, &sig)?;
         debug_assert_eq!(trailer.len(), TRAILER_LEN);
         out.write_all(&trailer)?;
@@ -280,19 +410,24 @@ pub fn decrypt<R: Read, W: Write>(
     keys: &[DecryptionKey<'_>],
 ) -> Result<DecryptSummary> {
     let header = Header::read_from(&mut input)?;
+    let labels = if header.is_v0() {
+        &LABELS_V0
+    } else {
+        &LABELS_SUITE_1
+    };
 
-    let mut found = None;
-    'outer: for e in &header.recipients {
-        for k in keys.iter().filter(|k| k.fingerprint.short() == e.key_ref) {
-            if let Some(cek) = unwrap_cek(e, k.secret) {
-                found = Some((cek, k.fingerprint));
-                break 'outer;
-            }
-        }
-    }
-    let (cek, recipient) = found.ok_or(Error::NotRecipient)?;
+    // Las entradas de CRP 1.0 no dicen para quién son: se prueba cada una con
+    // cada identidad propia (como mucho 64 entradas).
+    let (cek, recipient) = header
+        .recipients
+        .iter()
+        .find_map(|e| {
+            keys.iter()
+                .find_map(|k| unwrap_cek(e, k).map(|cek| (cek, k.fingerprint)))
+        })
+        .ok_or(Error::NotRecipient)?;
 
-    let ck = derive_keys(cek.expose(), &header.salt);
+    let ck = derive_keys(cek.expose(), &header.salt, labels);
     if !hash::hmac_sha256_verify(
         ck.header.expose(),
         &header.authenticated_bytes(),
@@ -304,7 +439,7 @@ pub fn decrypt<R: Read, W: Write>(
     // Remitente (solo legible por los destinatarios).
     let signer = match &header.signer_box {
         Some(sb) => {
-            let key = kdf::hkdf_sha256(cek.expose(), &header.salt, INFO_SIGNER);
+            let key = kdf::hkdf_sha256(cek.expose(), &header.salt, labels.signer);
             let mut pk = aead::open(key.expose(), &[0u8; NONCE_LEN], &[], sb)?;
             let parsed = SignerPublic {
                 x25519_public: pk[..32].try_into().map_err(|_| Error::IntegrityFailure)?,
@@ -337,6 +472,11 @@ pub fn decrypt<R: Read, W: Write>(
                 h.update(chunk);
             }
             let mut pt = cipher.open(&block_nonce(index, last), &header.mac, chunk)?;
+            // CRP 1.0: un bloque final vacío solo es válido si es el único, para
+            // que cada contenido tenga una sola división en bloques.
+            if pt.is_empty() && index > 0 && !header.is_v0() {
+                return Err(Error::IntegrityFailure);
+            }
             let res = output.write_all(&pt);
             plaintext_len += pt.len() as u64;
             pt.zeroize();
@@ -354,14 +494,14 @@ pub fn decrypt<R: Read, W: Write>(
         if trailer.len() != TRAILER_LEN {
             return Err(Error::IntegrityFailure);
         }
-        let key = kdf::hkdf_sha256(cek.expose(), &header.salt, INFO_TRAILER);
+        let key = kdf::hkdf_sha256(cek.expose(), &header.salt, labels.trailer);
         let sig: [u8; 64] = aead::open(key.expose(), &[0u8; NONCE_LEN], &header.mac, &trailer)?
             .try_into()
             .map_err(|_| Error::IntegrityFailure)?;
         let digest = h.finalize();
         if !ed25519::verify(
             &sp.ed25519_public,
-            &[DOMAIN_SIGNATURE, &digest].concat(),
+            &[labels.signature, &digest].concat(),
             &sig,
         ) {
             return Err(Error::IntegrityFailure);
@@ -387,7 +527,123 @@ pub fn inspect<R: Read>(mut input: R) -> Result<ContainerInfo> {
         flags: h.flags,
         header_len: h.len(),
         block_size: h.block_size,
-        recipient_refs: h.recipients.iter().map(|r| r.key_ref).collect(),
+        recipient_entries: h.recipients.len(),
+        anonymous: !h.is_v0(),
+        recipient_refs: h
+            .recipients
+            .iter()
+            .filter_map(|r| match r {
+                RecipientEntry::Referenced { key_ref, .. } => Some(*key_ref),
+                _ => None,
+            })
+            .collect(),
         signed: h.is_signed(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::header::Extension;
+
+    /// Contenedor de una versión futura compatible: con una entrada de otro
+    /// tipo y una extensión opcional que esta versión no conoce.
+    fn future_container(critical: bool) -> (Vec<u8>, X25519Secret, Fingerprint) {
+        let sk = X25519Secret::generate();
+        let fp = Fingerprint::from_bytes([1; 32]);
+        let cek = [5u8; 32];
+        let salt = [6u8; 16];
+        let entries = vec![
+            RecipientEntry::Unknown {
+                kind: 2,
+                data: vec![0xaa; 1168],
+            },
+            wrap_cek(&cek, &sk.public_key(), None).unwrap(),
+        ];
+        let mut h = Header::new(VERSION, entries, salt, MIN_BLOCK_SIZE);
+        h.extensions.push(Extension {
+            kind: if critical { 0x8abc } else { 0x0abc },
+            value: b"futuro".to_vec(),
+        });
+        let ck = derive_keys(&cek, &salt, &LABELS_SUITE_1);
+        h.mac = hash::hmac_sha256(ck.header.expose(), &h.authenticated_bytes());
+        let mut out = h.to_bytes();
+        let block = AeadKey::new(ck.blocks.expose())
+            .seal(&block_nonce(0, true), &h.mac, b"hola")
+            .unwrap();
+        out.extend_from_slice(&block);
+        (out, sk, fp)
+    }
+
+    fn open(ct: &[u8], sk: &X25519Secret, fp: Fingerprint) -> Result<Vec<u8>> {
+        let mut out = vec![];
+        let key = DecryptionKey {
+            fingerprint: fp,
+            secret: sk,
+        };
+        decrypt(ct, &mut out, &[key]).map(|_| out)
+    }
+
+    #[test]
+    fn optional_novelties_are_ignored_but_authenticated() {
+        let (ct, sk, fp) = future_container(false);
+        assert_eq!(open(&ct, &sk, fp).unwrap(), b"hola");
+        // Un bit de lo que no se entiende también está protegido.
+        let i = ct.windows(6).position(|w| w == b"futuro").unwrap();
+        for pos in [i, 100] {
+            let mut m = ct.clone();
+            m[pos] ^= 1;
+            assert!(matches!(open(&m, &sk, fp), Err(Error::IntegrityFailure)));
+        }
+    }
+
+    #[test]
+    fn critical_novelties_are_rejected() {
+        let (ct, sk, fp) = future_container(true);
+        assert!(matches!(
+            open(&ct, &sk, fp),
+            Err(Error::UnsupportedExtension(0x8abc))
+        ));
+    }
+
+    #[test]
+    fn empty_last_block_is_only_valid_alone() {
+        let sk = X25519Secret::generate();
+        let fp = Fingerprint::from_bytes([1; 32]);
+        let (cek, salt) = ([5u8; 32], [6u8; 16]);
+        let entry = wrap_cek(&cek, &sk.public_key(), None).unwrap();
+        let mut h = Header::new(VERSION, vec![entry], salt, MIN_BLOCK_SIZE);
+        let ck = derive_keys(&cek, &salt, &LABELS_SUITE_1);
+        h.mac = hash::hmac_sha256(ck.header.expose(), &h.authenticated_bytes());
+        let cipher = AeadKey::new(ck.blocks.expose());
+        let full = vec![1u8; MIN_BLOCK_SIZE as usize];
+        let build = |blocks: &[&[u8]]| {
+            let mut out = h.to_bytes();
+            for (i, b) in blocks.iter().enumerate() {
+                let nonce = block_nonce(i as u64, i + 1 == blocks.len());
+                out.extend_from_slice(&cipher.seal(&nonce, &h.mac, b).unwrap());
+            }
+            out
+        };
+        assert_eq!(open(&build(&[&[]]), &sk, fp).unwrap(), b"");
+        assert_eq!(open(&build(&[&full]), &sk, fp).unwrap(), full);
+        assert!(matches!(
+            open(&build(&[&full, &[]]), &sk, fp),
+            Err(Error::IntegrityFailure)
+        ));
+    }
+
+    #[test]
+    fn low_order_ephemeral_is_not_a_match() {
+        let sk = X25519Secret::generate();
+        let e = RecipientEntry::Anonymous {
+            ephemeral_public: [0; 32],
+            wrapped_cek: [0; 48],
+        };
+        let key = DecryptionKey {
+            fingerprint: Fingerprint::from_bytes([1; 32]),
+            secret: &sk,
+        };
+        assert!(unwrap_cek(&e, &key).is_none());
+    }
 }

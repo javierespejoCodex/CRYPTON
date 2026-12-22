@@ -8,6 +8,18 @@ use crypton_format::*;
 use crypton_types::Fingerprint;
 use proptest::prelude::*;
 
+/// Las dos familias de formato que se leen: las reglas de rechazo son las
+/// mismas para la que se escribe (1.0) y para la experimental (0.x).
+const FORMATS: [WriteFormat; 2] = [WriteFormat::V1, WriteFormat::LegacyV0];
+
+/// Tamaño mínimo de bloque de cada formato: muchos bloques con pocos datos.
+fn bs(f: WriteFormat) -> u32 {
+    match f {
+        WriteFormat::V1 => MIN_BLOCK_SIZE,
+        WriteFormat::LegacyV0 => MIN_BLOCK_SIZE_V0,
+    }
+}
+
 struct Keys {
     recipients: Vec<(Fingerprint, X25519Secret)>,
     signer_x: X25519Secret,
@@ -29,7 +41,7 @@ fn keys(n: usize) -> Keys {
     }
 }
 
-fn seal(k: &Keys, data: &[u8], block_size: u32, signed: bool) -> Vec<u8> {
+fn seal(f: WriteFormat, k: &Keys, data: &[u8], block_size: u32, signed: bool) -> Vec<u8> {
     let rs: Vec<_> = k
         .recipients
         .iter()
@@ -49,6 +61,8 @@ fn seal(k: &Keys, data: &[u8], block_size: u32, signed: bool) -> Vec<u8> {
                 x25519_public: k.signer_x.public_key(),
                 ed25519: &k.signer_ed,
             }),
+            format: f,
+            ..EncryptOptions::default()
         },
     )
     .unwrap();
@@ -68,10 +82,20 @@ fn open(k: &Keys, ct: &[u8]) -> Result<(Vec<u8>, DecryptSummary), crypton_types:
     decrypt(ct, &mut out, &dks).map(|s| (out, s))
 }
 
-fn expected_len(n: usize, data: usize, block: usize, signed: bool) -> usize {
+fn expected_len(f: WriteFormat, n: usize, data: usize, block: usize, signed: bool) -> usize {
     let blocks = if data == 0 { 1 } else { data.div_ceil(block) };
-    let header = 16 + n * ENTRY_LEN + 16 + 4 + if signed { SIGNER_BOX_LEN } else { 0 } + 32;
+    let signer = if signed { SIGNER_BOX_LEN } else { 0 };
+    let header = match f {
+        WriteFormat::V1 => {
+            16 + n * ENTRY_LEN + 16 + 4 + 2 + if signed { 4 } else { 0 } + signer + 32
+        }
+        WriteFormat::LegacyV0 => 16 + n * ENTRY_LEN_V0 + 16 + 4 + signer + 32,
+    };
     header + data + blocks * 16 + if signed { TRAILER_LEN } else { 0 }
+}
+
+fn format() -> impl Strategy<Value = WriteFormat> {
+    prop::sample::select(FORMATS.to_vec())
 }
 
 proptest! {
@@ -79,17 +103,19 @@ proptest! {
 
     #[test]
     fn roundtrip_any_data(
-        data in proptest::collection::vec(any::<u8>(), 0..6000),
-        block in MIN_BLOCK_SIZE..=4096u32,
+        f in format(),
+        data in proptest::collection::vec(any::<u8>(), 0..12000),
+        extra in 0..=3072u32,
         n in 1usize..4,
         signed in any::<bool>(),
     ) {
         let k = keys(n);
-        let ct = seal(&k, &data, block, signed);
-        prop_assert_eq!(ct.len(), expected_len(n, data.len(), block as usize, signed));
+        let block = bs(f) + extra;
+        let ct = seal(f, &k, &data, block, signed);
+        prop_assert_eq!(ct.len(), expected_len(f, n, data.len(), block as usize, signed));
         let info = inspect(ct.as_slice()).unwrap();
         prop_assert_eq!(info.signed, signed);
-        prop_assert_eq!(info.recipient_refs.len(), n);
+        prop_assert_eq!(info.recipient_entries, n);
         let (out, s) = open(&k, &ct).unwrap();
         prop_assert_eq!(out, data);
         prop_assert_eq!(s.signer.is_some(), signed);
@@ -97,13 +123,14 @@ proptest! {
 
     #[test]
     fn any_single_byte_change_is_rejected(
+        f in format(),
         data in proptest::collection::vec(any::<u8>(), 0..3000),
         signed in any::<bool>(),
         pos in any::<prop::sample::Index>(),
         xor in 1u8..=255,
     ) {
         let k = keys(1);
-        let mut ct = seal(&k, &data, MIN_BLOCK_SIZE, signed);
+        let mut ct = seal(f, &k, &data, bs(f), signed);
         let i = pos.index(ct.len());
         ct[i] ^= xor;
         prop_assert!(open(&k, &ct).is_err(), "byte {} aceptado", i);
@@ -111,13 +138,14 @@ proptest! {
 
     #[test]
     fn any_truncation_or_extension_is_rejected(
+        f in format(),
         data in proptest::collection::vec(any::<u8>(), 0..3000),
         signed in any::<bool>(),
         cut in any::<prop::sample::Index>(),
         extra in proptest::collection::vec(any::<u8>(), 1..64),
     ) {
         let k = keys(1);
-        let ct = seal(&k, &data, MIN_BLOCK_SIZE, signed);
+        let ct = seal(f, &k, &data, bs(f), signed);
         let c = cut.index(ct.len());
         prop_assert!(open(&k, &ct[..c]).is_err());
         let mut longer = ct.clone();
@@ -135,12 +163,13 @@ proptest! {
 
     #[test]
     fn valid_prefix_with_random_body_is_rejected(
+        f in format(),
         prefix_len in 0usize..400,
         body in proptest::collection::vec(any::<u8>(), 0..3000),
         signed in any::<bool>(),
     ) {
         let k = keys(1);
-        let ct = seal(&k, b"datos de prueba", MIN_BLOCK_SIZE, signed);
+        let ct = seal(f, &k, b"datos de prueba", bs(f), signed);
         let mut m = ct[..prefix_len.min(ct.len())].to_vec();
         m.extend_from_slice(&body);
         prop_assume!(m != ct);

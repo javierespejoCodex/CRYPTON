@@ -24,7 +24,7 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 | Condición | Estado |
 |---|---|
 | Identidad y autenticación revisadas | **Revisión independiente solicitada** (2026-12-22, [solicitud](../revision/identidad-autenticacion.md)). Implementadas y documentadas (ADR-0007, 0011, 0013, 0014 y 0015); la revisión no la puede hacer quien las escribió |
-| Interoperabilidad del formato probada | **Cumplida entre plataformas.** Los vectores CRP 0.1 y 0.2 fijos pasan en Windows x86-64, Linux x86-64 y Linux ARM64 (CI, commit `8580484`); Windows ARM64 compila. El formato sigue siendo experimental hasta decidir D-04 |
+| Interoperabilidad del formato probada | **Cumplida entre plataformas.** Los vectores CRP 0.1 y 0.2 fijos pasan en Windows x86-64, Linux x86-64 y Linux ARM64 (CI, commit `8580484`); Windows ARM64 compila. CRP 1.0 añade su propio vector fijo (ADR-0016) y es candidato hasta su revisión |
 | Límites del anfitrión documentados | **Cumplida.** Modelo de amenazas, § «Límites del anfitrión» y guía § 11 |
 
 Decisiones del autor (2026-12-22):
@@ -32,10 +32,10 @@ Decisiones del autor (2026-12-22):
   definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)).
 * **D-01: cerrada:** se aceptan RustCrypto y dalek con los riesgos declarados en el inventario
   (ADR-0004).
-* **D-04: abierta:** CRP 0.2 sigue experimental hasta resolver extensibilidad, privacidad y
-  firma (ADR-0006).
-* **D-09 y D-10: abiertas:** valores provisionales de Argon2id y de tamaño de bloque; faltan
-  mediciones y aclarar el mínimo de 4 KiB (ADR-0005, ADR-0003).
+* **D-04: decidida e implementada** como CRP 1.0 candidato (ADR-0016); se cierra con la revisión
+  externa del formato.
+* **D-09 y D-10: abiertas:** valores provisionales de Argon2id y de tamaño de bloque; falta
+  medir en un equipo modesto real. El mínimo de bloque ya está fijado en 4 KiB (ADR-0005, ADR-0003).
 
 **Conclusión.** La etapa 2 está implementada y probada en Windows x86-64, Linux x86-64 y Linux
 ARM64. **La puerta G2 → 3 no se cruza todavía**, por decisión del autor: falta la revisión

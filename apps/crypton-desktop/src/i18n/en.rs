@@ -355,8 +355,26 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Addressed to your identity “{}” ({}).",
     ),
     (
-        "Identidad no autorizada: ninguna identidad propia activa figura entre los destinatarios.",
-        "Identity not authorized: none of your active own identities is among the recipients.",
+        "Identidad no autorizada: ninguna identidad propia activa puede abrir este contenedor.",
+        "Identity not authorized: none of your active own identities can open this container.",
+    ),
+    (
+        "El contenedor no dice para quién es. Al verificarlo se prueba con tus identidades activas.",
+        "The container does not say who it is for. Verifying it tries your active identities.",
+    ),
+    ("como mucho {} (anónimos)", "at most {} (anonymous)"),
+    (
+        "El contenedor no dice para quién es: solo lo sabe quien puede abrirlo.",
+        "The container does not say who it is for: only someone who can open it knows.",
+    ),
+    ("Ocultar cuántos destinatarios hay", "Hide how many recipients there are"),
+    (
+        "Añade destinatarios falsos hasta 4, 8, 16, 32 o 64. Nadie que no pueda abrir el contenedor distingue los verdaderos.",
+        "Adds fake recipients up to 4, 8, 16, 32 or 64. Nobody who cannot open the container can tell the real ones apart.",
+    ),
+    (
+        "El contenedor usa una función que esta versión no conoce. Actualiza CRYPTON.",
+        "The container uses a feature this version does not know. Update CRYPTON.",
     ),
     (
         "Estos datos son públicos y aún no garantizan nada: la integridad y la autoría se comprueban en el paso siguiente.",
@@ -403,8 +421,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("No hay contenedores en {}.", "There are no containers in {}."),
     ("Ningún contenedor abierto.", "No container open."),
     (
-        "Se muestran solo metadatos públicos: versión, algoritmo, tamaño y referencias de destinatarios. El contenido y el remitente no se revelan.",
-        "Only public metadata is shown: version, algorithm, size and recipient references. The content and the sender are not revealed.",
+        "Se muestran solo metadatos públicos: versión, algoritmo, tamaño y número máximo de destinatarios. El contenido, el remitente y los destinatarios no se revelan.",
+        "Only public metadata is shown: version, algorithm, size and maximum number of recipients. The content, the sender and the recipients are not revealed.",
     ),
     ("Metadatos públicos", "Public metadata"),
     ("Leyendo…", "Reading…"),
@@ -420,8 +438,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Integrity and authorship can only be checked with a recipient identity. This check does not write any file.",
     ),
     (
-        "Ninguna identidad propia activa es destinataria: la integridad no se puede comprobar desde aquí.",
-        "None of your active own identities is a recipient: integrity cannot be checked from here.",
+        "Ninguna identidad propia activa puede abrirlo: la integridad no se puede comprobar desde aquí.",
+        "None of your active own identities can open it: integrity cannot be checked from here.",
     ),
     ("Verificar integridad", "Verify integrity"),
     ("Exportar copia…", "Export copy…"),
@@ -431,8 +449,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Descifrar…", "Decrypt…"),
     ("con firma", "signed"),
-    ("CRP 0.2 (con firma del remitente)", "CRP 0.2 (signed by the sender)"),
-    ("CRP 0.1 (sin firma)", "CRP 0.1 (unsigned)"),
+    ("CRP 1.0 (con firma del remitente)", "CRP 1.0 (signed by the sender)"),
+    ("CRP 1.0 (sin firma)", "CRP 1.0 (unsigned)"),
     // ------------------------------------------------------- identidades
     (
         "Una identidad es un par de claves con nombre: la pública se comparte, la privada nunca sale del almacén.",
@@ -936,7 +954,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Acerca de", "About"),
     ("Formato de contenedor", "Container format"),
-    ("CRP 0.1 y 0.2 (con firma)", "CRP 0.1 and 0.2 (signed)"),
+    ("CRP 1.0 (también lee 0.1 y 0.2)", "CRP 1.0 (also reads 0.1 and 0.2)"),
     ("declarada", "declared"),
     ("no declarada", "not declared"),
     ("Especificación", "Specification"),
@@ -1206,6 +1224,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     (
         "versión de formato CRP no soportada: {}.{}",
         "unsupported CRP format version: {}.{}",
+    ),
+    (
+        "el contenedor usa una función que esta versión no conoce (extensión 0x{}); actualiza CRYPTON",
+        "the container uses a feature this version does not know (extension 0x{}); update CRYPTON",
     ),
     (
         "suite criptográfica no soportada: 0x{}",

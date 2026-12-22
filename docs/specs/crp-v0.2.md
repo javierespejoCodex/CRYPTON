@@ -1,5 +1,7 @@
 # Especificación del contenedor CRP 0.2: firma del remitente (provisional)
 
+Estado: **solo lectura.** Sustituido por [CRP 1.0](crp-v1.0.md) (ADR-0016).
+
 CRP 0.2 es CRP 0.1 ([crp-v0.1.md](crp-v0.1.md)) más una extensión opcional: la **firma del
 remitente** (CU-02). Todo lo que no se dice aquí es igual que en 0.1. Decisión de diseño:
 [ADR-0012](../adr/0012-firma-del-remitente.md).

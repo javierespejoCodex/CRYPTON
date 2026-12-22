@@ -12,9 +12,9 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use crypton_api::portable::{self, InstallMode, MediumReport, SignatureCheck, Startup};
 use crypton_api::{
-    default_home, now_unix, Credential, Crypton, Error, IdentitySummary, KeyFile, PlatformInfo,
-    Profile, RevocationFreshness, RevocationReason, RevocationStatus, RevokedBy, Role,
-    SignatureStatus, StaleAction, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
+    default_home, now_unix, Credential, Crypton, EncryptChoices, Error, IdentitySummary, KeyFile,
+    PlatformInfo, Profile, RevocationFreshness, RevocationReason, RevocationStatus, RevokedBy,
+    Role, SignatureStatus, StaleAction, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
 };
 
 #[derive(Parser, Debug)]
@@ -76,6 +76,10 @@ enum Cmd {
         /// destinatarios ven quién firma.
         #[arg(long, value_name = "IDENTIDAD")]
         sign_as: Option<String>,
+        /// Oculta cuántos destinatarios hay, añadiendo destinatarios falsos
+        /// hasta 4, 8, 16, 32 o 64 (84 bytes cada uno).
+        #[arg(long)]
+        hide_recipient_count: bool,
         /// Sobrescribe la salida si existe.
         #[arg(long)]
         force: bool,
@@ -646,18 +650,22 @@ fn run(cli: Cli) -> Result<(), Error> {
             recipients,
             output,
             sign_as,
+            hide_recipient_count,
             force,
         } => {
             let c = ctx.open()?;
             let output = output.unwrap_or_else(|| append_ext(&input, "crp"));
             let cred = ctx.credential_for(&c)?;
-            let r = c.encrypt_file(
+            let r = c.encrypt_file_with(
                 &cred,
                 &input,
                 &output,
                 &recipients,
-                sign_as.as_deref(),
-                force,
+                EncryptChoices {
+                    sign_as: sign_as.as_deref(),
+                    overwrite: force,
+                    hide_recipient_count,
+                },
             )?;
             println!("Contenedor: {}", r.output.display());
             println!("Huella (SHA-256): {}", r.container_sha256);
@@ -743,18 +751,24 @@ fn run(cli: Cli) -> Result<(), Error> {
                 i.suite_name.unwrap_or("(desconocida)")
             );
             println!(
-                "Flags:          0x{:04x}{}",
-                i.flags,
+                "Firma:          {}",
                 if i.signed {
-                    " (firmado; el remitente solo se ve al descifrar)"
+                    "firmado (el remitente solo se ve al descifrar)"
                 } else {
-                    ""
+                    "sin firma"
                 }
             );
             println!("Cabecera:       {} B", i.header_len);
             println!("Bloque:         {} B", i.block_size);
             println!("Tamaño total:   {} B", r.container_len);
-            println!("Destinatarios:  {}", r.recipients.len());
+            if i.anonymous {
+                println!(
+                    "Destinatarios:  como mucho {} (el contenedor no dice para quién es)",
+                    i.recipient_entries
+                );
+            } else {
+                println!("Destinatarios:  {}", i.recipient_entries);
+            }
             for (key_ref, id) in &r.recipients {
                 match id {
                     Some(id) => println!("  {key_ref}  {} ({})", id.name, id.trust),

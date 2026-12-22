@@ -83,7 +83,25 @@ fn full_cycle_between_two_users() {
     ));
 
     let info = ok(crypton(&b, &["inspect", &p("secreto.crp")], None));
-    assert!(info.contains("CRP 0.1") && info.contains("Bob"));
+    assert!(
+        info.contains("CRP 1.0") && info.contains("como mucho 1") && !info.contains("Bob"),
+        "{info}"
+    );
+    ok(crypton(
+        &a,
+        &[
+            "encrypt",
+            &p("secreto.txt"),
+            "--to",
+            "Bob",
+            "--hide-recipient-count",
+            "-o",
+            &p("oculto.crp"),
+        ],
+        Some("alice-credencial"),
+    ));
+    let info = ok(crypton(&b, &["inspect", &p("oculto.crp")], None));
+    assert!(info.contains("como mucho 4"), "{info}");
 
     ok(crypton(
         &b,
@@ -292,7 +310,7 @@ fn signed_containers() {
     ));
     let info = ok(crypton(&b, &["inspect", &p("s.crp")], None));
     assert!(
-        info.contains("CRP 0.2") && info.contains("firmado"),
+        info.contains("CRP 1.0") && info.contains("firmado"),
         "{info}"
     );
 }

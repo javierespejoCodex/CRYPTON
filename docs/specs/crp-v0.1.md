@@ -1,6 +1,6 @@
 # Especificación del contenedor CRP 0.1 (provisional)
 
-Estado: **provisional** (D-04, ADR-0006). No usar con datos reales hasta su revisión.
+Estado: **solo lectura.** Sustituido por [CRP 1.0](crp-v1.0.md) (ADR-0016).
 Implementación de referencia: `crates/crypton-format`.
 
 ## 1. Suite 0x0001

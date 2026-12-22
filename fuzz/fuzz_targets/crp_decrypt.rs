@@ -11,6 +11,7 @@ use libfuzzer_sys::fuzz_target;
 
 const V1: &[u8] = include_bytes!("../../crates/crypton-format/tests/vectors/crp-v0.1-basic.crp");
 const V2: &[u8] = include_bytes!("../../crates/crypton-format/tests/vectors/crp-v0.2-signed.crp");
+const V3: &[u8] = include_bytes!("../../crates/crypton-format/tests/vectors/crp-v1.0-signed.crp");
 
 fuzz_target!(|data: &[u8]| {
     let sk = X25519Secret::from_bytes([0x42; 32]);
@@ -20,11 +21,11 @@ fuzz_target!(|data: &[u8]| {
     };
     let mut out = Vec::new();
     if decrypt(data, &mut out, &[key]).is_ok() {
-        // Con estas claves solo existen dos contenedores válidos conocidos:
+        // Con estas claves solo existen tres contenedores válidos conocidos:
         // aceptar otro supondría haber forjado un contenedor.
         let d = hash::sha256(data);
         assert!(
-            d == hash::sha256(V1) || d == hash::sha256(V2),
+            d == hash::sha256(V1) || d == hash::sha256(V2) || d == hash::sha256(V3),
             "contenedor no conocido aceptado"
         );
     }

@@ -3,6 +3,9 @@ Estado: aceptada
 Fecha: 2026-12-21
 Aceptada por: Javier Espejo Sánchez, 2026-12-21
 
+> Desde CRP 1.0 ([ADR-0016](0016-formato-crp-1.0.md)) la firma es la extensión crítica `0x8001`,
+> con el mismo diseño criptográfico. Lo que sigue describe CRP 0.2.
+
 ## Contexto
 CU-02 pide firmar contenedores para que el destinatario conozca al autor. En CRP 0.1, cualquiera
 con el documento público de un destinatario puede cifrarle archivos, y el destinatario no puede

@@ -1,7 +1,8 @@
 # Propuesta de diseño: CRP 1.0 (D-04) y tamaño mínimo de bloque (D-10)
 
-Fecha: 2026-12-22. Estado: **propuesta para decisión del autor.** Nada de esto está
-implementado: CRP 0.2 sigue siendo el formato que se escribe.
+Fecha: 2026-12-22. Estado: **aceptada por el autor** (las cuatro recomendaciones) e
+implementada: [ADR-0016](../adr/0016-formato-crp-1.0.md) y [especificación](../specs/crp-v1.0.md).
+El texto siguiente se conserva como se propuso. Falta la revisión externa (§ 5, punto 4).
 
 La decisión del autor del 2026-12-22 (ADR-0006) mantiene CRP 0.2 como experimental hasta
 resolver tres cuestiones. Este documento plantea, para cada una, las alternativas, sus ventajas
@@ -90,7 +91,7 @@ los contenedores y vectores existentes.
 
 | Cuestión | Recomendación | Decisión del autor |
 |---|---|---|
-| Extensibilidad | C: suites + entradas con tipo + extensiones TLV | (pendiente) |
-| Privacidad | B: entradas anónimas, relleno opcional | (pendiente) |
-| Firma | Mantener el diseño; cambiar codificación y etiquetas | (pendiente) |
-| Mínimo de bloque | A: 4 KiB en CRP 1.0 | (pendiente) |
+| Extensibilidad | C: suites + entradas con tipo + extensiones TLV | **Aceptada** (2026-12-22) |
+| Privacidad | B: entradas anónimas, relleno opcional | **Aceptada** (2026-12-22) |
+| Firma | Mantener el diseño; cambiar codificación y etiquetas | **Aceptada** (2026-12-22) |
+| Mínimo de bloque | A: 4 KiB en CRP 1.0 | **Aceptada** (2026-12-22) |

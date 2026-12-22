@@ -81,6 +81,13 @@ sobrescribe un archivo existente salvo con `--force`.
 crypton encrypt informe.pdf --to Luis --sign-as "Tu nombre"
 ```
 
+El contenedor **no dice para quién es**: solo lo sabe quien puede abrirlo. Sí se ve cuántos
+destinatarios hay; para ocultarlo, `--hide-recipient-count` (o la casilla *Ocultar cuántos
+destinatarios hay*) añade destinatarios falsos hasta 4, 8, 16, 32 o 64.
+
+> **Actualiza todas las instalaciones.** Los contenedores nuevos usan CRP 1.0 y una versión
+> anterior de CRYPTON no los abre. Los que ya tenías (CRP 0.1 y 0.2) se siguen abriendo.
+
 ## 5. Inspeccionar, verificar y descifrar
 
 ```powershell
@@ -240,10 +247,10 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   verifica, una **barra de progreso** muestra cuánto lleva, y **Cancelar** lo detiene sin dejar
   ningún archivo a medias. Si un archivo de un lote falla, el lote se detiene ahí y los
   anteriores quedan cifrados y completos.
-* **Descifrar**: contenedor → estructura, versión y destinatario → *Verificar autenticidad* →
+* **Descifrar**: contenedor → estructura y versión (si es para ti se sabe al verificar) → *Verificar autenticidad* →
   destino → *Autorizar y descifrar* → resultado. Si algo falla no se escribe ningún archivo
   en claro.
-* **Contenedores**: metadatos públicos (versión, algoritmo, tamaño, destinatarios), verificación
+* **Contenedores**: metadatos públicos (versión, algoritmo, tamaño, número máximo de destinatarios), verificación
   de integridad sin escribir nada, exportar una copia y, en un medio portable, ver e importar
   contenedores de `containers/`.
 * **Identidades**: identidad activa (la que firma por defecto), aprovisionar identidades

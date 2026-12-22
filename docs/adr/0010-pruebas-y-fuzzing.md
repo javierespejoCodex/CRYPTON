@@ -19,7 +19,7 @@ analizadores de documentos reciben datos no confiables: son la superficie de ata
 |---|---|---|---|
 | Unitarias y vectores oficiales (KAT) | `cargo test` | cada crate | siempre |
 | Manipulación (ST-06 a ST-09) y firma | `cargo test` | `crypton-format/tests` | siempre |
-| Interoperabilidad (RF-17) | vectores fijos 0.1 y 0.2 | `crypton-format/tests/vectors` | siempre, en todas las plataformas |
+| Interoperabilidad (RF-17) | vectores fijos 0.1, 0.2 y 1.0 | `crypton-format/tests/vectors` | siempre, en todas las plataformas |
 | Propiedades (entradas generadas) | `proptest`, 256 casos por propiedad | `crypton-format/tests/properties.rs` | siempre |
 | Extremo a extremo y caja negra | `cargo test` | `crypton-core`, `crypton-cli`, `crypton-desktop` | siempre |
 | Arquitectura | `cargo metadata` | `crypton-testkit/tests/architecture.rs` | siempre |

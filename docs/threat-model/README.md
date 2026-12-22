@@ -21,7 +21,8 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra | ST-13 |
 | Pérdida de claves o de la credencial (R08) | Copia sellada comprobable, certificado de revocación anticipado y rotación con sucesora firmada (ADR-0011) | IT |
 | Credencial expuesta | Cambio de credencial: nueva sal y nueva clave de cuenta que vuelve a envolver la KEK del almacén; la credencial antigua deja de abrirlo | IT |
-| Suplantación del remitente | Firma Ed25519 opcional de cabecera y bloques, cifrada y ligada al contenedor (CRP 0.2) | IT, ST |
+| Suplantación del remitente | Firma Ed25519 opcional de cabecera y bloques, cifrada y ligada al contenedor (ADR-0012, ADR-0016) | IT, ST |
+| Saber para quién es un contenedor o relacionar dos | Entradas de destinatario anónimas y barajadas (CRP 1.0); número de destinatarios ocultable | IT |
 | Revocación falsificada | Registro firmado por la propia identidad, o lista firmada por una autoridad de confianza | IT, fuzzing |
 | Revocación sin la clave del titular | Un administrador revoca el contacto localmente y lo distribuye en una lista firmada (ADR-0013) | IT |
 
@@ -47,11 +48,15 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   controla la paginación, la hibernación, los volcados de memoria, las cachés del explorador, la
   lista de archivos recientes, el registro de dispositivos USB ni el antivirus. No se promete
   ausencia de rastros en un equipo ajeno (memoria cap. 11): opera solo en equipos autorizados.
-* **Autenticidad del remitente.** La firma es opcional (CRP 0.2, ADR-0012). En un contenedor
+* **Autenticidad del remitente.** La firma es opcional (ADR-0012). En un contenedor
   sin firma, el destinatario sabe que no se alteró *tras* cifrarse, pero no quién lo cifró:
   cualquiera con su documento público puede cifrarle archivos. `--require-signature` rechaza
   contenedores sin firma de confianza. La firma no tiene sello de tiempo ni sirve como prueba
   ante terceros.
+* **Metadatos visibles de un contenedor.** Quien tenga el archivo ve que es un contenedor CRP, su
+  tamaño, si va firmado y el número máximo de destinatarios. El nombre del archivo (por defecto,
+  el del original más `.crp`) tampoco se oculta. Los contenedores antiguos (CRP 0.1 y 0.2) llevan
+  además una referencia que permite reconocer a cada destinatario: vuelve a cifrarlos si importa.
 * **Verificación de huellas.** Importar un documento autofirmado no prueba a quién pertenece:
   compara la huella con su titular por un canal independiente.
 * **Identidades sustituidas.** Una identidad rotada (`superseded`) sigue descifrando lo antiguo.

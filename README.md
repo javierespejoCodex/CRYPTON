@@ -5,7 +5,7 @@ Plataforma criptográfica modular, portable y *offline-first*.
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no
 > protege frente a un equipo anfitrión comprometido, análisis físico, canales laterales ni coerción,
-> y su formato y parámetros son *provisionales* (D-04, D-09 y D-10 siguen abiertas, entre otras). No lo uses todavía
+> y su formato y parámetros son *provisionales* (CRP 1.0 espera revisión externa; D-09 y D-10 siguen abiertas). No lo uses todavía
 > con datos reales. Ver [límites](docs/threat-model/README.md).
 
 Autor y titular: Javier Espejo Sánchez — BITCRAFT Research Division (nombre del proyecto).
@@ -35,7 +35,8 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Bloqueo por intentos con espera creciente | CU-07 | RF-07, ST-02 |
 | Copia de seguridad, comprobación sin restaurar y restauración | CU-15 | RF-16, HU-11 |
 | Cambio de credencial, rotación de identidades con sucesora firmada y certificados de revocación anticipados | CU-15 | RF-16, D-08 |
-| Firma opcional del remitente, oculta a terceros y ligada al contenedor (CRP 0.2) | CU-02 | RF-02 |
+| Firma opcional del remitente, oculta a terceros y ligada al contenedor | CU-02 | RF-02 |
+| Contenedores que no dicen para quién son, y número de destinatarios ocultable (CRP 1.0) | CU-01 | RF-05 |
 | Registro de eventos sin secretos | — | RF-09 |
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
@@ -91,7 +92,7 @@ Guía completa: [docs/user-guide](docs/user-guide/README.md). Ciclo de vida de c
 crates/
   crypton-types      tipos, errores, secretos, perfiles (sin E/S)
   crypton-crypto     adaptadores de primitivas (única puerta a las bibliotecas criptográficas)
-  crypton-format     contenedor CRP 0.1: cabecera, cifrado por bloques en streaming
+  crypton-format     contenedor CRP 1.0 (lee 0.1 y 0.2): cabecera, cifrado por bloques en streaming
   crypton-platform   rutas por perfil, reloj, detección de plataforma
   crypton-storage    escritura atómica, temporales, JSON, registro de eventos
   crypton-identity   identidades, documentos firmados, huellas, revocación y listas de revocación
@@ -127,7 +128,7 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
   (ST-04), archivos inesperados (ST-05), paquete con firma no válida (ST-11), *rollback* (ST-12),
   segundo factor ausente o falso.
 * **Integración**: ciclo completo entre usuarios, copia/restauración, sin salidas parciales.
-* **Interoperabilidad**: vectores CRP 0.1 y 0.2 fijos en `crates/crypton-format/tests/vectors/`.
+* **Interoperabilidad**: vectores CRP 0.1, 0.2 y 1.0 fijos en `crates/crypton-format/tests/vectors/`.
 * **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
 * **CLI**: prueba de caja negra con códigos de salida.
 * **Medio portable**: el ejecutable real se instala en una carpeta-USB y se usa desde allí, con el

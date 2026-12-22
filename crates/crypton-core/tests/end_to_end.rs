@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crypton_core::{
-    Crypton, Error, Profile, Progress, RevocationReason, Role, SignatureStatus, StaleAction,
+    Crypton, EncryptChoices, Error, Profile, Progress, RevocationReason, Role, SignatureStatus,
+    StaleAction,
 };
 use crypton_testkit::{credential, dir_contains, sample_data, tempdir, TempDir, PLAINTEXT_MARKER};
 
@@ -257,17 +258,37 @@ fn st01_copied_home_without_credential_is_useless() {
 fn inspect_shows_public_metadata_only() {
     let (_alice, bob, ct, _) = exchange();
     let r = Crypton::inspect_file(&ct, Some(&bob.c)).unwrap();
-    assert_eq!(r.info.version, (0, 1));
-    assert_eq!(r.recipients.len(), 2);
-    let names: Vec<_> = r
-        .recipients
-        .iter()
-        .filter_map(|(_, id)| id.as_ref().map(|i| i.name.clone()))
-        .collect();
-    assert_eq!(names, vec!["Bob", "Alice"]);
-    // Sin keystore también funciona, sin nombres.
+    assert_eq!(r.info.version, (1, 0));
+    assert_eq!(r.info.recipient_entries, 2);
+    // Ni siquiera uno de los destinatarios ve para quién es sin su clave.
+    assert!(r.info.anonymous && r.recipients.is_empty());
+    // Sin keystore también funciona.
+    assert!(Crypton::inspect_file(&ct, None).is_ok());
+}
+
+#[test]
+fn recipient_count_can_be_hidden() {
+    let (alice, bob, _, _) = exchange();
+    let p = alice.file("oculto.txt");
+    fs::write(&p, b"hola").unwrap();
+    let ct = alice.file("oculto.crp");
+    alice
+        .c
+        .encrypt_file_with(
+            &credential(alice.cred),
+            &p,
+            &ct,
+            &["Bob".into()],
+            EncryptChoices {
+                hide_recipient_count: true,
+                ..EncryptChoices::default()
+            },
+        )
+        .unwrap();
     let r = Crypton::inspect_file(&ct, None).unwrap();
-    assert!(r.recipients.iter().all(|(_, id)| id.is_none()));
+    assert_eq!(r.info.recipient_entries, 4);
+    bob.decrypt(&ct, &bob.file("oculto.txt")).unwrap();
+    assert_eq!(fs::read(bob.file("oculto.txt")).unwrap(), b"hola");
 }
 
 #[test]

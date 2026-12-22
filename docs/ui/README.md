@@ -113,9 +113,9 @@ comprobación). Debajo, *Servicios*: disponibilidad de cada sección.
 **Descifrar.** Asistente de cinco pasos (§ 7).
 
 **Contenedores.** Abrir un `.crp` (o arrastrarlo) muestra solo **metadatos públicos**: formato
-y versión, compatibilidad, algoritmo, tamaño, bloque, cabecera y referencias de destinatarios
-(con su nombre si se conocen). Integridad: *Verificar integridad* (sin escribir nada; solo si
-eres destinatario). *Exportar copia…* copia el contenedor tal cual. En un medio portable lista
+y versión, compatibilidad, algoritmo, tamaño, bloque, cabecera y número máximo de
+destinatarios (CRP 1.0 no dice quiénes son; en un contenedor 0.x se ve su nombre si se conoce). Integridad: *Verificar integridad* (sin escribir nada; solo si
+alguna identidad propia podría abrirlo). *Exportar copia…* copia el contenedor tal cual. En un medio portable lista
 `containers/` e *Importar al medio…* copia uno allí. Las copias comprueban antes la estructura
 CRP y nunca sobrescriben.
 
@@ -145,7 +145,8 @@ lista); *Acerca de* (versión, formatos, plataforma, especificación, licencia).
    marcar; buscador por nombre o huella; aviso de nombres repetidos. Errores (ninguno, alguno
    revocado) impiden seguir; avisos (no te incluyes, nombres repetidos) se muestran.
 3. **Revisión**: archivo, destinatarios, identidad emisora (o sin firma, explicando qué
-   implica), formato de salida (CRP 0.1 / 0.2) y destino; sobrescribir es explícito. Si hay
+   implica), formato de salida (CRP 1.0) y destino; sobrescribir es explícito y se puede
+   ocultar cuántos destinatarios hay. Si hay
    avisos, hay que marcar «He revisado los avisos».
 4. **Autorizar y cifrar**: usa la sesión activa; el núcleo comprueba credencial y rol. Barra
    de progreso (tamaño procesado y porcentaje; en un lote, «Archivo i de n») y botón

@@ -38,4 +38,8 @@ ARM64.
 
 Propuesta (2026-12-22): mínimo de 4 KiB en CRP 1.0, manteniendo 1 KiB para leer 0.x ([propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md), § 4).
 
+Decisión del autor (2026-12-22): **aceptado**. El mínimo del formato es 4 KiB en CRP 1.0 (ADR-0016).
+D-10 sigue abierta solo por los valores de cada perfil, a la espera de medir en un equipo modesto
+real.
+
 Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/2026-12-22-comparativa.md)): 64 KiB y 16 KiB se confirman; 4 KiB solo penaliza en x86-64.

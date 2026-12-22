@@ -1,29 +1,46 @@
 //! Cabecera CRP: serialización y validación estricta.
+//!
+//! CRP 1.0 (`docs/specs/crp-v1.0.md`) es el formato que se escribe. CRP 0.1 y
+//! 0.2 se siguen leyendo.
 
 use std::io::Read;
 
-use crypton_crypto::SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 as SUITE_V0;
+use crypton_crypto::SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305 as SUITE_1;
 use crypton_types::{Error, Fingerprint, Result};
 
 pub const MAGIC: [u8; 4] = *b"CRPT";
-pub const VERSION_MAJOR: u8 = 0;
-/// Versión base (sin extensiones). Los contenedores sin firma se escriben como 0.1.
-pub const VERSION_MINOR: u8 = 1;
-/// Versión que introduce la firma del remitente (flag `FLAG_SIGNED`).
-pub const VERSION_MINOR_SIGNED: u8 = 2;
-/// El contenedor lleva la firma cifrada del remitente (solo en 0.2).
+/// Versión que se escribe.
+pub const VERSION: (u8, u8) = (1, 0);
+/// Formato experimental sin firma (solo lectura).
+pub const VERSION_V0: (u8, u8) = (0, 1);
+/// Formato experimental con firma (solo lectura).
+pub const VERSION_V0_SIGNED: (u8, u8) = (0, 2);
+/// CRP 0.2: el contenedor lleva la firma cifrada del remitente. CRP 1.0 no
+/// define ningún flag: todos los bits deben ser cero.
 pub const FLAG_SIGNED: u16 = 0x0001;
-/// Flags definidos. Cualquier otro bit debe ser cero.
-pub const FLAGS_KNOWN: u16 = FLAG_SIGNED;
 
 pub const MAX_RECIPIENTS: usize = 64;
-pub const MIN_BLOCK_SIZE: u32 = 1024;
+/// Tamaño mínimo de bloque en CRP 1.0 (D-10).
+pub const MIN_BLOCK_SIZE: u32 = 4096;
+/// Tamaño mínimo de bloque en CRP 0.x.
+pub const MIN_BLOCK_SIZE_V0: u32 = 1024;
 pub const MAX_BLOCK_SIZE: u32 = 1024 * 1024;
 
 /// magic(4) versión(2) suite(2) flags(2) long_cabecera(4) n_destinatarios(2)
 pub(crate) const PREFIX_LEN: usize = 16;
-/// ref(16) efímera(32) CEK envuelta(32 + etiqueta 16)
-pub const ENTRY_LEN: usize = Fingerprint::SHORT_LEN + 32 + 48;
+/// Tipo (2 B) y longitud (2 B) de cada entrada o extensión de CRP 1.0.
+const TLV_LEN: usize = 4;
+/// Datos de una entrada X25519: efímera(32) ‖ CEK envuelta(32 + etiqueta 16).
+const X25519_DATA_LEN: usize = 32 + 48;
+/// Entrada X25519 de CRP 1.0, con su tipo y longitud.
+pub const ENTRY_LEN: usize = TLV_LEN + X25519_DATA_LEN;
+/// Entrada de CRP 0.x: referencia(16) ‖ efímera(32) ‖ CEK envuelta(48).
+pub const ENTRY_LEN_V0: usize = Fingerprint::SHORT_LEN + X25519_DATA_LEN;
+/// Máximo de datos de una entrada (cabe una entrada con ML-KEM-768).
+pub const MAX_ENTRY_DATA: usize = 2048;
+/// Máximo de extensiones y de bytes que ocupan en total.
+pub const MAX_EXTENSIONS: usize = 16;
+pub const MAX_EXTENSIONS_LEN: usize = 4096;
 pub(crate) const SALT_LEN: usize = 16;
 pub(crate) const MAC_LEN: usize = 32;
 /// Claves públicas del remitente (X25519 ‖ Ed25519) cifradas: 64 B + etiqueta.
@@ -31,24 +48,56 @@ pub const SIGNER_BOX_LEN: usize = 64 + 16;
 /// Firma Ed25519 cifrada al final del contenedor: 64 B + etiqueta.
 pub const TRAILER_LEN: usize = 64 + 16;
 
-pub(crate) const fn header_len(recipients: usize, signed: bool) -> usize {
+/// Tipo de entrada: X25519 efímero-estático, sin referencia al destinatario.
+pub const ENTRY_X25519: u16 = 0x0001;
+/// Bit que marca una extensión como crítica: quien no la conozca debe
+/// rechazar el contenedor.
+pub const EXTENSION_CRITICAL: u16 = 0x8000;
+/// Extensión crítica: remitente cifrado; implica la firma al final.
+pub const EXTENSION_SIGNER: u16 = 0x8001;
+
+const fn header_len_v0(recipients: usize, signed: bool) -> usize {
     PREFIX_LEN
-        + recipients * ENTRY_LEN
+        + recipients * ENTRY_LEN_V0
         + SALT_LEN
         + 4
         + if signed { SIGNER_BOX_LEN } else { 0 }
         + MAC_LEN
 }
 
-pub const MAX_HEADER_LEN: usize = header_len(MAX_RECIPIENTS, true);
+const MAX_HEADER_LEN_V0: usize = header_len_v0(MAX_RECIPIENTS, true);
+pub const MAX_HEADER_LEN: usize = PREFIX_LEN
+    + MAX_RECIPIENTS * (TLV_LEN + MAX_ENTRY_DATA)
+    + SALT_LEN
+    + 4
+    + 2
+    + MAX_EXTENSIONS_LEN
+    + MAC_LEN;
 
-/// Entrada de destinatario: referencia truncada a su huella, clave pública
-/// efímera del remitente y clave de contenido envuelta.
+/// Entrada de destinatario.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecipientEntry {
-    pub key_ref: [u8; Fingerprint::SHORT_LEN],
-    pub ephemeral_public: [u8; 32],
-    pub wrapped_cek: [u8; 48],
+pub enum RecipientEntry {
+    /// CRP 1.0: no dice para quién es; solo se sabe intentando abrirla.
+    Anonymous {
+        ephemeral_public: [u8; 32],
+        wrapped_cek: [u8; 48],
+    },
+    /// CRP 0.x: lleva los primeros bytes de la huella del destinatario.
+    Referenced {
+        key_ref: [u8; Fingerprint::SHORT_LEN],
+        ephemeral_public: [u8; 32],
+        wrapped_cek: [u8; 48],
+    },
+    /// CRP 1.0: tipo de entrada que esta versión no conoce. Se conserva (la
+    /// cubre el HMAC) y no se intenta abrir.
+    Unknown { kind: u16, data: Vec<u8> },
+}
+
+/// Extensión opcional que esta versión no conoce: se conserva y se ignora.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extension {
+    pub kind: u16,
+    pub value: Vec<u8>,
 }
 
 /// Cabecera de un contenedor CRP. Todos sus campos son metadatos no secretos.
@@ -60,38 +109,74 @@ pub struct Header {
     pub recipients: Vec<RecipientEntry>,
     pub salt: [u8; SALT_LEN],
     pub block_size: u32,
-    /// Remitente cifrado, presente si y solo si `flags` tiene `FLAG_SIGNED`.
+    /// Remitente cifrado, si el contenedor está firmado.
     pub signer_box: Option<[u8; SIGNER_BOX_LEN]>,
+    /// Extensiones opcionales desconocidas, en orden creciente de tipo.
+    pub extensions: Vec<Extension>,
     pub mac: [u8; MAC_LEN],
 }
 
 impl Header {
-    pub(crate) fn new(recipients: Vec<RecipientEntry>, salt: [u8; 16], block_size: u32) -> Self {
+    pub(crate) fn new(
+        version: (u8, u8),
+        recipients: Vec<RecipientEntry>,
+        salt: [u8; 16],
+        block_size: u32,
+    ) -> Self {
         Self {
-            version: (VERSION_MAJOR, VERSION_MINOR),
-            suite: SUITE_V0,
+            version,
+            suite: SUITE_1,
             flags: 0,
             recipients,
             salt,
             block_size,
             signer_box: None,
+            extensions: vec![],
             mac: [0; MAC_LEN],
         }
     }
 
-    /// Marca la cabecera como firmada (CRP 0.2).
+    /// Marca la cabecera como firmada.
     pub(crate) fn set_signer_box(&mut self, signer_box: [u8; SIGNER_BOX_LEN]) {
-        self.version = (VERSION_MAJOR, VERSION_MINOR_SIGNED);
-        self.flags |= FLAG_SIGNED;
+        if self.is_v0() {
+            self.version = VERSION_V0_SIGNED;
+            self.flags |= FLAG_SIGNED;
+        }
         self.signer_box = Some(signer_box);
     }
 
+    /// Formato experimental 0.x.
+    pub(crate) fn is_v0(&self) -> bool {
+        self.version.0 == 0
+    }
+
     pub fn is_signed(&self) -> bool {
-        self.flags & FLAG_SIGNED != 0
+        self.signer_box.is_some()
     }
 
     pub fn len(&self) -> usize {
-        header_len(self.recipients.len(), self.is_signed())
+        if self.is_v0() {
+            return header_len_v0(self.recipients.len(), self.is_signed());
+        }
+        let entries: usize = self
+            .recipients
+            .iter()
+            .map(|r| match r {
+                RecipientEntry::Unknown { data, .. } => TLV_LEN + data.len(),
+                _ => ENTRY_LEN,
+            })
+            .sum();
+        let extensions: usize = self
+            .extensions
+            .iter()
+            .map(|e| TLV_LEN + e.value.len())
+            .sum();
+        let signer = if self.is_signed() {
+            TLV_LEN + SIGNER_BOX_LEN
+        } else {
+            0
+        };
+        PREFIX_LEN + entries + SALT_LEN + 4 + 2 + extensions + signer + MAC_LEN
     }
 
     pub fn is_empty(&self) -> bool {
@@ -109,13 +194,48 @@ impl Header {
         b.extend_from_slice(&(self.len() as u32).to_be_bytes());
         b.extend_from_slice(&(self.recipients.len() as u16).to_be_bytes());
         for r in &self.recipients {
-            b.extend_from_slice(&r.key_ref);
-            b.extend_from_slice(&r.ephemeral_public);
-            b.extend_from_slice(&r.wrapped_cek);
+            match r {
+                RecipientEntry::Anonymous {
+                    ephemeral_public,
+                    wrapped_cek,
+                } => {
+                    put_tlv_head(&mut b, ENTRY_X25519, X25519_DATA_LEN);
+                    b.extend_from_slice(ephemeral_public);
+                    b.extend_from_slice(wrapped_cek);
+                }
+                RecipientEntry::Referenced {
+                    key_ref,
+                    ephemeral_public,
+                    wrapped_cek,
+                } => {
+                    b.extend_from_slice(key_ref);
+                    b.extend_from_slice(ephemeral_public);
+                    b.extend_from_slice(wrapped_cek);
+                }
+                RecipientEntry::Unknown { kind, data } => {
+                    put_tlv_head(&mut b, *kind, data.len());
+                    b.extend_from_slice(data);
+                }
+            }
         }
         b.extend_from_slice(&self.salt);
         b.extend_from_slice(&self.block_size.to_be_bytes());
+        if self.is_v0() {
+            if let Some(sb) = &self.signer_box {
+                b.extend_from_slice(sb);
+            }
+            return b;
+        }
+        let count = self.extensions.len() + usize::from(self.is_signed());
+        b.extend_from_slice(&(count as u16).to_be_bytes());
+        for e in &self.extensions {
+            put_tlv_head(&mut b, e.kind, e.value.len());
+            b.extend_from_slice(&e.value);
+        }
+        // Las opcionales tienen el bit alto a cero, así que la firma (crítica)
+        // siempre va detrás: el orden es creciente.
         if let Some(sb) = &self.signer_box {
+            put_tlv_head(&mut b, EXTENSION_SIGNER, sb.len());
             b.extend_from_slice(sb);
         }
         b
@@ -140,30 +260,33 @@ impl Header {
             ));
         }
         let version = (prefix[4], prefix[5]);
-        if version.0 != VERSION_MAJOR
-            || !(VERSION_MINOR..=VERSION_MINOR_SIGNED).contains(&version.1)
-        {
+        if ![VERSION, VERSION_V0, VERSION_V0_SIGNED].contains(&version) {
             return Err(Error::UnsupportedVersion {
                 major: version.0,
                 minor: version.1,
             });
         }
         let suite = u16::from_be_bytes([prefix[6], prefix[7]]);
-        if suite != SUITE_V0 {
+        if suite != SUITE_1 {
             return Err(Error::UnsupportedSuite(suite));
         }
         let flags = u16::from_be_bytes([prefix[8], prefix[9]]);
-        if flags & !FLAGS_KNOWN != 0 {
+        let known_flags = if version.0 == 0 { FLAG_SIGNED } else { 0 };
+        if flags & !known_flags != 0 {
             return Err(Error::Malformed("flags reservados distintos de cero"));
         }
         // Forma canónica: 0.1 sin flags; 0.2 siempre firmado.
-        let signed = flags & FLAG_SIGNED != 0;
-        if signed != (version.1 == VERSION_MINOR_SIGNED) {
+        if version.0 == 0 && (flags & FLAG_SIGNED != 0) != (version == VERSION_V0_SIGNED) {
             return Err(Error::Malformed("la versión no corresponde a los flags"));
         }
         let declared_len =
             u32::from_be_bytes([prefix[10], prefix[11], prefix[12], prefix[13]]) as usize;
-        if declared_len > MAX_HEADER_LEN {
+        let max_len = if version.0 == 0 {
+            MAX_HEADER_LEN_V0
+        } else {
+            MAX_HEADER_LEN
+        };
+        if !(PREFIX_LEN + MAC_LEN..=max_len).contains(&declared_len) {
             return Err(Error::Malformed("longitud de cabecera fuera de política"));
         }
         let count = u16::from_be_bytes([prefix[14], prefix[15]]) as usize;
@@ -172,40 +295,46 @@ impl Header {
                 "número de destinatarios fuera de política",
             ));
         }
-        if declared_len != header_len(count, signed) {
+        if version.0 == 0 && declared_len != header_len_v0(count, version == VERSION_V0_SIGNED) {
             return Err(Error::Malformed("longitud de cabecera inconsistente"));
         }
 
         let mut rest = vec![0u8; declared_len - PREFIX_LEN];
         read_exact_or_malformed(r, &mut rest, "cabecera truncada")?;
+        let mut c = Cursor(&rest);
 
         let mut recipients = Vec::with_capacity(count);
-        let mut off = 0;
         for _ in 0..count {
-            let e = &rest[off..off + ENTRY_LEN];
-            recipients.push(RecipientEntry {
-                key_ref: e[0..16].try_into().expect("longitud fija"),
-                ephemeral_public: e[16..48].try_into().expect("longitud fija"),
-                wrapped_cek: e[48..96].try_into().expect("longitud fija"),
+            recipients.push(if version.0 == 0 {
+                RecipientEntry::Referenced {
+                    key_ref: c.array()?,
+                    ephemeral_public: c.array()?,
+                    wrapped_cek: c.array()?,
+                }
+            } else {
+                read_entry(&mut c)?
             });
-            off += ENTRY_LEN;
         }
-        let salt: [u8; SALT_LEN] = rest[off..off + SALT_LEN].try_into().expect("longitud fija");
-        off += SALT_LEN;
-        let block_size = u32::from_be_bytes(rest[off..off + 4].try_into().expect("longitud fija"));
-        off += 4;
-        let signer_box = if signed {
-            let sb: [u8; SIGNER_BOX_LEN] = rest[off..off + SIGNER_BOX_LEN]
-                .try_into()
-                .expect("longitud fija");
-            off += SIGNER_BOX_LEN;
-            Some(sb)
+        let salt: [u8; SALT_LEN] = c.array()?;
+        let block_size = u32::from_be_bytes(c.array()?);
+        let (extensions, signer_box) = if version == VERSION {
+            read_extensions(&mut c)?
+        } else if version == VERSION_V0_SIGNED {
+            (vec![], Some(c.array()?))
         } else {
-            None
+            (vec![], None)
         };
-        let mac: [u8; MAC_LEN] = rest[off..off + MAC_LEN].try_into().expect("longitud fija");
+        let mac: [u8; MAC_LEN] = c.array()?;
+        if !c.0.is_empty() {
+            return Err(Error::Malformed(INCONSISTENT));
+        }
 
-        if !(MIN_BLOCK_SIZE..=MAX_BLOCK_SIZE).contains(&block_size) {
+        let min_block = if version.0 == 0 {
+            MIN_BLOCK_SIZE_V0
+        } else {
+            MIN_BLOCK_SIZE
+        };
+        if !(min_block..=MAX_BLOCK_SIZE).contains(&block_size) {
             return Err(Error::Malformed("tamaño de bloque fuera de política"));
         }
 
@@ -217,9 +346,104 @@ impl Header {
             salt,
             block_size,
             signer_box,
+            extensions,
             mac,
         })
     }
+}
+
+const INCONSISTENT: &str = "longitud de cabecera inconsistente";
+
+fn put_tlv_head(b: &mut Vec<u8>, kind: u16, len: usize) {
+    b.extend_from_slice(&kind.to_be_bytes());
+    b.extend_from_slice(&(len as u16).to_be_bytes());
+}
+
+/// Lectura con límites sobre los bytes de la cabecera ya cargados.
+struct Cursor<'a>(&'a [u8]);
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        if n > self.0.len() {
+            return Err(Error::Malformed(INCONSISTENT));
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Ok(a)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        self.take(N)?
+            .try_into()
+            .map_err(|_| Error::Malformed(INCONSISTENT))
+    }
+
+    fn u16(&mut self) -> Result<u16> {
+        Ok(u16::from_be_bytes(self.array()?))
+    }
+}
+
+fn read_entry(c: &mut Cursor<'_>) -> Result<RecipientEntry> {
+    let kind = c.u16()?;
+    let len = c.u16()? as usize;
+    if len > MAX_ENTRY_DATA {
+        return Err(Error::Malformed(
+            "entrada de destinatario fuera de política",
+        ));
+    }
+    if kind != ENTRY_X25519 {
+        return Ok(RecipientEntry::Unknown {
+            kind,
+            data: c.take(len)?.to_vec(),
+        });
+    }
+    if len != X25519_DATA_LEN {
+        return Err(Error::Malformed(
+            "entrada de destinatario con longitud incorrecta",
+        ));
+    }
+    Ok(RecipientEntry::Anonymous {
+        ephemeral_public: c.array()?,
+        wrapped_cek: c.array()?,
+    })
+}
+
+type Extensions = (Vec<Extension>, Option<[u8; SIGNER_BOX_LEN]>);
+
+fn read_extensions(c: &mut Cursor<'_>) -> Result<Extensions> {
+    let count = c.u16()? as usize;
+    // Lo que queda hasta el HMAC es, exactamente, el área de extensiones.
+    let area = c.0.len().saturating_sub(MAC_LEN);
+    if count > MAX_EXTENSIONS || area > MAX_EXTENSIONS_LEN {
+        return Err(Error::Malformed("extensiones fuera de política"));
+    }
+    let mut extensions = vec![];
+    let mut signer_box = None;
+    let mut previous: Option<u16> = None;
+    for _ in 0..count {
+        let kind = c.u16()?;
+        let len = c.u16()? as usize;
+        // Orden estrictamente creciente: una sola forma de escribirlas y sin
+        // repetidas.
+        if previous.is_some_and(|p| kind <= p) {
+            return Err(Error::Malformed("extensiones desordenadas o repetidas"));
+        }
+        previous = Some(kind);
+        if kind == EXTENSION_SIGNER {
+            if len != SIGNER_BOX_LEN {
+                return Err(Error::Malformed("extensión de firma no válida"));
+            }
+            signer_box = Some(c.array()?);
+        } else if kind & EXTENSION_CRITICAL != 0 {
+            return Err(Error::UnsupportedExtension(kind));
+        } else {
+            extensions.push(Extension {
+                kind,
+                value: c.take(len)?.to_vec(),
+            });
+        }
+    }
+    Ok((extensions, signer_box))
 }
 
 fn read_exact_or_malformed<R: Read>(r: &mut R, buf: &mut [u8], what: &'static str) -> Result<()> {
@@ -236,91 +460,178 @@ fn read_exact_or_malformed<R: Read>(r: &mut R, buf: &mut [u8], what: &'static st
 mod tests {
     use super::*;
 
+    fn read(b: &[u8]) -> Result<Header> {
+        Header::read_from(&mut &b[..])
+    }
+
     fn sample() -> Header {
-        let entries = vec![
-            RecipientEntry {
-                key_ref: [1; 16],
-                ephemeral_public: [2; 32],
-                wrapped_cek: [3; 48],
-            },
-            RecipientEntry {
-                key_ref: [4; 16],
-                ephemeral_public: [5; 32],
-                wrapped_cek: [6; 48],
-            },
-        ];
-        let mut h = Header::new(entries, [7; 16], 4096);
+        let entry = |t: u8| RecipientEntry::Anonymous {
+            ephemeral_public: [t; 32],
+            wrapped_cek: [t + 1; 48],
+        };
+        let mut h = Header::new(VERSION, vec![entry(2), entry(5)], [7; 16], 4096);
+        h.mac = [8; 32];
+        h
+    }
+
+    fn sample_v0() -> Header {
+        let entry = |t: u8| RecipientEntry::Referenced {
+            key_ref: [t; 16],
+            ephemeral_public: [t + 1; 32],
+            wrapped_cek: [t + 2; 48],
+        };
+        let mut h = Header::new(VERSION_V0, vec![entry(1), entry(4)], [7; 16], 1024);
         h.mac = [8; 32];
         h
     }
 
     #[test]
     fn serialization_roundtrip() {
-        let h = sample();
-        let bytes = h.to_bytes();
-        assert_eq!(bytes.len(), header_len(2, false));
-        let parsed = Header::read_from(&mut bytes.as_slice()).unwrap();
-        assert_eq!(parsed, h);
+        for signed in [false, true] {
+            for (mut h, len) in [
+                (sample(), 16 + 2 * 84 + 16 + 4 + 2 + 32),
+                (sample_v0(), 68 + 2 * 96),
+            ] {
+                let mut len = len;
+                if signed {
+                    len += 80 + if h.is_v0() { 0 } else { 4 };
+                    h.set_signer_box([9; SIGNER_BOX_LEN]);
+                }
+                let bytes = h.to_bytes();
+                assert_eq!(bytes.len(), len);
+                assert_eq!(read(&bytes).unwrap(), h);
+            }
+        }
     }
 
     #[test]
     fn rejects_unknown_version_suite_flags() {
-        let good = sample().to_bytes();
+        for good in [sample().to_bytes(), sample_v0().to_bytes()] {
+            for v in [(1, 1), (0, 0), (0, 3), (2, 0), (9, 1)] {
+                let mut b = good.clone();
+                (b[4], b[5]) = v;
+                assert!(matches!(read(&b), Err(Error::UnsupportedVersion { .. })));
+            }
+            let mut b = good.clone();
+            b[7] = 0x42;
+            assert!(matches!(read(&b), Err(Error::UnsupportedSuite(_))));
+            for (i, v) in [(8, 1), (9, 1), (9, 2), (0, b'X')] {
+                let mut b = good.clone();
+                b[i] = v;
+                assert!(matches!(read(&b), Err(Error::Malformed(_))));
+            }
+        }
+    }
 
-        let mut b = good.clone();
-        b[4] = 9;
-        assert!(matches!(
-            Header::read_from(&mut b.as_slice()),
-            Err(Error::UnsupportedVersion { .. })
-        ));
-
-        let mut b = good.clone();
-        b[7] = 0x42;
-        assert!(matches!(
-            Header::read_from(&mut b.as_slice()),
-            Err(Error::UnsupportedSuite(_))
-        ));
-
-        let mut b = good.clone();
+    #[test]
+    fn v0_canonical_form() {
+        // 0.2 sin flag, o 0.1 con flag: rechazados.
+        let mut h = sample_v0();
+        h.set_signer_box([9; SIGNER_BOX_LEN]);
+        let mut b = h.to_bytes();
+        b[9] = 0;
+        assert!(read(&b).is_err());
+        let mut b = sample_v0().to_bytes();
         b[9] = 1;
-        assert!(matches!(
-            Header::read_from(&mut b.as_slice()),
-            Err(Error::Malformed(_))
-        ));
+        assert!(read(&b).is_err());
+    }
 
-        let mut b = good;
-        b[0] = b'X';
+    #[test]
+    fn unknown_entries_and_optional_extensions_are_kept() {
+        let mut h = sample();
+        h.recipients.insert(
+            0,
+            RecipientEntry::Unknown {
+                kind: 2,
+                data: vec![3; 1168],
+            },
+        );
+        h.extensions = vec![
+            Extension {
+                kind: 1,
+                value: vec![],
+            },
+            Extension {
+                kind: 0x7fff,
+                value: vec![1, 2, 3],
+            },
+        ];
+        h.set_signer_box([9; SIGNER_BOX_LEN]);
+        assert_eq!(read(&h.to_bytes()).unwrap(), h);
+    }
+
+    #[test]
+    fn critical_unknown_extension_is_rejected() {
+        let mut h = sample();
+        h.extensions = vec![Extension {
+            kind: 0x8002,
+            value: vec![1],
+        }];
         assert!(matches!(
-            Header::read_from(&mut b.as_slice()),
-            Err(Error::Malformed(_))
+            read(&h.to_bytes()),
+            Err(Error::UnsupportedExtension(0x8002))
         ));
     }
 
     #[test]
-    fn signed_header_roundtrip_and_canonical_form() {
-        let mut h = sample();
-        h.set_signer_box([9; SIGNER_BOX_LEN]);
-        let bytes = h.to_bytes();
-        assert_eq!(bytes.len(), header_len(2, true));
-        assert_eq!(Header::read_from(&mut bytes.as_slice()).unwrap(), h);
-
-        // 0.2 sin flag, o 0.1 con flag: rechazados.
-        let mut b = bytes.clone();
-        b[9] = 0;
-        assert!(Header::read_from(&mut b.as_slice()).is_err());
-        let mut b = sample().to_bytes();
-        b[9] = 1;
-        assert!(Header::read_from(&mut b.as_slice()).is_err());
+    fn extensions_must_be_ordered_unique_and_limited() {
+        let ext = |kind: u16, len: usize| Extension {
+            kind,
+            value: vec![0; len],
+        };
+        let with = |e: Vec<Extension>| {
+            let mut h = sample();
+            h.extensions = e;
+            read(&h.to_bytes())
+        };
+        assert!(with(vec![ext(2, 1), ext(1, 1)]).is_err());
+        assert!(with(vec![ext(1, 1), ext(1, 1)]).is_err());
+        assert!(with((1..=16).map(|k| ext(k, 1)).collect()).is_ok());
+        assert!(with((1..=17).map(|k| ext(k, 1)).collect()).is_err());
+        assert!(with(vec![ext(1, 4092)]).is_ok());
+        assert!(with(vec![ext(1, 4093)]).is_err());
     }
 
     #[test]
     fn rejects_abusive_lengths() {
+        for good in [sample().to_bytes(), sample_v0().to_bytes()] {
+            for len in [0u32, 16, 47, good.len() as u32 - 1, u32::MAX] {
+                let mut b = good.clone();
+                b[10..14].copy_from_slice(&len.to_be_bytes());
+                assert!(read(&b).is_err(), "{len}");
+            }
+            // Bytes de más entre la cabecera y el HMAC.
+            let mut b = good.clone();
+            b[10..14].copy_from_slice(&(good.len() as u32 + 1).to_be_bytes());
+            b.push(0);
+            assert!(read(&b).is_err());
+            for n in [0u16, 1, 3, 65, u16::MAX] {
+                let mut b = good.clone();
+                b[14..16].copy_from_slice(&n.to_be_bytes());
+                assert!(read(&b).is_err(), "{n}");
+            }
+        }
+        // Entrada X25519 con otra longitud y entrada por encima del máximo.
         let mut b = sample().to_bytes();
-        b[10..14].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert!(Header::read_from(&mut b.as_slice()).is_err());
+        b[19] = 79;
+        assert!(read(&b).is_err());
+        let mut h = sample();
+        h.recipients.push(RecipientEntry::Unknown {
+            kind: 9,
+            data: vec![0; MAX_ENTRY_DATA + 1],
+        });
+        assert!(read(&h.to_bytes()).is_err());
+    }
 
-        let mut b = sample().to_bytes();
-        b[14..16].copy_from_slice(&0u16.to_be_bytes());
-        assert!(Header::read_from(&mut b.as_slice()).is_err());
+    #[test]
+    fn minimum_block_size_depends_on_the_version() {
+        let mut h = sample();
+        h.block_size = 2048;
+        assert!(read(&h.to_bytes()).is_err());
+        let mut h = sample_v0();
+        h.block_size = 1024;
+        assert!(read(&h.to_bytes()).is_ok());
+        h.block_size = 1023;
+        assert!(read(&h.to_bytes()).is_err());
     }
 }

@@ -1,5 +1,5 @@
 # ADR-0006: Formato CRP 0.1 y política de versiones
-Estado: propuesta; D-04 abierta (CRP 0.2 experimental hasta resolver extensibilidad, privacidad y firma)
+Estado: sustituida por [ADR-0016](0016-formato-crp-1.0.md) (2026-12-22). CRP 0.1 y 0.2 se siguen leyendo, ya no se escriben
 Fecha: 2026-12-21
 
 ## Decisión
@@ -28,4 +28,4 @@ CRP 1.0 hay que resolver tres cuestiones que cambian bytes del formato:
 Los vectores fijos 0.1 y 0.2 se mantienen: CRP 1.0 deberá seguir abriéndolos o declarar la
 migración.
 
-Propuesta de diseño para resolverlas (2026-12-22): [propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md), pendiente de decisión del autor.
+Propuesta de diseño para resolverlas (2026-12-22): [propuesta-crp-1.0.md](../revision/propuesta-crp-1.0.md), aceptada por el autor el mismo día.

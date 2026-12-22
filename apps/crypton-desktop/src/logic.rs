@@ -227,6 +227,10 @@ pub fn friendly_error(op: Op, e: &Error) -> String {
         Error::UnsupportedSuite(_) => {
             tr("El contenedor usa un algoritmo que esta versión no admite.").to_owned()
         }
+        Error::UnsupportedExtension(_) => {
+            tr("El contenedor usa una función que esta versión no conoce. Actualiza CRYPTON.")
+                .to_owned()
+        }
         Error::UntrustedSignature(why) => trf("Autoría no garantizada: {}.", &[&tr_dyn(why)]),
         Error::Forbidden {
             account,
@@ -283,9 +287,9 @@ pub fn crp_version_text(info: &ContainerInfo) -> String {
 /// Versión de formato que tendrá un contenedor nuevo.
 pub fn crp_output_version(signed: bool) -> &'static str {
     if signed {
-        tr("CRP 0.2 (con firma del remitente)")
+        tr("CRP 1.0 (con firma del remitente)")
     } else {
-        tr("CRP 0.1 (sin firma)")
+        tr("CRP 1.0 (sin firma)")
     }
 }
 
@@ -303,13 +307,48 @@ pub fn has_namesake(all: &[IdentitySummary], who: &IdentitySummary) -> bool {
         .any(|o| o.fingerprint != who.fingerprint && norm(&o.name) == n)
 }
 
-/// ¿Alguna identidad propia activa figura entre los destinatarios?
-pub fn openable_by_me(report: &InspectReport) -> Option<&IdentitySummary> {
+/// Lo que se sabe, sin descifrar, sobre si un contenedor es para mí.
+#[derive(Debug, Clone, Copy)]
+pub enum Access<'a> {
+    /// CRP 0.x: figura una identidad propia activa.
+    Mine(&'a IdentitySummary),
+    /// CRP 1.0: el contenedor no dice para quién es; hay que intentarlo.
+    Unknown,
+    /// No se puede abrir con las identidades de este equipo.
+    No,
+}
+
+impl Access<'_> {
+    pub fn can_try(self) -> bool {
+        !matches!(self, Access::No)
+    }
+}
+
+/// ¿Puede abrir el contenedor alguna identidad propia activa?
+pub fn access<'a>(report: &'a InspectReport, own: &[IdentitySummary]) -> Access<'a> {
+    let active = |i: &IdentitySummary| i.local && i.trust.is_active();
+    if report.info.anonymous {
+        return if own.iter().any(active) {
+            Access::Unknown
+        } else {
+            Access::No
+        };
+    }
     report
         .recipients
         .iter()
         .filter_map(|(_, id)| id.as_ref())
-        .find(|i| i.local && i.trust.is_active())
+        .find(|i| active(i))
+        .map_or(Access::No, Access::Mine)
+}
+
+/// Número de destinatarios que se puede afirmar sin descifrar.
+pub fn recipients_text(info: &ContainerInfo) -> String {
+    if info.anonymous {
+        trf("como mucho {} (anónimos)", &[&info.recipient_entries])
+    } else {
+        info.recipient_entries.to_string()
+    }
 }
 
 pub fn human_bytes(n: u64) -> String {

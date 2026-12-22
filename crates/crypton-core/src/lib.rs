@@ -187,6 +187,16 @@ pub struct RotationReport {
     pub document_json: String,
 }
 
+/// Opciones al cifrar un archivo.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EncryptChoices<'a> {
+    /// Identidad propia con la que firmar.
+    pub sign_as: Option<&'a str>,
+    pub overwrite: bool,
+    /// Añade destinatarios falsos para no revelar cuántos hay.
+    pub hide_recipient_count: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct EncryptReport {
     pub output: PathBuf,
@@ -221,12 +231,13 @@ pub struct VerifyReport {
     pub warnings: Vec<String>,
 }
 
-/// Metadatos públicos de un contenedor y, si se conocen, a quién corresponde
-/// cada referencia de destinatario.
+/// Metadatos públicos de un contenedor.
 #[derive(Debug, Clone)]
 pub struct InspectReport {
     pub info: ContainerInfo,
     pub container_len: u64,
+    /// Solo en CRP 0.x: referencia de cada destinatario y, si se conoce, a
+    /// quién corresponde. Los contenedores CRP 1.0 no dicen para quién son.
     pub recipients: Vec<(String, Option<IdentitySummary>)>,
 }
 
@@ -909,6 +920,28 @@ impl Crypton {
         sign_as: Option<&str>,
         overwrite: bool,
     ) -> Result<EncryptReport> {
+        let choices = EncryptChoices {
+            sign_as,
+            overwrite,
+            hide_recipient_count: false,
+        };
+        self.encrypt_file_with(credential, input, output, recipients, choices)
+    }
+
+    /// Como [`Crypton::encrypt_file`], con todas las opciones.
+    pub fn encrypt_file_with(
+        &self,
+        credential: &Credential,
+        input: &Path,
+        output: &Path,
+        recipients: &[String],
+        choices: EncryptChoices<'_>,
+    ) -> Result<EncryptReport> {
+        let EncryptChoices {
+            sign_as,
+            overwrite,
+            hide_recipient_count,
+        } = choices;
         if recipients.is_empty() {
             return Err(Error::Policy("indica al menos un destinatario".into()));
         }
@@ -967,6 +1000,8 @@ impl Crypton {
                             x25519_public: k.x25519.public_key(),
                             ed25519: &k.ed25519,
                         }),
+                        hide_recipient_count,
+                        ..EncryptOptions::default()
                     },
                 )?;
                 w.flush()?;

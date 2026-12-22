@@ -94,11 +94,11 @@ impl CryptonApp {
                         );
                         theme::kv(ui, tr("Versión"), logic::crp_version_text(&r.info));
                         theme::kv(ui, tr("Tamaño"), logic::human_bytes(r.container_len));
-                        theme::kv(ui, tr("Destinatarios"), r.recipients.len().to_string());
+                        theme::kv(ui, tr("Destinatarios"), logic::recipients_text(&r.info));
                     });
                     ui.add_space(4.0);
-                    match logic::openable_by_me(r) {
-                    Some(me) => {
+                    match logic::access(r, &self.identities) {
+                    logic::Access::Mine(me) => {
                         theme::notice(
                             ui,
                             Level::Ok,
@@ -106,10 +106,18 @@ impl CryptonApp {
                         );
                         can_verify = true;
                     }
-                    None => theme::notice(
+                    logic::Access::Unknown => {
+                        theme::notice(
+                            ui,
+                            Level::Info,
+                            tr("El contenedor no dice para quién es. Al verificarlo se prueba con tus identidades activas."),
+                        );
+                        can_verify = true;
+                    }
+                    logic::Access::No => theme::notice(
                         ui,
                         Level::Error,
-                        tr("Identidad no autorizada: ninguna identidad propia activa figura entre los destinatarios."),
+                        tr("Identidad no autorizada: ninguna identidad propia activa puede abrir este contenedor."),
                     ),
                 }
                     theme::hint(

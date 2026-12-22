@@ -529,7 +529,7 @@ impl CryptonApp {
                 theme::kv(
                     ui,
                     tr("Formato de contenedor"),
-                    tr("CRP 0.1 y 0.2 (con firma)"),
+                    tr("CRP 1.0 (también lee 0.1 y 0.2)"),
                 );
                 theme::kv(
                     ui,

@@ -365,6 +365,13 @@ impl CryptonApp {
                 &mut self.enc.overwrite,
                 tr("Sobrescribir el destino si ya existe"),
             );
+            ui.checkbox(
+                &mut self.enc.hide_count,
+                tr("Ocultar cuántos destinatarios hay"),
+            )
+            .on_hover_text(tr(
+                "Añade destinatarios falsos hasta 4, 8, 16, 32 o 64. Nadie que no pueda abrir el contenedor distingue los verdaderos.",
+            ));
         });
         ui.add_space(3.0);
         let needs_ack = !check.warnings.is_empty();
@@ -415,6 +422,7 @@ impl CryptonApp {
                             recipients: selected.clone(),
                             sign_as: self.enc.sign_as,
                             overwrite: self.enc.overwrite,
+                            hide_recipient_count: self.enc.hide_count,
                         };
                         self.submit_from(ui.ctx(), Section::Encrypt, job);
                     }
@@ -432,6 +440,7 @@ impl CryptonApp {
                         recipients: selected.clone(),
                         sign_as: self.enc.sign_as,
                         overwrite: self.enc.overwrite,
+                        hide_recipient_count: self.enc.hide_count,
                     };
                     self.submit_from(ui.ctx(), Section::Encrypt, job);
                 }

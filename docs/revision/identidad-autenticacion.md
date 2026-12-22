@@ -60,7 +60,7 @@ Pruebas relacionadas: ST-01 a ST-03 (robo simulado, intentos, credencial), ST-13
 
 ## 3. Fuera del alcance
 
-El formato CRP (D-04, abierto), las bibliotecas criptográficas (D-01, aceptadas en ADR-0004), el
+El formato CRP 1.0 (D-04, ADR-0016; necesita su propia revisión), las bibliotecas criptográficas (D-01, aceptadas en ADR-0004), el
 token físico (D-03, pospuesto) y las comunicaciones (etapa 3).
 
 ## 4. Cómo entregar la revisión

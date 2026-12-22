@@ -9,9 +9,9 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use crate::i18n::{self, tr, tr_dyn, trf};
 use crypton_api::{
-    AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptReport, Error,
-    Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, Progress, RevocationReason,
-    RevocationStatus, Role, StaleAction, VerifyReport,
+    AccountSummary, Credential, Crypton, DecryptReport, DiagnosticReport, EncryptChoices,
+    EncryptReport, Error, Fingerprint, IdentitySummary, InspectReport, KeyFile, Profile, Progress,
+    RevocationReason, RevocationStatus, Role, StaleAction, VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -80,6 +80,7 @@ pub enum Job {
         recipients: Vec<Fingerprint>,
         sign_as: Option<Fingerprint>,
         overwrite: bool,
+        hide_recipient_count: bool,
     },
     /// Varios archivos, cada uno en su propio contenedor (entrada, salida).
     EncryptMany {
@@ -88,6 +89,7 @@ pub enum Job {
         recipients: Vec<Fingerprint>,
         sign_as: Option<Fingerprint>,
         overwrite: bool,
+        hide_recipient_count: bool,
     },
     Decrypt {
         credential: Credential,
@@ -650,16 +652,20 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             recipients,
             sign_as,
             overwrite,
+            hide_recipient_count,
         } => {
             let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
             let signer = sign_as.map(|f| f.to_hex());
-            c.encrypt_file(
+            c.encrypt_file_with(
                 &credential,
                 &input,
                 &output,
                 &sel,
-                signer.as_deref(),
-                overwrite,
+                EncryptChoices {
+                    sign_as: signer.as_deref(),
+                    overwrite,
+                    hide_recipient_count,
+                },
             )
             .map(Outcome::Encrypted)
         }
@@ -669,6 +675,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             recipients,
             sign_as,
             overwrite,
+            hide_recipient_count,
         } => {
             let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
             let signer = sign_as.map(|f| f.to_hex());
@@ -679,13 +686,16 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 if let Some(p) = &progress {
                     p.set_item(k as u64 + 1, n as u64);
                 }
-                match c.encrypt_file(
+                match c.encrypt_file_with(
                     &credential,
                     input,
                     output,
                     &sel,
-                    signer.as_deref(),
-                    overwrite,
+                    EncryptChoices {
+                        sign_as: signer.as_deref(),
+                        overwrite,
+                        hide_recipient_count,
+                    },
                 ) {
                     Ok(r) => batch.reports.push(r),
                     // Si falla el primero (credencial, rol…), es un error normal.
@@ -821,6 +831,7 @@ mod tests {
                 recipients: vec![me],
                 sign_as: Some(me),
                 overwrite: false,
+                hide_recipient_count: false,
             },
         );
         assert!(
@@ -831,7 +842,7 @@ mod tests {
 
         let d = run_job(&mut w, Job::Inspect { input: ct.clone() });
         match d.result {
-            Ok(Outcome::Inspected(r)) => assert!(crate::logic::openable_by_me(&r).is_some()),
+            Ok(Outcome::Inspected(r)) => assert!(crate::logic::access(&r, &d.identities).can_try()),
             other => panic!("{other:?}"),
         }
 
@@ -1160,6 +1171,7 @@ mod tests {
                 recipients: vec![ids[0].fingerprint],
                 sign_as: None,
                 overwrite: false,
+                hide_recipient_count: false,
             },
             || {},
         );
@@ -1217,6 +1229,7 @@ mod tests {
                 recipients: vec![ids[0].fingerprint],
                 sign_as: None,
                 overwrite: false,
+                hide_recipient_count: false,
             },
         );
         let Ok(Outcome::EncryptedMany(b)) = d.result else {
@@ -1237,6 +1250,7 @@ mod tests {
                 recipients: vec![ids[0].fingerprint],
                 sign_as: None,
                 overwrite: true,
+                hide_recipient_count: false,
             },
         );
         let Ok(Outcome::EncryptedMany(b)) = d.result else {

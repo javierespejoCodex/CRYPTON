@@ -61,6 +61,13 @@ pub enum Error {
     #[error("suite criptográfica no soportada: 0x{0:04x}")]
     UnsupportedSuite(u16),
 
+    /// Extensión crítica que esta versión no conoce: el contenedor no se
+    /// puede interpretar con seguridad.
+    #[error(
+        "el contenedor usa una función que esta versión no conoce (extensión 0x{0:04x}); actualiza CRYPTON"
+    )]
+    UnsupportedExtension(u16),
+
     #[error("contenedor malformado: {0}")]
     Malformed(&'static str),
 
@@ -112,6 +119,7 @@ impl Error {
                 | Error::Malformed(_)
                 | Error::UnsupportedVersion { .. }
                 | Error::UnsupportedSuite(_)
+                | Error::UnsupportedExtension(_)
         )
     }
 
