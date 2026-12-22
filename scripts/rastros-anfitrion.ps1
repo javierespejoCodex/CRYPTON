@@ -12,7 +12,7 @@
   2. Archivos de esas carpetas modificados durante la sesión que contengan
      el contenido en claro de prueba, su nombre, la credencial de prueba o la
      ruta del medio (por ejemplo, cachés de sombreadores de la GPU).
-  3. Claves del registro (HKCU) que mencionen CRYPTON, antes y después.
+  3. Claves y valores del registro (HKCU) que mencionen CRYPTON, antes y después.
   4. Artefactos del sistema que delatan la ejecución de un programa
      (Prefetch, BAM, elementos recientes, Jump Lists, informes de errores).
      Prefetch y BAM solo se pueden leer como administrador: sin permisos,
@@ -55,7 +55,13 @@ $roots = @($env:APPDATA, $env:LOCALAPPDATA, $env:TEMP, $env:ProgramData) |
 
 function Get-RegistryHits {
     $out = & reg.exe query HKCU /s /f crypton 2>$null
-    @($out | Where-Object { $_ -match '^HKEY_' })
+    # Clave y valor: una clave que ya nombraba CRYPTON (p. ej. MuiCache) puede
+    # recibir un valor nuevo, y comparar solo las claves daría un falso cero.
+    $key = ''
+    @(foreach ($line in $out) {
+        if ($line -match '^HKEY_') { $key = $line.Trim(); $key }
+        elseif ($line -match '^\s{4}(.+?)\s{4}REG_') { "$key » $($Matches[1])" }
+    })
 }
 
 function Test-InsideMedium([string]$path) {
@@ -199,7 +205,7 @@ $lines = @(
     '|---|---|',
     "| Archivos con «crypton» en la ruta, fuera del medio | $($byName.Count) |",
     "| Archivos fuera del medio con el contenido en claro, su nombre, la credencial o la ruta del medio | $($byContent.Count) |",
-    "| Claves nuevas de HKCU que mencionan CRYPTON | $($regNew.Count) |",
+    "| Claves o valores nuevos de HKCU que mencionan CRYPTON | $($regNew.Count) |",
     "| Prefetch (C:\Windows\Prefetch\CRYPTON*.pf) | $(Format-Reading $prefetchBefore $prefetchAfter) |",
     "| BAM (registro de programas ejecutados) que nombra CRYPTON | $(Format-Reading $bamBefore $bamAfter) |",
     "| Elementos recientes y Jump Lists que nombran CRYPTON o el archivo | $($recentHits.Count) |",
@@ -225,7 +231,7 @@ if ($byContent.Count) {
 }
 if ($regNew.Count) {
     $lines += '## Registro', ''
-    $lines += $regNew | ForEach-Object { "* ``$_``" }
+    $lines += $regNew | ForEach-Object { "* ``$(Hide-Profile $_)``" }
     $lines += ''
 }
 if ($prefetchAfter.Names.Count) {

@@ -13,24 +13,29 @@ verificación del medio, y 8 s de la aplicación de escritorio.
 | Archivos con «crypton» en la ruta, fuera del medio | 0 | 0 | 0 |
 | Contenido en claro, nombre de archivo o credencial fuera del medio | 0 | 0 | 0 |
 | Ruta del medio fuera del medio | 0 | 0 | 1 (caché D3DSCache) |
-| Registro (HKCU), historial del intérprete, recientes | 0 | 0 | 0 |
+| Historial del intérprete, recientes | 0 | 0 | 0 |
+| Registro (HKCU) | — | — | **1**: MuiCache (ver abajo) |
 | Diario del sistema / volcados | 0 / 0 | 0 / 0 | — / 0 |
 | BAM (registro de programas ejecutados) | — | — | **1**: registra CRYPTON |
-| Prefetch | — | — | no medible (ver abajo) |
+| Prefetch | — | — | 0 (ver abajo) |
 
 ## Conclusiones
 
 * **En ninguna plataforma quedan datos de la sesión** (contenido, nombres de archivo,
   credencial) fuera del medio.
-* **Windows confirma dos rastros del sistema:** la caché de sombreadores (D3DSCache), con la
+* **Windows confirma tres rastros del sistema:** la caché de sombreadores (D3DSCache), con la
   ruta del medio, al usar la aplicación de escritorio; y **BAM**, que registra la ruta del
   programa y la hora de la última ejecución. BAM se mide por fin como administrador y confirma
-  lo que se suponía en la primera medición.
-* **Prefetch** no se pudo medir ni siquiera como administrador. El
-  «hace falta administrador» de ese informe no es fiable: el script confundía «cero entradas» con
-  «sin permiso». Ya está corregido y distingue sin permiso, carpeta inexistente y cero entradas;
-  el dato de Windows Server queda pendiente de la siguiente ejecución del CI. En Windows 11 de
-  escritorio sigue siendo previsible que se cree una entrada.
+  lo que se suponía en la primera medición. El tercero es **MuiCache** (`HKCU\…\Shell\MuiCache`),
+  donde Windows guarda la **ruta completa** de `crypton-desktop.exe` al abrir la aplicación de
+  escritorio. Aparece en las ejecuciones de los commits `01ed3ba` y `3893f89`, y se comprobó
+  leyendo el registro de un Windows 11 real. En ese equipo el script daba 0 porque solo comparaba
+  claves, y la clave ya nombraba CRYPTON de antes; ya compara también los valores.
+* **Prefetch: 0 entradas** en Windows Server 2025, medido como administrador en la ejecución
+  [51073397254](https://github.com/javierespejoCodex/crypton/actions/runs/51073397254). El primer
+  informe decía «hace falta administrador» por un error del script, ya corregido. No se ha
+  comprobado por qué no hay entrada, y no es extrapolable a Windows 11 de escritorio, donde
+  Prefetch está activo y sigue siendo previsible que se cree una.
 * **Linux, CLI:** sin rastros.
 
 ## Limitación: aplicación de escritorio en Linux

@@ -286,8 +286,8 @@ Ejecuta `bin/<tu plataforma>/crypton` (o `crypton-desktop`) desde el medio. No h
 instalar.
 * El perfil es `portable` y los datos se guardan en `keystore/` del medio. CRYPTON no escribe
   nada en el equipo anfitrión: ni configuración, ni temporales, ni rutas.
-* El sistema operativo **sí registra que se ejecutó** (Prefetch y, con la aplicación de
-  escritorio, la caché de sombreadores de la GPU, que guarda la ruta del medio). No registra
+* El sistema operativo **sí registra que se ejecutó** (BAM, Prefetch y, con la aplicación de
+  escritorio, la caché de sombreadores de la GPU y MuiCache, que guardan la ruta del medio). No registra
   contenido, nombres de archivo ni la credencial. Si importa no dejar constancia de dónde se
   usó, en un equipo ajeno usa la CLI ([medición](../measurements/2026-12-22-rastros-windows.md)).
 * Funciona sin conexión.
@@ -355,6 +355,8 @@ CRYPTON no escribe nada fuera del medio, pero no controla lo que hace el sistema
   caché de la tarjeta gráfica (D3DSCache), que guarda la ruta del medio. Esta última se puede
   borrar: cierra la aplicación y ejecuta `crypton host clean-gpu-cache` (o, con la aplicación
   abierta, *Guardian → Limpiar la caché de la GPU*, que borra las de sesiones anteriores);
+* MuiCache, una clave del registro donde Windows guarda la ruta de la aplicación de escritorio al
+  abrirla. CRYPTON **no** la borra: aunque limpies la caché de la GPU, la ruta del medio queda ahí;
 * el archivo de paginación y los volcados de memoria;
 * las cachés del explorador de archivos y la lista de archivos recientes;
 * el registro de dispositivos USB;

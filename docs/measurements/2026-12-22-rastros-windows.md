@@ -49,6 +49,7 @@ elementos recientes ni volcados.
 | Rastro | Origen | Qué revela | Qué no revela |
 |---|---|---|---|
 | Caché de sombreadores de Direct3D (`%LOCALAPPDATA%\D3DSCache`) | Windows y el controlador de la GPU, al dibujar la **aplicación de escritorio** (la CLI no usa la GPU) | Que se ejecutó `crypton-desktop.exe` y la ruta del medio | Contenido, nombres de archivo, identidades, credencial |
+| MuiCache (`HKCU\…\Shell\MuiCache`) | Windows, al abrir la **aplicación de escritorio** | Ruta completa de `crypton-desktop.exe`, y por tanto la del medio. Añadido después: el script no lo detectaba ([detalle](2026-12-22-rastros-ci.md)) | Contenido, nombres de archivo, identidades, credencial |
 | Prefetch (`C:\Windows\Prefetch\CRYPTON*.pf`) | Windows, en cada ejecución de un programa | Previsiblemente: ejecución, número de veces, ruta del programa y de los archivos que abre al arrancar | Contenido y credencial |
 | BAM, Amcache | Windows | Previsiblemente: ruta del programa y fecha de la última ejecución | Contenido y credencial |
 | Registro de dispositivos USB | Windows, al conectar una memoria | Que se conectó un dispositivo concreto | Lo que contiene |
@@ -65,7 +66,7 @@ de la sesión.
 * En un equipo que no es de confianza, si importa no dejar constancia de **dónde** se usó
   CRYPTON, usar la **CLI**: no pasa por la GPU y no deja entrada en la caché de sombreadores.
 * Borrar `%LOCALAPPDATA%\D3DSCache` elimina esa entrada (Windows la regenera; solo afecta al
-  rendimiento del primer arranque de otros programas). No borra Prefetch, BAM ni Amcache.
+  rendimiento del primer arranque de otros programas). No borra MuiCache, Prefetch, BAM ni Amcache.
 * Asumir siempre que el anfitrión registra la ejecución: CRYPTON protege los datos, no oculta
   su uso (memoria técnica, «Limitaciones del anfitrión»).
 
