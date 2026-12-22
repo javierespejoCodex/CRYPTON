@@ -31,7 +31,7 @@ manifiesto, CRYPTON.
 La reputación de SmartScreen se gana con descargas firmadas por el mismo editor a lo largo del
 tiempo: un certificado nuevo puede seguir mostrando avisos al principio.
 
-## Decisión pendiente del autor
+## Decisión del autor (2026-12-22)
 
-Si merece la pena el coste para un proyecto personal. Mientras tanto, el medio portable sigue
+**No se compra un certificado por ahora:** es un proyecto personal. Se puede retomar cuando se quiera. Mientras tanto, el medio portable sigue
 protegido por su propio manifiesto firmado.

@@ -27,14 +27,14 @@ decisión o revisión) · **No iniciado**.
 |---|---|---|
 | 0 | Investigación | **Cumplida.** ADR iniciales, especificaciones y modelo de amenazas |
 | 1 | CRYPTON Software | **Implementada; cierre formal pendiente.** Cumple los 7 criterios de aceptación mínimos (§ 3). Para cerrarla, la memoria pide además ADR aceptados para D-01, D-04 y D-08: D-08 está cerrada (ADR-0011); D-01 también (ADR-0004); **D-04** está implementada como candidata (ADR-0016) y espera la revisión externa |
-| 2 | CRYPTON USB Portable | **Implementada y probada; puerta G2 → 3 sin cruzar:** revisión independiente solicitada; D-03 cerrada (ADR-0015) ([etapa-2.md](etapa-2.md)) |
+| 2 | CRYPTON USB Portable | **Implementada y probada.** Puerta G2 → 3 cruzada sin revisión independiente, por decisión del autor; D-03 cerrada (ADR-0015); falta preparar el almacén para el token ([etapa-2.md](etapa-2.md)) |
 | 3 | CRYPTON Communications | **No iniciada** |
 | 4 | CRYPTON Guardian | **Adelantada en parte:** diagnóstico determinista, recomendaciones por reglas, reparación firmada. Falta lo propio de la etapa: asistente de IA aislado, monitor y políticas |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
 
 **Dónde estamos:** al final de la etapa 2. El software de las etapas 1 y 2 está hecho y es la
-versión entregable 1.0.0. Antes de empezar la etapa 3 hay que cerrar formalmente la etapa 1 y
-cruzar la puerta G2 → 3.
+versión entregable 1.0.0. Antes de empezar la etapa 3 queda
+preparar el almacén para el token. La revisión externa se hará tras la etapa 4 (§ 4).
 
 ## 3. Criterios de aceptación mínimos del prototipo software (cap. 15)
 
@@ -55,11 +55,12 @@ cruzar la puerta G2 → 3.
 | Decisión | Decisión del autor | ¿Cerrada? | Dónde |
 |---|---|---|---|
 | D-01 | Aceptar RustCrypto y dalek con los riesgos del inventario | Sí | ADR-0004 |
-| D-04 | Aceptar las recomendaciones de CRP 1.0 (extensiones, destinatarios anónimos, firma); implementado | No del todo: falta la revisión externa del formato | ADR-0016 |
-| D-09 | 64 MiB / 3 como candidato principal; 19 MiB / 2 como mínimo provisional | No, faltan mediciones | ADR-0005 |
-| D-10 | Mínimo de 4 KiB en el formato; 64 KiB / 16 KiB como valores provisionales | No: falta medir en un equipo modesto real | ADR-0003, 0016 |
-| G2 → 3 | Solicitar revisión independiente de identidad y autenticación | No cruzar aún | [Solicitud](../revision/identidad-autenticacion.md) |
-| D-03 | Mantener A y posponer B, con límite: antes de congelar el almacén, decidir si el token solo desbloquea la KEK o descifra en su interior | El alcance, sí; el papel del token, no: dentro de la etapa 2 | ADR-0015 |
+| D-04 | Aceptar las recomendaciones de CRP 1.0 (extensiones, destinatarios anónimos, firma); implementado | No del todo: la revisión externa se hará al terminar las etapas sin hardware | ADR-0016 |
+| D-09 | 64 MiB / 3 como candidato principal; 19 MiB / 2 como mínimo provisional. La medición en un equipo modesto se deja para mucho más adelante | No, aplazada: siguen los valores provisionales | ADR-0005 |
+| D-10 | Mínimo de 4 KiB en el formato; bloque de 64 KiB / 16 KiB, con la escritura agrupada en 4 MiB / 256 KiB | Sí, sin medir en un equipo modesto | ADR-0003, 0016 |
+| G2 → 3 | Entregar todo a un revisor externo al terminar las etapas que no dependen del hardware (3 y 4). Se cruza la puerta **sin** la revisión que pide la memoria | Cruzada con ese riesgo aceptado | [Solicitud](../revision/identidad-autenticacion.md) |
+| D-03 | Mantener A hasta las etapas de hardware; el token **descifrará en su interior** (la clave privada no sale) | Sí. Falta preparar el almacén antes de congelarlo | ADR-0015 |
+| Firma de código | No comprar un certificado por ahora: es un proyecto personal | Sí, de momento | [firma-de-codigo.md](../revision/firma-de-codigo.md) |
 | D-02 | Suite híbrida experimental con X-Wing antes de congelar CRP 1.0; sin mezclar destinatarios; ML-DSA más adelante | Implementada, con huella nueva (opción B); falta la revisión externa | ADR-0017 |
 | D-05 | Se cierra al preparar la etapa 3. De partida, HPKE con firma del remitente entre dos identidades; MLS para grupos (exige un orden común de los cambios, difícil sin conexión); si se requiere secreto adelantado, evaluar un diseño como el de Signal | No, por decisión | Esta tabla |
 | D-11 | Listas de revocación: aviso a partir de 7 días, bloqueo de cifrar a terceros a partir de 30; configurable; secuencia contra listas anteriores | Sí, implementada; los plazos se revisarán con el uso | ADR-0013 |
@@ -69,13 +70,20 @@ Lo que queda para cerrar las etapas 1 y 2:
 1. ~~Validar el inventario de bibliotecas~~ **Hecho** ([inventario-bibliotecas.md](../revision/inventario-bibliotecas.md),
    2026-12-22): ADR-0004 aceptada con los riesgos declarados; D-01 cerrada.
 2. ~~Decidir e implementar CRP 1.0~~ **Hecho** (2026-12-22, ADR-0016). Para cerrar D-04 falta la
-   **revisión del formato por otra persona** ([especificación](../specs/crp-v1.0.md), § 9).
-3. **Medición en un equipo modesto real** (cierra D-09 y D-10;
-   Linux y ARM64 ya medidos).
-4. **Resultado de la revisión independiente** (cruza G2 → 3).
+   **revisión del formato por otra persona** ([especificación](../specs/crp-v1.0.md), § 9), aplazada al final
+   de la etapa 4. Hasta entonces CRP 1.0 es candidato.
+3. **Medición en un equipo modesto real** (cierra D-09): aplazada por el autor.
+4. **Revisión independiente**: aplazada al final de la etapa 4, ver el recuadro de abajo.
    * ~~Suite híbrida X-Wing~~ **Hecha** (D-02, [ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)): se
      revisa junto con el formato y las identidades.
-   * **Papel del token** (D-03, ADR-0015): decidirlo antes de congelar el formato del almacén.
+   * ~~Papel del token~~ **Decidido** (D-03, ADR-0015): descifra en su interior.
+   * **Preparar el almacén** para identidades sin clave privada local, antes de congelarlo.
+
+> **Riesgo aceptado (2026-12-22).** La memoria pide revisar la identidad y la autenticación antes de la
+> etapa 3. El autor prefiere una sola revisión con todo el software terminado. Consecuencia: si el
+> revisor encuentra un fallo de diseño en las identidades o en CRP 1.0, habrá que corregirlo también
+> en lo construido encima (comunicaciones y Guardian). Hasta la revisión, CRYPTON no se
+> presenta como revisado, y la suite post-cuántica sigue siendo experimental.
 
 Trabajo técnico en curso:
 

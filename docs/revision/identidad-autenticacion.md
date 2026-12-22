@@ -1,5 +1,8 @@
 # Solicitud de revisión independiente: identidad y autenticación
 
+> **Aplazada (2026-12-22).** Se entregará al revisor al terminar las etapas 3 y 4, junto con el formato CRP 1.0 y la
+> suite post-cuántica. Antes hay que actualizar este documento.
+
 Fecha de la solicitud: 2026-12-22. Versión revisada: rama `main`, con las identidades v1 (posterior a CRYPTON 1.0.0).
 
 La puerta G2 → 3 del plan maestro (memoria técnica, cap. 14) exige que la identidad y la

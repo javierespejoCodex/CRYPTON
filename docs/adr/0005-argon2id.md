@@ -31,3 +31,5 @@ Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/20
 
 Más configuraciones medidas en el equipo de referencia (2026-12-22, [informe](../measurements/2026-12-22-usb.md)):
 128 MiB / 3 con un hilo, 310 ms. No cambia la decisión: sigue faltando un equipo modesto.
+
+Decisión del autor (2026-12-22): la medición en un equipo modesto se **aplaza**. Los valores provisionales siguen en uso.

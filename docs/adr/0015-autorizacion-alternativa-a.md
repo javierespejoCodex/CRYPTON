@@ -33,10 +33,27 @@ almacén, y **dentro de la etapa 2**, se decidirá qué hará el token:
 | **Solo desbloquear la KEK** | El almacén apenas cambia (`factor`). Las claves privadas pasan por la memoria del equipo al usarse |
 | **Descifrar en su interior** | La clave privada no sale del token. El almacén debe admitir identidades sin clave privada local, y el token, X25519 y X-Wing (ADR-0017) |
 
+**Papel del token: descifrar en su interior** (decisión del autor, 2026-12-22). Se prioriza la seguridad
+aunque suponga más trabajo: con el token, la clave privada no pasa por la memoria del equipo. Con ella
+decidida, D-03 queda **cerrada**. El token físico se incorpora en las etapas de hardware (5–7); hasta entonces
+sigue la alternativa A.
+
+Lo que obliga a preparar **antes de congelar el almacén**:
+* identidades sin clave privada local, con una referencia al token que la guarda;
+* que el núcleo pida la operación (acordar la clave o firmar) en lugar de recibir la clave privada;
+* pruebas con un token simulado por software, que **no** aporta la protección del real.
+
+Queda por definir: qué token admite X25519 y X-Wing (si ninguno admite X-Wing, las identidades del token
+no podrían recibir contenedores post-cuánticos), si también firma, y cómo se recupera el acceso si
+se pierde, porque una clave que no sale del token no entra en la copia de seguridad.
+
+Límite: el token protege la clave, no el contenido. Un equipo comprometido sigue viendo el archivo
+descifrado y puede pedir operaciones mientras el token esté conectado y desbloqueado.
+
 ## Consecuencias
 * El medio portable se usa con credencial y, opcionalmente, archivo de clave fuera del medio.
-* El formato de cuenta ya es extensible (campo `factor`, ADR-0014): añadir B no exigirá cambiar
-  el formato del almacén.
+* El formato de cuenta ya es extensible (campo `factor`, ADR-0014): añadir un factor no exigirá
+  cambiarlo. Las identidades sin clave privada local sí lo cambian (ver «Papel del token»).
 * D-03 deja de bloquear la puerta G2 → 3.
 * Trabajo derivado: definir los requisitos del token (protocolo, interoperabilidad Windows/Linux,
   coste, recuperación si se pierde) antes de reabrir la evaluación de B, a más tardar en la

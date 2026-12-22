@@ -1,5 +1,5 @@
 # ADR-0003: Suite AEAD por defecto, construcción por bloques y reglas de nonce
-Estado: propuesta (provisional hasta revisión; D-10)
+Estado: propuesta (hasta la revisión externa); D-10 cerrada
 Fecha: 2026-12-21
 
 ## Contexto
@@ -47,3 +47,7 @@ Mediciones de Linux x86-64 y ARM64 (2026-12-22, [comparativa](../measurements/20
 Medición con una memoria USB lenta (2026-12-22, [informe](../measurements/2026-12-22-usb.md)): lo que limita es
 el tamaño de cada escritura, no el del bloque. Se separan: el bloque sigue en 64 / 16 KiB y la
 escritura se agrupa en 4 MiB / 256 KiB. D-10 sigue abierta a falta de un equipo modesto.
+
+Decisión del autor (2026-12-22): **se mantienen 64 KiB y 16 KiB**, con la escritura agrupada. D-10 queda
+**cerrada** sin medir en un equipo modesto; si esa medición llega y los contradice, se reabre. El tamaño va en
+cada contenedor, así que cambiarlo no afecta a los que ya existen.

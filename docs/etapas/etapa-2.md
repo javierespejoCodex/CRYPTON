@@ -23,15 +23,14 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 
 | Condición | Estado |
 |---|---|
-| Identidad y autenticación revisadas | **Revisión independiente solicitada** (2026-12-22, [solicitud](../revision/identidad-autenticacion.md)). Implementadas y documentadas (ADR-0007, 0011, 0013, 0014 y 0015); la revisión no la puede hacer quien las escribió |
+| Identidad y autenticación revisadas | **Sin cumplir, aplazada por el autor** al final de la etapa 4 (2026-12-22; solicitud ya preparada: [documento](../revision/identidad-autenticacion.md)). Implementadas y documentadas (ADR-0007, 0011, 0013, 0014 y 0015); la revisión no la puede hacer quien las escribió |
 | Interoperabilidad del formato probada | **Cumplida entre plataformas.** Los vectores CRP 0.1 y 0.2 fijos pasan en Windows x86-64, Linux x86-64 y Linux ARM64 (CI, commit `8580484`); Windows ARM64 compila. CRP 1.0 añade su propio vector fijo (ADR-0016) y es candidato hasta su revisión |
 | Límites del anfitrión documentados | **Cumplida.** Modelo de amenazas, § «Límites del anfitrión» y guía § 11 |
 
 Decisiones del autor (2026-12-22):
 * **D-03: cerrada** como decisión de alcance provisional: se mantiene A y se pospone B hasta
-  definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)). Queda un
-  punto que se cierra **dentro de esta etapa**, antes de congelar el almacén: si el token solo
-  desbloquea la KEK o también descifra en su interior.
+  definir los requisitos del token ([ADR-0015](../adr/0015-autorizacion-alternativa-a.md)). El
+  token **descifrará en su interior**. Queda preparar el almacén antes de congelarlo.
 * **D-02: adelantada:** suite híbrida experimental con X-Wing antes de congelar CRP 1.0
   ([ADR-0017](../adr/0017-suite-hibrida-post-cuantica.md)); implementada, con
   identidades v1 y huella nueva. Falta su revisión externa.
@@ -40,10 +39,11 @@ Decisiones del autor (2026-12-22):
   (ADR-0004).
 * **D-04: decidida e implementada** como CRP 1.0 candidato (ADR-0016); se cierra con la revisión
   externa del formato.
-* **D-09 y D-10: abiertas:** valores provisionales de Argon2id y de tamaño de bloque; falta
-  medir en un equipo modesto real. El mínimo de bloque ya está fijado en 4 KiB (ADR-0005, ADR-0003).
+* **D-10: cerrada:** bloque de 64 / 16 KiB, mínimo de 4 KiB y escritura agrupada (ADR-0003).
+* **D-09: aplazada:** siguen los valores provisionales de Argon2id hasta medir en un equipo modesto real
+  (ADR-0005).
 
 **Conclusión.** La etapa 2 está implementada y probada en Windows x86-64, Linux x86-64 y Linux
-ARM64. **La puerta G2 → 3 no se cruza todavía**, por decisión del autor: falta la revisión
-independiente de identidad y autenticación (ya solicitada). D-03 ya no la bloquea. Hasta
-entonces, las etapas 3 y siguientes no empiezan.
+ARM64. **La puerta G2 → 3 se cruza sin la revisión independiente** de identidad y autenticación, por
+decisión del autor: se hará una sola revisión al terminar las etapas 3 y 4. El riesgo que supone está en el
+[estado general](estado-general.md), § 4. Antes de la etapa 3 falta preparar el almacén para el token.
