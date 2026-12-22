@@ -266,14 +266,14 @@ impl CryptonApp {
             ui.label(
                 tr("CRYPTON no guarda en el equipo ni tus archivos, ni sus nombres, ni tu credencial. El sistema sí registra que se ejecutó un programa."),
             );
-            if crypton_api::host::gpu_cache_dir().is_some() {
+            if cfg!(windows) {
                 ui.add_space(3.0);
                 theme::hint(
                     ui,
-                    tr("Windows guarda en la caché de la tarjeta gráfica (D3DSCache) la ruta de esta aplicación. Puedes borrar esas entradas; la de la sesión actual está en uso y se vuelve a crear: para borrarla del todo, cierra la aplicación y ejecuta «crypton host clean-gpu-cache»."),
+                    tr("Windows guarda la ruta de esta aplicación en la caché de la tarjeta gráfica (D3DSCache) y en el registro (MuiCache). Puedes borrar esas entradas; las de la sesión actual pueden estar en uso o volver a crearse: para borrarlas del todo, cierra la aplicación y ejecuta «crypton host clean-traces»."),
                 );
                 if ui
-                    .button(tr("Limpiar la caché de la GPU"))
+                    .button(tr("Limpiar rastros de CRYPTON"))
                     .on_hover_text(tr(
                         "Borra solo las entradas de CRYPTON; las de otros programas no se tocan.",
                     ))
@@ -283,9 +283,23 @@ impl CryptonApp {
                     let msg = match (r.found, r.in_use) {
                         (0, _) => tr("No hay entradas de CRYPTON en la caché de la GPU.").to_owned(),
                         (_, 0) => trf("Caché de la GPU: {} entradas de CRYPTON borradas.", &[&r.removed]),
-                        (_, n) => trf("Caché de la GPU: {} borradas; {} en uso por esta sesión (se borra con la aplicación cerrada: crypton host clean-gpu-cache).", &[&r.removed, &n]),
+                        (_, n) => trf("Caché de la GPU: {} borradas; {} en uso por esta sesión (se borra con la aplicación cerrada: crypton host clean-traces).", &[&r.removed, &n]),
                     };
-                    self.push(Level::Info, msg);
+                    let m = crypton_api::host::clean_mui_cache();
+                    let failed = m.unreadable || m.removed < m.found;
+                    let registry = if failed {
+                        tr("No se pudieron borrar todas las entradas del registro (MuiCache).")
+                            .to_owned()
+                    } else if m.found == 0 {
+                        tr("No hay entradas de CRYPTON en el registro (MuiCache).").to_owned()
+                    } else {
+                        trf(
+                            "Registro (MuiCache): {} entradas de CRYPTON borradas.",
+                            &[&m.removed],
+                        )
+                    };
+                    let level = if failed { Level::Warn } else { Level::Info };
+                    self.push(level, format!("{msg} {registry}"));
                 }
             }
             ui.add_space(3.0);

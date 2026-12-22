@@ -628,10 +628,22 @@ pub const TEXTS: &[(&str, &str)] = &[
         "CRYPTON does not store your files, their names or your credential on the computer. The system does record that a program was run.",
     ),
     (
-        "Windows guarda en la caché de la tarjeta gráfica (D3DSCache) la ruta de esta aplicación. Puedes borrar esas entradas; la de la sesión actual está en uso y se vuelve a crear: para borrarla del todo, cierra la aplicación y ejecuta «crypton host clean-gpu-cache».",
-        "Windows stores this application's path in the graphics card cache (D3DSCache). You can delete those entries; the one for the current session is in use and is created again: to delete it completely, close the application and run “crypton host clean-gpu-cache”.",
+        "Windows guarda la ruta de esta aplicación en la caché de la tarjeta gráfica (D3DSCache) y en el registro (MuiCache). Puedes borrar esas entradas; las de la sesión actual pueden estar en uso o volver a crearse: para borrarlas del todo, cierra la aplicación y ejecuta «crypton host clean-traces».",
+        "Windows stores this application's path in the graphics card cache (D3DSCache) and in the registry (MuiCache). You can delete those entries; the ones for the current session may be in use or be created again: to delete them completely, close the application and run “crypton host clean-traces”.",
     ),
-    ("Limpiar la caché de la GPU", "Clear the GPU cache"),
+    ("Limpiar rastros de CRYPTON", "Clear CRYPTON traces"),
+    (
+        "No se pudieron borrar todas las entradas del registro (MuiCache).",
+        "Not all registry entries (MuiCache) could be deleted.",
+    ),
+    (
+        "No hay entradas de CRYPTON en el registro (MuiCache).",
+        "There are no CRYPTON entries in the registry (MuiCache).",
+    ),
+    (
+        "Registro (MuiCache): {} entradas de CRYPTON borradas.",
+        "Registry (MuiCache): {} CRYPTON entries deleted.",
+    ),
     (
         "Borra solo las entradas de CRYPTON; las de otros programas no se tocan.",
         "Deletes only CRYPTON's entries; those of other programs are not touched.",
@@ -641,8 +653,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "GPU cache: {} CRYPTON entries deleted.",
     ),
     (
-        "Caché de la GPU: {} borradas; {} en uso por esta sesión (se borra con la aplicación cerrada: crypton host clean-gpu-cache).",
-        "GPU cache: {} deleted; {} in use by this session (it is deleted with the application closed: crypton host clean-gpu-cache).",
+        "Caché de la GPU: {} borradas; {} en uso por esta sesión (se borra con la aplicación cerrada: crypton host clean-traces).",
+        "GPU cache: {} deleted; {} in use by this session (it is deleted with the application closed: crypton host clean-traces).",
     ),
     (
         "No hay entradas de CRYPTON en la caché de la GPU.",

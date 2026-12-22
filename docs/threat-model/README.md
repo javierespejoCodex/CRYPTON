@@ -93,7 +93,7 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Archivos de datos y configuración | Desde un medio, todo va a `keystore/` del medio. Una prueba comprueba que no se escribe nada en `APPDATA`, `LOCALAPPDATA`, `HOME`, `XDG_*` ni en el temporal del sistema | Que otro software (antivirus, sincronización) no copie el medio |
 | Archivos temporales | Junto al destino, con permisos restrictivos; se borran al fallar | Recuperación forense en medios con *wear-leveling* |
 | Memoria y volcados | `Secret` con borrado al soltarse; credencial solo durante la sesión | Paginación, hibernación y volcados del sistema |
-| Historial y cachés | El registro propio no guarda rutas ni contenido. Medido: ni contenido, ni nombres de archivo, ni credencial fuera del medio ([medición](../measurements/2026-12-22-rastros-windows.md)) | Que el sistema registre la ejecución: caché de sombreadores de Direct3D y MuiCache (ruta del medio, solo con la aplicación de escritorio), Prefetch, BAM y Amcache |
+| Historial y cachés | El registro propio no guarda rutas ni contenido. Medido: ni contenido, ni nombres de archivo, ni credencial fuera del medio ([medición](../measurements/2026-12-22-rastros-windows.md)) | Que el sistema registre la ejecución: caché de sombreadores de Direct3D y MuiCache (ruta del medio, solo con la aplicación de escritorio), Prefetch, BAM y Amcache. `crypton host clean-traces` borra las dos primeras, no el resto |
 | Entrada y pantalla | Credencial oculta; aviso en la documentación | *Keyloggers* y capturas de pantalla |
 | Registro de dispositivos | — | El sistema registra la conexión del USB |
 

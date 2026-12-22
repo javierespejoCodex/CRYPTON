@@ -254,10 +254,11 @@ enum KeyFileCmd {
 
 #[derive(Subcommand, Debug)]
 enum HostCmd {
-    /// Borra las entradas de la caché de sombreadores de Windows (D3DSCache)
-    /// que revelan que se usó la aplicación de escritorio y desde dónde.
+    /// Borra lo que Windows guarda de la aplicación de escritorio y revela
+    /// desde dónde se usó: caché de sombreadores (D3DSCache) y MuiCache.
     /// Ejecútalo con la aplicación de escritorio cerrada.
-    CleanGpuCache,
+    #[command(alias = "clean-gpu-cache")]
+    CleanTraces,
 }
 
 #[derive(Subcommand, Debug)]
@@ -893,7 +894,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             print_identities(&c.identities());
         }
 
-        Cmd::Host(HostCmd::CleanGpuCache) => {
+        Cmd::Host(HostCmd::CleanTraces) => {
             let r = crypton_api::host::clean_gpu_cache();
             if !r.supported {
                 println!(
@@ -910,6 +911,21 @@ fn run(cli: Cli) -> Result<(), Error> {
                     println!(
                         "{} en uso: cierra la aplicación de escritorio y vuelve a ejecutar esta orden.",
                         r.in_use
+                    );
+                }
+            }
+            if cfg!(windows) {
+                let m = crypton_api::host::clean_mui_cache();
+                if m.unreadable {
+                    println!(
+                        "No se pudo acceder a MuiCache (registro de Windows): no se ha limpiado."
+                    );
+                } else if m.found == 0 {
+                    println!("No hay entradas de CRYPTON en MuiCache (registro de Windows).");
+                } else {
+                    println!(
+                        "Entradas de CRYPTON en MuiCache (registro de Windows): {} encontradas, {} borradas.",
+                        m.found, m.removed
                     );
                 }
             }

@@ -38,8 +38,9 @@
   `Error::Cancelled`).
 - **Cifrar varios archivos o una carpeta** en la aplicación de escritorio: un contenedor por
   archivo, junto al original.
-- **Limpiar rastros de la GPU**: `crypton host clean-gpu-cache` y Guardian → *Rastros en este
-  equipo*; borra solo las entradas de D3DSCache que nombran la aplicación de escritorio.
+- **Limpiar rastros en Windows**: `crypton host clean-traces` y Guardian → *Rastros en este
+  equipo*; borra solo las entradas de la aplicación de escritorio de CRYPTON en D3DSCache (caché
+  de la GPU) y MuiCache (registro), que guardan la ruta del medio.
 - **Instalador de Windows** (Inno Setup, por usuario, sin administrador); el CI lo crea, lo
   instala, lo prueba y lo desinstala. Firma Authenticode preparada (`scripts/sign-windows.ps1`),
   pendiente de certificado.

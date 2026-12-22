@@ -85,6 +85,20 @@ jobs:
           Get-Content rastros.md | Add-Content $env:GITHUB_STEP_SUMMARY
           $msg = ((Get-Content rastros.md) -join "`n").Replace('%','%25').Replace("`r",'').Replace("`n",'%0A')
           Write-Output "::notice title=rastros ${{ matrix.os }}::$msg"
+      # Tras usar la aplicación de escritorio, la limpieza no deja MuiCache con CRYPTON.
+      - name: Limpiar rastros (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache'
+          function Get-Ours { if (Test-Path $key) { @((Get-Item $key).Property | Where-Object { $_ -match 'crypton-desktop\.exe' }) } }
+          $before = @(Get-Ours).Count
+          $out = & "${{ runner.temp }}/CRYPTON/bin/windows-x86_64/crypton.exe" host clean-traces
+          if ($LASTEXITCODE -ne 0) { throw 'host clean-traces falló' }
+          $after = @(Get-Ours).Count
+          $out
+          Write-Output "::notice title=limpieza ${{ matrix.os }}::MuiCache antes: $before, después: $after. $($out -join ' ')"
+          if ($after -ne 0) { throw 'quedan entradas de CRYPTON en MuiCache' }
       # R13: rastros en el anfitrión Linux desde el medio recién armado (informativo).
       - name: Rastros en el anfitrión (Linux)
         if: runner.os == 'Linux'

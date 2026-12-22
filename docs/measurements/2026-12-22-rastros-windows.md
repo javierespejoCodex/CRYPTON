@@ -65,8 +65,9 @@ de la sesión.
 
 * En un equipo que no es de confianza, si importa no dejar constancia de **dónde** se usó
   CRYPTON, usar la **CLI**: no pasa por la GPU y no deja entrada en la caché de sombreadores.
-* Borrar `%LOCALAPPDATA%\D3DSCache` elimina esa entrada (Windows la regenera; solo afecta al
-  rendimiento del primer arranque de otros programas). No borra MuiCache, Prefetch, BAM ni Amcache.
+* `crypton host clean-traces`, con la aplicación cerrada, borra las entradas de CRYPTON en D3DSCache y
+  MuiCache. Borrar a mano `%LOCALAPPDATA%\D3DSCache` elimina esa entrada (Windows la regenera; solo afecta al
+  rendimiento del primer arranque de otros programas). No borra Prefetch, BAM ni Amcache.
 * Asumir siempre que el anfitrión registra la ejecución: CRYPTON protege los datos, no oculta
   su uso (memoria técnica, «Limitaciones del anfitrión»).
 

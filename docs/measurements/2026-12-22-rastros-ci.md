@@ -31,6 +31,7 @@ verificación del medio, y 8 s de la aplicación de escritorio.
   escritorio. Aparece en las ejecuciones de los commits `01ed3ba` y `3893f89`, y se comprobó
   leyendo el registro de un Windows 11 real. En ese equipo el script daba 0 porque solo comparaba
   claves, y la clave ya nombraba CRYPTON de antes; ya compara también los valores.
+  `crypton host clean-traces` borra las entradas de D3DSCache y MuiCache; BAM no se puede borrar.
 * **Prefetch: 0 entradas** en Windows Server 2025, medido como administrador en la ejecución
   [51073397254](https://github.com/javierespejoCodex/crypton/actions/runs/51073397254). El primer
   informe decía «hace falta administrador» por un error del script, ya corregido. No se ha

@@ -252,7 +252,7 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   nombre). La clave privada nunca se muestra.
 * **Guardian**: estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
   fijas, no IA), alertas de la sesión, recuperación controlada (reparar el software del medio,
-  aplicar listas de revocación) y **rastros en este equipo** (limpiar la caché de la GPU).
+  aplicar listas de revocación) y **rastros en este equipo** (limpiar la caché de la GPU y MuiCache).
 * **Configuración**: tamaño del texto, credencial, archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
@@ -352,11 +352,10 @@ Para retirar versiones vulnerables, sube `--min-version`.
 
 CRYPTON no escribe nada fuera del medio, pero no controla lo que hace el sistema operativo:
 * el registro de programas ejecutados (Prefetch y otros) y, con la aplicación de escritorio, la
-  caché de la tarjeta gráfica (D3DSCache), que guarda la ruta del medio. Esta última se puede
-  borrar: cierra la aplicación y ejecuta `crypton host clean-gpu-cache` (o, con la aplicación
-  abierta, *Guardian → Limpiar la caché de la GPU*, que borra las de sesiones anteriores);
-* MuiCache, una clave del registro donde Windows guarda la ruta de la aplicación de escritorio al
-  abrirla. CRYPTON **no** la borra: aunque limpies la caché de la GPU, la ruta del medio queda ahí;
+  caché de la tarjeta gráfica (D3DSCache), que guarda la ruta del medio. También la guarda
+  MuiCache, una clave del registro. Estas dos se pueden borrar: cierra la aplicación y ejecuta
+  `crypton host clean-traces` (o, con la aplicación abierta, *Guardian → Limpiar rastros de
+  CRYPTON*, que puede dejar los de la sesión en curso). Prefetch, BAM y Amcache **no** se borran;
 * el archivo de paginación y los volcados de memoria;
 * las cachés del explorador de archivos y la lista de archivos recientes;
 * el registro de dispositivos USB;

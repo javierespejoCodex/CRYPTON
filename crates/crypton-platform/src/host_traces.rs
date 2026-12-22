@@ -6,6 +6,10 @@
 //! dónde (medición del 2026-12-22). No contiene datos del usuario. Este módulo
 //! localiza esas entradas y las borra. Las demás entradas (de otros programas)
 //! no se tocan.
+//!
+//! El Explorador guarda además la ruta completa del ejecutable en la clave
+//! `MuiCache` del registro del usuario, al abrir la aplicación de escritorio.
+//! También se borran esos valores, y solo esos.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,6 +90,74 @@ fn dir_mentions_crypton(dir: &Path) -> bool {
     })
 }
 
+/// Clave `MuiCache` del Explorador, dentro de `HKEY_CURRENT_USER`.
+#[cfg(windows)]
+const MUI_CACHE: &str =
+    r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
+
+/// Resultado de limpiar `MuiCache`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MuiCacheClean {
+    /// Valores de la aplicación de escritorio de CRYPTON.
+    pub found: usize,
+    /// Valores borrados.
+    pub removed: usize,
+    /// La clave existe, pero no se pudo leer o modificar.
+    pub unreadable: bool,
+}
+
+/// Borra de `MuiCache` los valores de la aplicación de escritorio de CRYPTON.
+/// Fuera de Windows no hace nada.
+pub fn clean_mui_cache() -> MuiCacheClean {
+    #[cfg(windows)]
+    return clean_mui_cache_in(MUI_CACHE);
+    #[cfg(not(windows))]
+    MuiCacheClean::default()
+}
+
+#[cfg(windows)]
+fn clean_mui_cache_in(path: &str) -> MuiCacheClean {
+    // HRESULT de ERROR_FILE_NOT_FOUND: la clave no existe, no hay rastro.
+    const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
+    let failed = MuiCacheClean {
+        unreadable: true,
+        ..MuiCacheClean::default()
+    };
+    let key = match windows_registry::CURRENT_USER
+        .options()
+        .read()
+        .write()
+        .open(path)
+    {
+        Ok(k) => k,
+        Err(e) if e.code().0 == NOT_FOUND => return MuiCacheClean::default(),
+        Err(_) => return failed,
+    };
+    // Se reúnen antes de borrar: borrar mientras se enumera salta valores.
+    let ours: Vec<String> = match key.values() {
+        Ok(v) => v.map(|(n, _)| n).filter(|n| is_desktop_value(n)).collect(),
+        Err(_) => return failed,
+    };
+    MuiCacheClean {
+        found: ours.len(),
+        removed: ours.iter().filter(|n| key.remove_value(n).is_ok()).count(),
+        unreadable: false,
+    }
+}
+
+/// `true` si el valor de `MuiCache` (`<ruta del programa>.<dato>`) es de la
+/// aplicación de escritorio. Solo cuenta el nombre del programa, no las
+/// carpetas de la ruta: otro programa guardado en una carpeta con ese nombre
+/// no es nuestro.
+#[cfg(any(windows, test))]
+fn is_desktop_value(name: &str) -> bool {
+    let file = name.rsplit('\\').next().unwrap_or(name).to_lowercase();
+    ["crypton-desktop", "crypton_desktop"]
+        .iter()
+        .any(|p| file.starts_with(p))
+        && file.contains(".exe")
+}
+
 /// Busca el nombre del ejecutable de escritorio (`crypton-desktop` o
 /// `crypton_desktop`), sin distinguir mayúsculas, en UTF-8 o UTF-16LE.
 pub fn mentions_crypton(bytes: &[u8]) -> bool {
@@ -129,6 +201,64 @@ mod tests {
         assert!(!mentions_crypton(
             b"C:\\Program Files\\Editor\\editor.exe crypton"
         ));
+    }
+
+    #[test]
+    fn recognises_only_desktop_values() {
+        for ours in [
+            r"E:\CRYPTON\bin\windows-x86_64\crypton-desktop.exe.FriendlyAppName",
+            r"E:\CRYPTON\bin\windows-x86_64\CRYPTON-Desktop.EXE.ApplicationCompany",
+            r"C:\ñandú\deps\crypton_desktop-1a2b.exe.FriendlyAppName",
+        ] {
+            assert!(is_desktop_value(ours), "{ours}");
+        }
+        for other in [
+            r"C:\crypton-desktop.exe\editor.exe.FriendlyAppName",
+            r"C:\apps\otro-crypton-desktop.exe.FriendlyAppName",
+            r"C:\apps\crypton-desktop.txt",
+            "LangID",
+            "",
+        ] {
+            assert!(!is_desktop_value(other), "{other}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mui_cache_removes_only_desktop_values() {
+        // Clave propia de la prueba; la MuiCache real no se toca.
+        let path = format!(r"Software\crypton-prueba-{}", std::process::id());
+        let root = windows_registry::CURRENT_USER;
+        let key = root.create(&path).unwrap();
+        for v in ["FriendlyAppName", "ApplicationCompany"] {
+            key.set_string(format!(r"E:\M\crypton-desktop.exe.{v}"), "x")
+                .unwrap();
+        }
+        key.set_string(r"C:\crypton-desktop.exe\editor.exe.FriendlyAppName", "x")
+            .unwrap();
+        key.set_bytes("LangID", windows_registry::Type::Bytes, &[9, 4])
+            .unwrap();
+
+        let first = clean_mui_cache_in(&path);
+        let again = clean_mui_cache_in(&path);
+        let mut left: Vec<String> = key.values().unwrap().map(|(n, _)| n).collect();
+        left.sort();
+        root.remove_tree(&path).unwrap();
+        let missing = clean_mui_cache_in(&path);
+
+        assert_eq!(
+            (first.found, first.removed, first.unreadable),
+            (2, 2, false)
+        );
+        assert_eq!(again, MuiCacheClean::default());
+        assert_eq!(
+            left,
+            [
+                r"C:\crypton-desktop.exe\editor.exe.FriendlyAppName",
+                "LangID"
+            ]
+        );
+        assert_eq!(missing, MuiCacheClean::default());
     }
 
     #[test]
