@@ -2697,6 +2697,89 @@ mod tests {
         assert!(b.import_revocation_list(&l3, 300).is_err());
     }
 
+    /// Una autoridad revocada deja de contar, y una lista con fecha anterior a
+    /// la aplicada no entra aunque su secuencia sea mayor.
+    #[test]
+    fn revoked_issuers_and_backdated_lists_are_rejected() {
+        let (_da, mut a, ua, auth, _db, mut b) = two_installations();
+        b.add_contact(doc_of(&a, &auth), 2).unwrap();
+        b.add_authority(&auth, 2).unwrap();
+        let l1 = a.issue_revocation_list(&ua, &auth, 500).unwrap();
+        b.import_revocation_list(&l1, 500).unwrap();
+
+        let keys = a.identity_keys(&ua, &auth).unwrap();
+        let signed = |at, seq| RevocationList::issue(keys.as_ref(), at, seq, vec![]).unwrap();
+        for (at, seq, why) in [
+            (499, 2, "fecha anterior"),
+            (501, 1, "misma secuencia con otra fecha"),
+            (600, 0, "secuencia anterior"),
+        ] {
+            let r = b.import_revocation_list(&signed(at, seq), 600);
+            assert!(matches!(r, Err(Error::InvalidDocument(_))), "{why}: {r:?}");
+        }
+
+        // Su propia revocación llega a B: ni una lista nueva y bien firmada vale.
+        let l2 = signed(600, 2);
+        b.revoke_contact(&auth, RevocationReason::Compromised, "admin", 550)
+            .unwrap();
+        let r = b.import_revocation_list(&l2, 600);
+        assert!(matches!(r, Err(Error::IdentityRevoked(_))), "{r:?}");
+
+        // Y quien la ha revocado en su almacén tampoco puede emitir con ella.
+        a.revoke_identity(&ua, &auth, RevocationReason::Compromised, 550)
+            .unwrap();
+        let r = a.issue_revocation_list(&ua, &auth, 600);
+        assert!(matches!(r, Err(Error::IdentityRevoked(_))), "{:?}", r.err());
+    }
+
+    /// Un almacén cambiado a mano no se abre: ni sin administrador, ni con
+    /// cuentas repetidas, ni con protecciones que no se entienden.
+    #[test]
+    fn tampered_keystores_are_not_opened() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        ks.add_account(Some(&u), "ana", Role::User, &cred("usuario-cred"), 2)
+            .unwrap();
+        let p = d.path().join(KEYSTORE_FILE);
+        let good: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+
+        type Change = fn(&mut serde_json::Value);
+        let changes: [(&str, Change); 7] = [
+            ("formato", |v| v["format"] = "otro".into()),
+            ("sin administrador", |v| {
+                v["accounts"][0]["role"] = "user".into();
+            }),
+            ("cuenta repetida", |v| {
+                v["accounts"][1]["name"] = "ADMIN".into()
+            }),
+            ("nombre no válido", |v| {
+                v["accounts"][1]["name"] = "a/b".into()
+            }),
+            ("derivación", |v| {
+                v["accounts"][1]["kdf"]["algorithm"] = "md5".into();
+            }),
+            ("segundo factor", |v| {
+                v["accounts"][1]["factor"] = "huella".into();
+            }),
+            ("operador con claves", |v| {
+                v["accounts"][1]["role"] = "operator".into();
+            }),
+        ];
+        for (what, change) in changes {
+            let mut v = good.clone();
+            change(&mut v);
+            assert_ne!(v, good, "{what}");
+            std::fs::write(&p, v.to_string()).unwrap();
+            let r = Keystore::open(d.path());
+            assert!(matches!(r, Err(Error::Corrupt(_))), "{what}: {:?}", r.err());
+        }
+        std::fs::write(&p, good.to_string()).unwrap();
+        Keystore::open(d.path()).unwrap();
+    }
+
     #[test]
     fn authority_must_be_known_active_and_kept() {
         let (_da, a, _ua, auth, _db, mut b) = two_installations();

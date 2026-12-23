@@ -267,7 +267,16 @@ fn acknowledgements_cannot_be_invented() {
 fn cards_are_personal_signed_and_expire() {
     let (a, b) = (Person::new("Ana"), Person::new("Blas"));
     let eva = Person::new("Eva");
+    assert_eq!(
+        Channel::new(a.fp(), a.fp()).unwrap_err(),
+        ProtocolError::WrongRecipient
+    );
     let mut ca = a.channel(&b);
+    assert_eq!(
+        ca.issue_card(&eva.keys, NOW).unwrap_err(),
+        ProtocolError::WrongSender,
+        "Eva no puede ofrecer claves en nombre de Ana"
+    );
     let card = ca.issue_card(&a.keys, NOW).unwrap();
     assert_eq!(Card::claimed_issuer(&card).unwrap(), a.fp());
 

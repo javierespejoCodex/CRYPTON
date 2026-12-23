@@ -122,6 +122,50 @@ fn group_lists_must_include_both_parties() {
     }
 }
 
+/// Lo que un contacto malicioso podría escribir en un cuerpo bien firmado.
+#[test]
+fn impossible_bodies_are_refused() {
+    type Change = fn(&mut Body);
+    let key = |b| reception_key(b).offer();
+    let changes: [(&str, Change); 8] = [
+        ("contador a cero", |b| b.counter = 0),
+        ("demasiados acuses", |b| {
+            b.acks = vec![[1; 32]; MAX_ACKS + 1]
+        }),
+        ("demasiadas claves", |b| {
+            b.new_keys = (0..=TARGET_KEYS as u8)
+                .map(|i| reception_key(i + 1).offer())
+                .collect();
+        }),
+        ("claves repetidas", |b| {
+            b.new_keys.push(b.new_keys[0].clone())
+        }),
+        ("acuse vacío", |b| {
+            b.acks.clear();
+            b.content = Content::Ack;
+        }),
+        ("cierre con claves", |b| b.content = Content::Close),
+        ("mensaje vacío", |b| b.content = Content::text("")),
+        ("demasiados adjuntos", |b| {
+            if let Content::Text { attachments, .. } = &mut b.content {
+                *attachments = (0..=MAX_ATTACHMENTS)
+                    .map(|i| Attachment::new(&format!("{i}"), vec![1]).unwrap())
+                    .collect();
+            }
+        }),
+    ];
+    for (what, change) in changes {
+        let mut b = body();
+        change(&mut b);
+        assert!(b.encode().is_err(), "{what}");
+    }
+    // En el límite, sí.
+    let mut b = body();
+    b.acks = vec![[1; 32]; MAX_ACKS];
+    b.new_keys = (0..TARGET_KEYS as u8).map(|i| key(i + 1)).collect();
+    assert!(b.encode().is_ok());
+}
+
 #[test]
 fn the_card_is_accepted() {
     let (a, b) = people();
