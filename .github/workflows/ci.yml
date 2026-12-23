@@ -37,7 +37,14 @@ jobs:
       - name: Dependencias de sistema de la interfaz (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-3-dev
-      - run: cargo test --workspace --locked
+      # Todas, aunque falle una. Los fallos se publican como anotación, que se lee sin sesión.
+      - name: Pruebas
+        shell: bash
+        run: |
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee pruebas.txt && exit 0
+          fallos=$(awk '/^failures:$/ {n = 1} /^test result:/ {n = 0} n || /^error/' pruebas.txt | head -c 12000)
+          echo "::error title=pruebas ${{ matrix.os }}::$(printf '%s' "$fallos" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
 
   build-windows-arm64:
     # Windows ARM64: compilación cruzada (ejecución cuando haya hardware).
