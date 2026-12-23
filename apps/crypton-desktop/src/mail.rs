@@ -256,7 +256,7 @@ pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome
 fn applied(done: NoticeApplied) -> Outcome {
     match done {
         NoticeApplied::Revoked(id) => Outcome::Message(trf(
-            "Revocación aplicada: «{}» ({}) → {}",
+            "Revocación aplicada: «{}» ({}) › {}",
             &[
                 &id.name,
                 &id.fingerprint.display_short(),

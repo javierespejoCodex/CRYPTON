@@ -617,7 +617,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         Job::ImportRevocation { path } => {
             let id = c.import_revocation(&std::fs::read_to_string(&path)?)?;
             Ok(Outcome::Message(trf(
-                "Revocación aplicada: «{}» ({}) → {}",
+                "Revocación aplicada: «{}» ({}) › {}",
                 &[
                     &id.name,
                     &id.fingerprint.display_short(),

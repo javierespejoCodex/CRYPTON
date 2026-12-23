@@ -350,6 +350,27 @@ mod tests {
         assert!(missing.is_empty(), "sin traducir:\n{}", missing.join("\n"));
     }
 
+    /// Un símbolo que la letra no tiene se vería como un cuadradito.
+    #[test]
+    fn every_text_can_be_drawn() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        let font = egui::FontId::proportional(13.0);
+        let missing: std::collections::BTreeSet<_> = en::TEXTS
+            .iter()
+            .flat_map(|(es, en)| [*es, *en])
+            // Del selector de archivos y de los errores del núcleo.
+            .chain(["⟲ ↗ ≤"])
+            .flat_map(|text| text.chars().map(move |c| (c, text)))
+            .filter(|(c, _)| !c.is_control())
+            .filter(|(c, _)| !ctx.fonts_mut(|f| f.has_glyph(&font, *c)))
+            .collect();
+        assert!(missing.is_empty(), "no se pueden dibujar: {missing:#?}");
+    }
+
     /// Guardian escribe sus textos fuera de la interfaz: aquí se comprueba que
     /// todos tienen traducción y que conserva los números.
     #[test]

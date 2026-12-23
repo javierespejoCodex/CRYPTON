@@ -476,6 +476,24 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
         a.enc.selected.extend(all);
         a.enc.step = enc_step::REVIEW;
     });
+    let (i, o) = (input.clone(), dir.path().join("resultado.crp"));
+    app = shot(out, "22-cifrar-resultado", width, app, |a, ctx| {
+        let recipients = a.identities.iter().map(|i| i.fingerprint).collect();
+        a.submit_from(
+            ctx,
+            Section::Encrypt,
+            Job::Encrypt {
+                credential: cred(),
+                input: i,
+                output: o,
+                recipients,
+                sign_as: None,
+                overwrite: false,
+                hide_recipient_count: false,
+                hybrid: false,
+            },
+        );
+    });
     let c = ct.clone();
     app = shot(out, "30-descifrar", width, app, |a, ctx| {
         a.section = Section::Decrypt;

@@ -695,7 +695,7 @@ impl CryptonApp {
                     ui,
                     tr("Tamaño"),
                     trf(
-                        "{} → {} ({} bloques)",
+                        "{} › {} ({} bloques)",
                         &[
                             &logic::human_bytes(r.plaintext_len),
                             &logic::human_bytes(r.container_len),

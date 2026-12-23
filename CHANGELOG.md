@@ -55,6 +55,8 @@
   minutos y **primeros pasos** guiados en Inicio.
 
 ### Corregido
+- Escritorio: al terminar de cifrar, al aplicar una revocación y en las identidades sustituidas salía un cuadradito en
+  lugar de una flecha. Una prueba comprueba ahora que todos los textos se pueden dibujar.
 - **La CLI y la aplicación ya no se pisan los cambios del almacén.** Antes de guardar se comprueba, con
   un turno exclusivo entre procesos, que nadie lo ha cambiado desde que se leyó; si es así no se
   escribe nada y se pide repetir. La aplicación recoge sola los cambios hechos con la CLI.

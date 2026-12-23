@@ -302,7 +302,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "File encrypted. The container was written in full.",
     ),
     ("Contenedor", "Container"),
-    ("{} → {} ({} bloques)", "{} → {} ({} blocks)"),
+    ("{} › {} ({} bloques)", "{} › {} ({} blocks)"),
     ("Firma", "Signature"),
     ("SHA-256 del contenedor", "Container SHA-256"),
     (
@@ -564,7 +564,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Huella completa: compárala por un canal de confianza antes de fiarte de un contacto",
         "Full fingerprint: compare it over a trusted channel before trusting a contact",
     ),
-    ("→ sustituida por {}", "→ replaced by {}"),
+    ("› sustituida por {}", "› replaced by {}"),
     ("✔ sucesora avalada de {}", "✔ endorsed successor of {}"),
     ("por la autoridad {}…", "by the authority {}…"),
     ("por el administrador «{}»", "by the administrator “{}”"),
@@ -1048,7 +1048,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Revocation certificate saved to {}. The identity is still active; keep the file away from this computer.",
     ),
     ("Identidad «{}» creada. Huella: {}", "Identity “{}” created. Fingerprint: {}"),
-    ("Revocación aplicada: «{}» ({}) → {}", "Revocation applied: “{}” ({}) → {}"),
+    ("Revocación aplicada: «{}» ({}) › {}", "Revocation applied: “{}” ({}) › {}"),
     ("Documento público guardado en {}", "Public document saved to {}"),
     (
         "Identidad revocada. Distribuye {} a tus contactos para que la apliquen.",

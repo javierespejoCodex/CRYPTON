@@ -204,7 +204,7 @@ impl CryptonApp {
                     }
                     if let Some(next) = id.successor {
                         ui.label(
-                            RichText::new(trf("→ sustituida por {}", &[&next.display_short()]))
+                            RichText::new(trf("› sustituida por {}", &[&next.display_short()]))
                                 .small()
                                 .color(theme::muted()),
                         );
