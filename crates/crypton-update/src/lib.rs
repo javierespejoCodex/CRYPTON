@@ -470,6 +470,23 @@ pub enum SignatureCheck {
     Invalid,
 }
 
+/// Lo mismo que `problems` y `warnings`, clasificado para decidir sin leer
+/// frases (ADR-0024). Las listas llevan rutas relativas del medio.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediumIssues {
+    pub manifest_unreadable: bool,
+    pub altered: Vec<String>,
+    pub missing: Vec<String>,
+    /// Archivos que no son de CRYPTON.
+    pub unexpected: Vec<String>,
+    /// Restos de una instalación anterior o interrumpida.
+    pub leftovers: Vec<String>,
+    /// Versión anterior a la mínima registrada en el medio.
+    pub version_blocked: bool,
+    /// El programa en ejecución no es el del manifiesto.
+    pub program_mismatch: bool,
+}
+
 /// Resultado de comprobar un medio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediumReport {
@@ -483,6 +500,7 @@ pub struct MediumReport {
     pub problems: Vec<String>,
     /// Anomalías que se avisan sin bloquear (ST-05).
     pub warnings: Vec<String>,
+    pub issues: MediumIssues,
 }
 
 impl MediumReport {
@@ -505,6 +523,10 @@ impl MediumReport {
             files_checked: 0,
             problems: vec![problem],
             warnings: vec![],
+            issues: MediumIssues {
+                manifest_unreadable: true,
+                ..Default::default()
+            },
         }
     }
 }
@@ -567,6 +589,7 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
     let signature = check_signature(root, &json, trusted);
     let mut problems = Vec::new();
     let mut warnings = Vec::new();
+    let mut issues = MediumIssues::default();
     match &signature {
         SignatureCheck::Invalid => problems.push(
             "la firma del manifiesto no es válida o no es de la clave de publicación de confianza"
@@ -581,6 +604,7 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
     let version = manifest.version()?;
     if let Some(f) = floor {
         if version < f {
+            issues.version_blocked = true;
             problems.push(format!(
                 "la versión {version} está bloqueada en este medio (mínima permitida {f})"
             ));
@@ -590,8 +614,14 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
         let p = to_path(root, &f.path);
         match file_sha256(&p) {
             Ok((h, size)) if h == f.sha256 && size == f.size => {}
-            Ok(_) => problems.push(format!("{} ha sido modificado", f.path)),
-            Err(_) => problems.push(format!("falta {}", f.path)),
+            Ok(_) => {
+                problems.push(format!("{} ha sido modificado", f.path));
+                issues.altered.push(f.path.clone());
+            }
+            Err(_) => {
+                problems.push(format!("falta {}", f.path));
+                issues.missing.push(f.path.clone());
+            }
         }
     }
 
@@ -602,8 +632,10 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
             warnings.push(format!(
                 "restos de una instalación anterior o interrumpida: {rel} (se borran al volver a ejecutar CRYPTON)"
             ));
+            issues.leftovers.push(rel);
         } else if !listed.contains(rel.as_str()) {
             warnings.push(format!("archivo inesperado: {rel}"));
+            issues.unexpected.push(rel);
         }
     }
     if let Ok(entries) = fs::read_dir(root.join(MANIFEST_DIR)) {
@@ -611,6 +643,7 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
             let n = e.file_name().to_string_lossy().into_owned();
             if n != "manifest.json" && n != "manifest.sig" {
                 warnings.push(format!("archivo inesperado: {MANIFEST_DIR}/{n}"));
+                issues.unexpected.push(format!("{MANIFEST_DIR}/{n}"));
             }
         }
     }
@@ -623,6 +656,7 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
         let n = e.file_name().to_string_lossy().into_owned();
         if !allowed.contains(n.as_str()) && !n.ends_with(NEW_SUFFIX) {
             warnings.push(format!("elemento inesperado en la raíz del medio: {n}"));
+            issues.unexpected.push(n);
         }
     }
 
@@ -634,6 +668,7 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
         files_checked: manifest.files.len(),
         problems,
         warnings,
+        issues,
     })
 }
 
@@ -673,10 +708,12 @@ pub fn startup_check_at(
         .map(|(_, m)| m.files.iter().any(|f| f.path == rel))
         .unwrap_or(false);
     if !listed {
+        r.issues.program_mismatch = true;
         r.problems
             .push("el programa en ejecución no figura en el manifiesto del medio".into());
     }
     if r.version.is_some_and(|v| v != running) {
+        r.issues.program_mismatch = true;
         r.problems.push(format!(
             "el programa en ejecución es la versión {running}, pero el manifiesto declara {}",
             r.version.map(|v| v.to_string()).unwrap_or_default()
@@ -692,18 +729,18 @@ pub fn startup_check_at(
 /// Comprueba el medio desde el que se ejecuta este programa con la clave
 /// de publicación incluida al compilar.
 pub fn startup_check() -> Result<Startup> {
+    startup_check_with(embedded_release_key().as_ref())
+}
+
+/// Igual que [`startup_check`], con una clave obtenida por otro canal.
+pub fn startup_check_with(trusted: Option<&[u8; 32]>) -> Result<Startup> {
     let Some(root) = crypton_platform::portable_root() else {
         return Ok(Startup::NotPortable);
     };
     let exe = std::env::current_exe()?;
     let exe = exe.canonicalize().unwrap_or(exe);
     let root = root.canonicalize().unwrap_or(root);
-    startup_check_at(
-        &root,
-        &exe,
-        Version::current(),
-        embedded_release_key().as_ref(),
-    )
+    startup_check_at(&root, &exe, Version::current(), trusted)
 }
 
 // ---- instalación, actualización y reparación (RF-10, SC-05) --------------
@@ -915,6 +952,22 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Renombra una carpeta recién copiada. En Windows falla mientras otro programa
+/// (el antivirus, el indexador) tenga abierto uno de sus archivos: se insiste
+/// durante unos segundos.
+fn rename_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Guarda el paquete firmado en `recovery/<versión>/` y borra los de otras
 /// versiones.
 fn save_recovery(src: &Path, manifest: &Manifest, json: &[u8], target: &Path) -> Result<()> {
@@ -938,7 +991,7 @@ fn save_recovery(src: &Path, manifest: &Manifest, json: &[u8], target: &Path) ->
     )?;
     write_marker(&tmp, &Marker::fresh())?;
     let _ = fs::remove_dir_all(target);
-    fs::rename(&tmp, target)?;
+    rename_dir(&tmp, target)?;
     for e in fs::read_dir(base)?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         if n.parse::<Version>().is_ok() && e.path() != target {
@@ -948,10 +1001,14 @@ fn save_recovery(src: &Path, manifest: &Manifest, json: &[u8], target: &Path) ->
     Ok(())
 }
 
+/// Versión instalada en el medio `root`, aunque esté dañado.
+pub fn installed(root: &Path) -> Option<Version> {
+    installed_version(root, &read_marker(root).ok()?)
+}
+
 /// Paquete de recuperación guardado en el medio, si lo hay.
 pub fn recovery_package(root: &Path) -> Option<PathBuf> {
-    let marker = read_marker(root).ok()?;
-    let v = installed_version(root, &marker)?;
+    let v = installed(root)?;
     let p = root.join(RECOVERY_DIR).join(v.to_string());
     p.join(PORTABLE_MARKER).is_file().then_some(p)
 }

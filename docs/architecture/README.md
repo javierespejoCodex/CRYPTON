@@ -1,4 +1,4 @@
-# Arquitectura de CRYPTON 0.1 (etapa 2)
+# Arquitectura de CRYPTON (etapas 1 a 4)
 
 ## Capas
 
@@ -19,6 +19,9 @@ apps/crypton-desktop ─┴──▶ crypton-api ─┤      instalación, anti-
           └─────────────▶ crypton-types ◀──────────────┘
 ```
 
+Faltan en el dibujo `crypton-guardian` (lo usa `crypton-api`), `crypton-protocol` (lo usa `crypton-core`) y `crypton-sandbox` (no lo usa ningún
+programa distribuido). La tabla es la referencia.
+
 Regla principal: **la interfaz nunca contiene lógica criptográfica.** La CLI solo conoce
 `crypton-api`; `crypton-crypto` es la única puerta a las bibliotecas criptográficas.
 
@@ -38,10 +41,12 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-keystore | types, crypto, storage, identity |
 | crypton-auth | types, crypto, keystore |
 | crypton-core | types, format, keystore, auth, identity, storage, protocol, **platform** (ver ADR-0002) |
-| crypton-api | core, platform, update (expone `portable::*`, ADR-0014) |
+| crypton-api | core, guardian, platform, update (expone `portable::*` y `guardian::*`, ADR-0014 y ADR-0024) |
 | crypton-update | types, crypto, platform |
 | crypton-cli / crypton-desktop | api |
-| crypton-guardian (futuro) | types, update, platform — **nunca** keystore ni core |
+| crypton-guardian | types, update (se le permite platform) — **nunca** keystore, auth ni core. Repara solo con un `Plan` que crea su motor de políticas; `crypton-api` no expone otra vía (ADR-0024) |
+| crypton-sandbox | — ejecuta programas ajenos en un recinto y no conoce nada del producto. No lo usa ningún programa distribuido (ADR-0025) |
+| crypton-assistant-bench (herramienta) | guardian, sandbox — mide el asistente; no se distribuye |
 | crypton-release (herramienta) | types, update — firma manifiestos; no se distribuye |
 
 ## Aplicación de escritorio

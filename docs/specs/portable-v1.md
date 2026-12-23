@@ -111,7 +111,8 @@ Si hay algún problema, el programa no opera con claves (código de salida 8).
 3. Comprobaciones de versión. Si alguna falla, se rechaza:
    * `version ≥ marcador.min_version`;
    * para `install`: `version > instalada` (o no hay nada instalado);
-   * para `repair`: `version = instalada`.
+   * para `repair`: `version = instalada`. El paquete es `recovery/<versión>/` o el que indique la persona (`--from`);
+     solo se repara un medio que no esté íntegro.
 4. Se borran los restos de instalaciones anteriores.
 5. Cada archivo se copia como `<destino>.crypton-new` y se comprueban su resumen y su tamaño. Lo
    mismo se hace con `manifest.json` y `manifest.sig`. Si algo falla, se borran las copias y el

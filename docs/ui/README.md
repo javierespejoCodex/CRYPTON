@@ -17,8 +17,8 @@ Código: `apps/crypton-desktop/src/theme.rs` (identidad visual y componentes),
    desactivadas). La marca es un escudo plano con cerradura, dibujado en verde azulado.
 2. **No prometer más de lo comprobado.** No hay un indicador único de «sistema seguro». Cada
    componente (sistema, sesión, identidad, integridad, servicios) tiene su propio estado.
-3. **Sin funciones inventadas.** Lo que no existe (Comunicaciones, asistente con IA) no se
-   muestra en la versión 1.0.
+3. **Sin funciones inventadas.** Lo que no existe (envío directo de mensajes, asistente con IA) no se
+   muestra.
 4. **Sin anotaciones internas.** La interfaz no muestra códigos de requisitos ni de decisiones
    (CU, ST, D-…). Que no es un producto certificado ni homologado se dice en la pantalla de
    acceso («Úsalo solo en equipos de confianza») y en Configuración › Acerca de.
@@ -88,6 +88,7 @@ Las secciones que el rol no puede usar **no se muestran** (ADR-0013):
 | Cifrar / Descifrar | ✔ | ✔ | — |
 | Contenedores | ✔ | ✔ | ✔ (solo metadatos) |
 | Identidades | consulta | ✔ | — |
+| Mensajes | ✔ | ✔ | — |
 | Guardian | ✔ | ✔ | ✔ |
 | Configuración | ✔ | ✔ + cuentas, copias, revocación | ✔ |
 
@@ -102,8 +103,8 @@ Con almacén ──► Sesión bloqueada ──► Autenticando ──► Inicio
 Software del medio no íntegro ──► Pantalla de bloqueo + reparación
 Sesión activa:
   1 Inicio  2 Cifrar  3 Descifrar  4 Contenedores  5 Identidades
-  6 Guardian  7 Configuración
-  Diálogos: Revocar, Renovar identidad, Reparar software, selector de archivos
+  6 Mensajes  7 Guardian  8 Configuración
+  Diálogos: Cerrar y borrar conversación, Revocar, Renovar identidad, Reparar software, selector de archivos
 ```
 
 ## 5. Descripción por pantalla
@@ -139,11 +140,28 @@ comprobada* (solo si coincide por completo o si se declara haberla comparado de 
 al importar un contacto sin comprobar (ADR-0018). *Exportar cambio…* vuelve a generar el archivo de una
 renovación.
 
+**Mensajes** (ADR-0020 a 0022). *Archivo recibido* abre tarjetas y mensajes; *Mensaje abierto* muestra remitente, avisos,
+adjuntos y, solo al pedirlo, el texto; *Escribir* elige contacto y contiene el editor; *Conversaciones* enumera lo recibido y lo
+enviado sin confirmar, sin contenido. Reglas:
+
+* El texto recibido no se puede seleccionar ni copiar. Los caracteres de control y los que invierten la lectura se ven
+  como `<U+202E>` (`logic::visible`).
+* Los borradores no se guardan. Al enviar o bloquear se vacían el editor y su historial de deshacer. egui y el sistema de ventanas
+  pueden conservar otras copias en memoria, que CRYPTON no puede borrar.
+* La ventana se excluye de las capturas de pantalla mientras se ve esta sección (Windows y macOS; en Linux no es posible).
+* No hay vista previa de adjuntos, y el botón dice que se guardan sin cifrar.
+* Si no se puede crear el archivo, lo escrito sigue en el editor.
+* *Grupos de conversación* crea, cambia y olvida grupos; al escribir a uno se dice quién lo recibirá. No son los grupos de
+  destinatarios de *Cifrar*: van sellados en el almacén, no en `grupos.conf`.
+* Un mensaje de grupo muestra a quién se envió, su código y en qué difiere de la lista propia. Adoptarla exige pulsar un botón.
+* Con algo a medio escribir, abrir un archivo recibido no cambia a quién va.
+* Al elegir un posible mensaje en *Descifrar*, se ofrece abrirlo aquí. Por fuera solo se sabe que podría serlo.
+
 **Guardian.** *Estado de los componentes* (software, sesión, almacén, revocación,
-plataforma); *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones* generadas por
-**reglas fijas** (se indica que no son IA); *Alertas de esta sesión*; *Recuperación
-controlada*: reparar el software del medio desde su copia firmada (verifica la firma antes,
-con confirmación), aplicar listas de revocación, ir a copias de seguridad.
+plataforma), con *Comprobar ahora* y la última comprobación; *Diagnóstico del almacén* (sin desellar claves); *Recomendaciones* generadas por
+**reglas fijas** (se indica que no son IA), cada una con su causa probable, las evidencias y la
+acción, y con *Revisar y aplicar…* si CRYPTON puede hacerla (se confirma en una ventana); *Alertas de esta sesión*; *Recuperación
+controlada*: aplicar listas de revocación, ir a copias de seguridad.
 
 **Configuración.** Preferencias (idioma, tamaño del texto, aspecto, tiempo de bloqueo, perfil, almacén,
 atajos); credencial (con medidor y sugerencia de frase); archivo de clave (segundo factor); para el administrador: copias de seguridad
@@ -231,7 +249,7 @@ porque no dependen del estado de la aplicación.
 ## 11. Accesibilidad
 
 * Estados con símbolo y texto, no solo color; contraste de texto oscuro sobre fondo claro.
-* Teclado: Ctrl+1…Ctrl+7 (secciones), Ctrl+L (bloquear), Esc (cerrar diálogo), Tab y
+* Teclado: Ctrl+1…Ctrl+8 (secciones), Ctrl+L (bloquear), Esc (cerrar diálogo), Tab y
   Mayús+Tab (recorrer controles), Intro y Espacio (activar); Intro desbloquea.
 * Tamaño de texto ampliable; textos de ayuda al pasar el ratón; jerarquía estable (las
   secciones no cambian de sitio).
@@ -250,7 +268,8 @@ porque no dependen del estado de la aplicación.
 | Abrir un `.crp` con doble clic | Actual: con el instalador de Windows; una sola ventana por carpeta de datos |
 | Interfaz en inglés | Actual: español o inglés, a elegir en Configuración; se aplica sin reiniciar |
 | Restaurar copia desde la interfaz | Actual: pantalla de primer uso, «Restaurar una copia» |
-| Comunicaciones | Futuro (fase 3): no aparece en la 1.0 |
+| Mensajes entre dos personas y en grupos | Actual: en archivos, sin red |
+| Envío directo de mensajes | Futuro: no aparecen |
 | Asistente Guardian con IA | Futuro: hoy solo reglas fijas |
 | Interfaz Portable separada | Futuro: hoy la misma app detecta el medio |
 | Modo oscuro | Actual: claro, oscuro o el del sistema |
@@ -268,6 +287,7 @@ crypton-desktop
  ├─ instance.rs  una sola ventana por carpeta de datos
  ├─ app.rs       estado, armazón, teclado, arrastrar, despacho de resultados
  ├─ app/*.rs     una sección por archivo
+ ├─ mail.rs      operaciones con mensajes, en el hilo del trabajador
  └─ worker.rs    hilo que llama a crypton-api (Job → Outcome)
         │
         ▼

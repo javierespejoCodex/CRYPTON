@@ -33,12 +33,14 @@ pub use crypton_keystore::{
 };
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
 pub use crypton_types::credential_check::{check as check_credential, Strength};
+pub use crypton_types::health::{BackupHealth, KeystoreHealth, RevocationHealth, StorageHealth};
 pub use crypton_types::{
     Credential, Error, Fingerprint, Profile, Result, Role, Secret, DAY_SECS, MIN_CREDENTIAL_LEN,
 };
 pub use messages::{
-    ConversationState, ConversationSummary, Conversations, MessageDraft, MessageReceived,
-    MessageReport, MessageView, PendingMessage, StoredMessage,
+    ConversationState, ConversationSummary, Conversations, GroupEdit, GroupInfo, GroupMember,
+    GroupPerson, GroupReport, GroupStatus, GroupSummary, MessageDraft, MessageReceived,
+    MessageReport, MessageView, NoticeApplied, PendingMessage, StoredMessage,
 };
 
 /// Resumen de una identidad (propia o contacto).
@@ -103,27 +105,42 @@ pub struct BackupStatus {
 }
 
 impl BackupStatus {
-    /// Motivo para hacer una copia ahora, si lo hay.
-    pub fn reminder(&self, now: u64) -> Option<String> {
+    pub fn health(&self, now: u64) -> BackupHealth {
         if !self.needed {
-            return None;
+            return BackupHealth::NotNeeded;
         }
         let Some(last) = self.last_unix else {
-            return Some("no consta ninguna copia de seguridad: si pierdes el almacén, pierdes el acceso a tus archivos cifrados".into());
+            return BackupHealth::Never;
         };
         let days = now.saturating_sub(last) / DAY_SECS;
         if self.missing > 0 {
-            Some(format!(
-                "la última copia de seguridad no incluye {} de tus identidades",
-                self.missing
-            ))
+            BackupHealth::Incomplete {
+                missing: self.missing,
+            }
         } else if self.credential_changed {
-            Some("la última copia de seguridad sigue usando la credencial anterior".into())
+            BackupHealth::OldCredential
         } else if days >= BACKUP_REMIND_DAYS {
-            Some(format!("la última copia de seguridad tiene {days} días"))
+            BackupHealth::Old { days }
         } else {
-            None
+            BackupHealth::Current
         }
+    }
+
+    /// Motivo para hacer una copia ahora, si lo hay.
+    pub fn reminder(&self, now: u64) -> Option<String> {
+        Some(match self.health(now) {
+            BackupHealth::NotNeeded | BackupHealth::Current => return None,
+            BackupHealth::Never => "no consta ninguna copia de seguridad: si pierdes el almacén, pierdes el acceso a tus archivos cifrados".into(),
+            BackupHealth::Incomplete { missing } => format!(
+                "la última copia de seguridad no incluye {missing} de tus identidades"
+            ),
+            BackupHealth::OldCredential => {
+                "la última copia de seguridad sigue usando la credencial anterior".into()
+            }
+            BackupHealth::Old { days } => {
+                format!("la última copia de seguridad tiene {days} días")
+            }
+        })
     }
 }
 
@@ -164,6 +181,25 @@ pub struct RevocationStatus {
 }
 
 impl RevocationStatus {
+    pub fn health(&self, now: u64) -> RevocationHealth {
+        match self.freshness {
+            RevocationFreshness::NotConfigured => RevocationHealth::NotConfigured,
+            RevocationFreshness::Fresh { .. } => RevocationHealth::Fresh,
+            RevocationFreshness::Stale {
+                issued_at_unix: None,
+                blocked,
+            } => RevocationHealth::NeverReceived { blocked },
+            RevocationFreshness::Stale {
+                issued_at_unix: Some(t),
+                blocked,
+            } => RevocationHealth::Stale {
+                age_days: now.saturating_sub(t) / DAY_SECS,
+                limit_days: self.block_age_secs / DAY_SECS,
+                blocked,
+            },
+        }
+    }
+
     /// Aviso para la interfaz si la información está obsoleta.
     pub fn warning(&self, now: u64) -> Option<String> {
         match self.freshness {
@@ -196,6 +232,20 @@ pub struct RevocationListReport {
     pub unknown_entries: usize,
 }
 
+/// Estado de la carpeta de datos `home` y de su registro. No abre el almacén.
+pub fn storage_health(home: &Path) -> Option<StorageHealth> {
+    let log = home.join(crypton_keystore::EVENTS_FILE);
+    crypton_storage::storage_health(home, &log, now_unix())
+}
+
+/// Borra los restos de operaciones interrumpidas y lo anota en el registro.
+pub fn clean_leftovers(home: &Path) -> Result<usize> {
+    let n = crypton_storage::clean_stale_temps(home)?;
+    let log = EventLog::new(home.join(crypton_keystore::EVENTS_FILE));
+    let _ = log.append("temps.clean", Outcome::Ok, Some(&format!("count={n}")));
+    Ok(n)
+}
+
 /// Diagnóstico del almacén (RF-11, CU-11). No usa ni muestra secretos.
 #[derive(Debug, Clone)]
 pub struct DiagnosticReport {
@@ -211,8 +261,9 @@ pub struct DiagnosticReport {
     pub leftover_temp_files: usize,
     pub event_log_entries: usize,
     pub recent_events: Vec<String>,
-    /// Problemas encontrados; vacío si todo está bien.
-    pub findings: Vec<String>,
+    /// Resumen sin nombres, el que examina Guardian (ADR-0024).
+    pub health: KeystoreHealth,
+    pub storage: Option<StorageHealth>,
 }
 
 /// Autoría de un contenedor descifrado o verificado (CU-02).
@@ -1939,55 +1990,55 @@ impl Crypton {
 
     // ---- diagnóstico (RF-11, CU-11) ------------------------------------
 
+    /// Resumen del estado para Guardian (ADR-0024): solo cantidades y
+    /// resultados. No exige autenticación, porque no usa ninguna clave.
+    pub fn health(&self) -> KeystoreHealth {
+        let now = now_unix();
+        let accounts = self.accounts();
+        let revocation = self.revocation_status();
+        let known = |a: &&AuthoritySummary| a.identity.is_some();
+        KeystoreHealth {
+            accounts_locked: accounts
+                .iter()
+                .filter(|a| a.locked_until_unix.is_some())
+                .count(),
+            admin_accounts: accounts.iter().filter(|a| a.role == Role::Admin).count(),
+            authorities_unknown: revocation.authorities.iter().filter(|a| !known(a)).count(),
+            authorities_revoked: revocation
+                .authorities
+                .iter()
+                .filter(|a| a.identity.as_ref().is_some_and(|i| !i.trust.is_active()))
+                .count(),
+            revocation: revocation.health(now),
+            own_identities_active: self
+                .identities()
+                .iter()
+                .filter(|i| i.local && i.trust.is_active())
+                .count(),
+            leftover_temps: crypton_storage::stale_temps(self.home())
+                .map(|v| v.len())
+                .unwrap_or(0),
+            backup: self.backup_status().health(now),
+        }
+    }
+
     /// Diagnóstico del almacén para el operador o el administrador. No
     /// desella ninguna clave: el operador no tiene acceso a ellas.
     pub fn diagnose(&self, credential: &Credential) -> Result<DiagnosticReport> {
         self.authorize(credential, Operation::Diagnose)?;
-        let now = now_unix();
         let ids = self.identities();
         let accounts = self.accounts();
         let revocation = self.revocation_status();
-        let leftover = crypton_storage::leftover_temps(self.home())
-            .map(|v| v.len())
-            .unwrap_or(0);
-        let events = std::fs::read_to_string(self.log.path()).unwrap_or_default();
+        let health = self.health();
+        // Un registro dañado también se enseña.
+        let events = std::fs::read(self.log.path()).unwrap_or_default();
+        let events = String::from_utf8_lossy(&events);
         let lines: Vec<&str> = events.lines().filter(|l| !l.trim().is_empty()).collect();
 
-        let mut findings = Vec::new();
-        for a in accounts.iter().filter(|a| a.locked_until_unix.is_some()) {
-            findings.push(format!(
-                "la cuenta «{}» está bloqueada por {} intentos fallidos",
-                a.name, a.failed_attempts
-            ));
-        }
-        if let Some(w) = revocation.warning(now) {
-            findings.push(w);
-        }
-        for a in &revocation.authorities {
-            match &a.identity {
-                None => findings.push(format!(
-                    "la autoridad {} ya no es una identidad conocida",
-                    a.fingerprint.display_short()
-                )),
-                Some(i) if !i.trust.is_active() => findings.push(format!(
-                    "la autoridad «{}» está revocada: sus listas ya no se aceptan",
-                    i.name
-                )),
-                Some(_) => {}
-            }
-        }
-        if !ids.iter().any(|i| i.local && i.trust.is_active()) {
-            findings.push("no hay ninguna identidad propia activa".into());
-        }
-        if leftover > 0 {
-            findings.push(format!(
-                "{leftover} archivos temporales de una operación interrumpida en el directorio de datos"
-            ));
-        }
         self.event(
             "diagnose",
             Outcome::Ok,
-            Some(&format!("findings={}", findings.len())),
+            Some(&format!("findings={}", health.problems())),
         );
         Ok(DiagnosticReport {
             home: self.home().to_path_buf(),
@@ -2005,13 +2056,14 @@ impl Crypton {
                 .count(),
             accounts,
             revocation,
-            leftover_temp_files: leftover,
+            leftover_temp_files: health.leftover_temps,
             event_log_entries: lines.len(),
             recent_events: lines[lines.len().saturating_sub(10)..]
                 .iter()
                 .map(|l| (*l).to_owned())
                 .collect(),
-            findings,
+            health,
+            storage: storage_health(self.home()),
         })
     }
 }

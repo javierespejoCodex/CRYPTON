@@ -194,6 +194,8 @@ enviarle. La lista de miembros va firmada en cada mensaje, para que todos vean q
 
 **Envío directo: sí, pero fuera de CRYPTON.** Un programa aparte, `crypton-mensajero`, mueve archivos `.crp` ya cifrados
 entre equipos.
+* Diseño: [propuesta del mensajero](propuesta-mensajero.md). Corrige el punto siguiente: ser otro programa no basta si corre con el
+  mismo usuario; además hay que aislarlo.
 * No tiene claves ni credencial y la prueba de arquitectura le impide usar el núcleo y el almacén. Si lo atacan
   desde la red, solo consiguen archivos cifrados. **La aplicación con las claves sigue sin conectarse a nada.**
 * Límite: quien vigile la red sabe qué equipos hablan y cuándo.

@@ -110,7 +110,7 @@ impl CryptonApp {
             theme::kv_grid(ui, "shortcuts", |ui| {
                 theme::kv(
                     ui,
-                    "Ctrl+1 … Ctrl+7",
+                    "Ctrl+1 … Ctrl+8",
                     tr("ir a cada sección de la barra lateral"),
                 );
                 theme::kv(ui, "Ctrl+L", tr("bloquear la sesión"));

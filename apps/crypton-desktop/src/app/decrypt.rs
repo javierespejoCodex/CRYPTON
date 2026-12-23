@@ -137,6 +137,21 @@ impl CryptonApp {
                 }
             },
         );
+        if can_verify && matches!(&report, Some(Ok(r)) if logic::may_be_message(&r.info)) {
+            ui.add_space(4.0);
+            theme::notice(
+                ui,
+                Level::Info,
+                tr("Puede ser un mensaje de CRYPTON. Los mensajes no se descifran aquí."),
+            );
+            if ui
+                .add_enabled(self.idle(), egui::Button::new(tr("Abrirlo en Mensajes")))
+                .clicked()
+            {
+                self.receive_file(ui.ctx(), input.clone());
+                return;
+            }
+        }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if ui

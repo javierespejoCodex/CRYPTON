@@ -142,6 +142,27 @@ pub fn restrict_dir_to_owner(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Espacio que el usuario puede ocupar en el disco de `path`.
+pub fn free_space(path: &Path) -> Option<u64> {
+    fs4::available_space(path).ok()
+}
+
+/// ¿Pueden otros usuarios del equipo entrar en `path`? `None` si no se sabe.
+#[cfg(unix)]
+pub fn open_to_others(path: &Path) -> Option<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path).ok()?.permissions().mode();
+    Some(mode & 0o077 != 0)
+}
+
+/// ¿Pueden otros usuarios del equipo entrar en `path`? En Windows no se
+/// comprueba: leer la ACL exige llamadas `unsafe`.
+#[cfg(not(unix))]
+pub fn open_to_others(path: &Path) -> Option<bool> {
+    let _ = path;
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

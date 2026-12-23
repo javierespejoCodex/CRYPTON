@@ -1,0 +1,46 @@
+[package]
+name = "crypton-sandbox"
+description = "Recinto para ejecutar programas ajenos sin acceso a datos, red ni otros procesos (ADR-0025)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license-file.workspace = true
+autobins = false
+autotests = false
+
+[lints]
+workspace = true
+
+# Comprueba el recinto desde dentro y, en Linux, lo cierra.
+[[bin]]
+name = "crypton-cage"
+path = "src/bin/crypton-cage.rs"
+test = false
+
+# Programa hostil de las pruebas ST-36 y ST-37. No se distribuye.
+[[bin]]
+name = "crypton-cage-attacker"
+path = "tests/attacker/main.rs"
+test = false
+
+[[test]]
+name = "cage"
+path = "tests/cage.rs"
+
+[dependencies]
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+win-custody.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+libc.workspace = true
+rustix.workspace = true
+seccompiler.workspace = true
+
+[dev-dependencies]
+crypton-guardian.workspace = true
+crypton-update.workspace = true

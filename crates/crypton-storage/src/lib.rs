@@ -7,9 +7,10 @@
 //! * El registro de eventos solo admite campos estructurados sin secretos (RF-09).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
+use crypton_types::health::StorageHealth;
 use crypton_types::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -237,6 +238,56 @@ impl EventLog {
     }
 }
 
+/// Margen con el que un evento se considera «del futuro».
+const CLOCK_MARGIN_SECS: u64 = 5 * 60;
+
+/// Examina la carpeta de datos y su registro de eventos. `None` si no se
+/// puede leer (por ejemplo, porque se ha retirado el medio).
+pub fn storage_health(home: &Path, log: &Path, now: u64) -> Option<StorageHealth> {
+    #[derive(serde::Deserialize)]
+    struct Line {
+        ts: u64,
+        #[serde(rename = "op")]
+        _op: String,
+        #[serde(rename = "outcome")]
+        _outcome: String,
+    }
+    if !home.is_dir() {
+        return None;
+    }
+    let mut out = StorageHealth {
+        log_bytes: 0,
+        log_unreadable: 0,
+        log_future: 0,
+        free_bytes: crypton_platform::free_space(home),
+        open_to_others: crypton_platform::open_to_others(home),
+    };
+    let file = match File::open(log) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(out),
+        Err(_) => return None,
+    };
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line).ok()?;
+        out.log_bytes += n as u64;
+        // Sin salto final, otro proceso puede estar escribiéndola.
+        if line.last() != Some(&b'\n') {
+            return Some(out);
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        match serde_json::from_slice::<Line>(&line) {
+            Ok(l) if l.ts > now.saturating_add(CLOCK_MARGIN_SECS) => out.log_future += 1,
+            Ok(_) => {}
+            Err(_) => out.log_unreadable += 1,
+        }
+    }
+}
+
 /// Lista archivos temporales de CRYPTON que hayan quedado en un directorio.
 pub fn leftover_temps(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut v = vec![];
@@ -250,9 +301,103 @@ pub fn leftover_temps(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(v)
 }
 
+/// Antigüedad a partir de la cual un temporal es un resto y no una operación
+/// en curso.
+const STALE_TEMP_SECS: u64 = 10 * 60;
+
+/// Temporales de `dir` que ninguna operación en curso está escribiendo.
+pub fn stale_temps(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut v = leftover_temps(dir)?;
+    v.retain(|p| {
+        fs::symlink_metadata(p).is_ok_and(|m| {
+            m.is_file()
+                && m.modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() >= STALE_TEMP_SECS)
+        })
+    });
+    Ok(v)
+}
+
+/// Borra los restos de operaciones interrumpidas en la carpeta de datos.
+pub fn clean_stale_temps(home: &Path) -> Result<usize> {
+    let _turn = WriteLock::acquire(home)?;
+    let mut n = 0;
+    for p in stale_temps(home)? {
+        fs::remove_file(&p)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_old_temps_are_cleaned() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, age: u64| {
+            let p = dir.path().join(name);
+            let f = File::create(&p).unwrap();
+            let t = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            f.set_modified(t).unwrap();
+            p
+        };
+        let old = put(".crypton-a.tmp", 3600);
+        let fresh = put(".crypton-b.tmp", 0);
+        let other = put("keystore.json", 3600);
+        let lookalike = put("x.crypton-a.tmp", 3600);
+        assert_eq!(stale_temps(dir.path()).unwrap(), std::slice::from_ref(&old));
+        assert_eq!(clean_stale_temps(dir.path()).unwrap(), 1);
+        assert!(!old.exists() && fresh.exists() && other.exists() && lookalike.exists());
+    }
+
+    /// Cada avería del registro, provocada a propósito, se detecta.
+    #[test]
+    fn storage_health_finds_log_faults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.log");
+        let now = crypton_platform::now_unix();
+        let check = || storage_health(dir.path(), &path, now).unwrap();
+        assert_eq!(check().log_bytes, 0);
+
+        let log = EventLog::new(path.clone());
+        log.append("auth", Outcome::Ok, Some("x")).unwrap();
+        log.append("auth", Outcome::Denied, None).unwrap();
+        let h = check();
+        assert_eq!((h.log_unreadable, h.log_future), (0, 0));
+        assert_eq!(h.log_bytes, fs::metadata(&path).unwrap().len());
+        assert!(h.free_bytes.is_some_and(|b| b > 0));
+
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"\xff\xfe basura\n{\"ts\":1}\n\n").unwrap();
+        writeln!(
+            f,
+            "{{\"ts\":{},\"op\":\"auth\",\"outcome\":\"ok\"}}",
+            now + 86_400
+        )
+        .unwrap();
+        f.write_all(b"{\"ts\":").unwrap(); // a medio escribir: no cuenta
+        let h = check();
+        assert_eq!((h.log_unreadable, h.log_future), (2, 1));
+
+        assert!(storage_health(&dir.path().join("no"), &path, now).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_health_finds_open_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events.log");
+        for (mode, open) in [(0o700, false), (0o755, true), (0o770, true)] {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+            let h = storage_health(dir.path(), &log, 0).unwrap();
+            assert_eq!(h.open_to_others, Some(open));
+        }
+    }
 
     /// Apunta el tamaño de cada escritura.
     #[derive(Default)]

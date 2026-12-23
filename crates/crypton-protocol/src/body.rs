@@ -7,6 +7,7 @@ use crypton_crypto::xwing;
 use crypton_types::{Fingerprint, Secret};
 
 use crate::card::check_validity;
+use crate::group::GroupHeader;
 use crate::wire::Reader;
 use crate::{KeyId, OfferedKey, ProtocolError, Result, MAX_ACKS, TARGET_KEYS, VERSION};
 
@@ -49,15 +50,17 @@ impl fmt::Debug for Attachment {
     }
 }
 
+/// Caracteres de control y marcas invisibles o de dirección, que hacen que un
+/// nombre parezca otro: «foto\u{202e}gpj.exe».
+pub(crate) fn deceives(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{061c}')
+}
+
 /// Un nombre que el otro elige acaba en este disco: sin rutas, sin nombres de
 /// dispositivo de Windows y sin caracteres que lo disfracen.
 fn check_name(name: &str) -> Result<()> {
-    let bad = |c: char| {
-        c.is_control()
-            || r#"/\:*?"<>|"#.contains(c)
-            // Marcas invisibles o de dirección: «foto\u{202e}gpj.exe».
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{061c}')
-    };
+    let bad = |c: char| deceives(c) || r#"/\:*?"<>|"#.contains(c);
     let stem = name.split('.').next().unwrap_or("").trim_end();
     let digit = |c: char| matches!(c, '1'..='9' | '¹' | '²' | '³');
     let upper = stem.to_uppercase();
@@ -86,6 +89,8 @@ pub enum Content {
     Text {
         text: Secret<String>,
         attachments: Vec<Attachment>,
+        /// Si es una de las copias de un mensaje a un grupo.
+        group: Option<GroupHeader>,
     },
     /// Solo confirma mensajes recibidos.
     Ack,
@@ -101,12 +106,14 @@ impl Content {
         Self::Text {
             text: Secret::new(text.into()),
             attachments: vec![],
+            group: None,
         }
     }
 
     fn code(&self) -> u8 {
         match self {
-            Self::Text { .. } => 1,
+            Self::Text { group: None, .. } => 1,
+            Self::Text { group: Some(_), .. } => 5,
             Self::Ack => 2,
             Self::Notice(_) => 3,
             Self::Close => 4,
@@ -147,7 +154,14 @@ impl Body {
         }
         check_distinct(&self.new_keys)?;
         match &self.content {
-            Content::Text { text, attachments } => {
+            Content::Text {
+                text,
+                attachments,
+                group,
+            } => {
+                if let Some(g) = group {
+                    g.check_parties(&self.from, &self.to)?;
+                }
                 if text.expose().is_empty() && attachments.is_empty() {
                     return Err(ProtocolError::Content("el mensaje está vacío"));
                 }
@@ -172,9 +186,15 @@ impl Body {
     pub fn encode(&self) -> Result<Secret<Vec<u8>>> {
         self.check()?;
         let (text, attachments): (&str, &[Attachment]) = match &self.content {
-            Content::Text { text, attachments } => (text.expose(), attachments),
+            Content::Text {
+                text, attachments, ..
+            } => (text.expose(), attachments),
             Content::Notice(a) => ("", std::slice::from_ref(a)),
             Content::Ack | Content::Close => ("", &[]),
+        };
+        let group = match &self.content {
+            Content::Text { group, .. } => group.as_ref(),
+            _ => None,
         };
         let files: usize = attachments
             .iter()
@@ -194,7 +214,8 @@ impl Body {
             + 4
             + text.len()
             + 1
-            + files;
+            + files
+            + group.map_or(0, GroupHeader::encoded_len);
         let padded = padded_len(len);
         if padded > MAX_BODY_LEN {
             return Err(ProtocolError::Content("los adjuntos ocupan demasiado"));
@@ -229,6 +250,9 @@ impl Body {
             b.extend_from_slice(a.name.as_bytes());
             b.extend_from_slice(&(a.data.expose().len() as u64).to_be_bytes());
             b.extend_from_slice(a.data.expose());
+        }
+        if let Some(g) = group {
+            g.encode(b);
         }
         debug_assert_eq!(b.len(), len);
         b.resize(padded, 0);
@@ -281,14 +305,20 @@ impl Body {
                 .map_err(|_| ProtocolError::Malformed("está incompleto"))?;
             attachments.push(Attachment::new(name, r.take(n)?.to_vec())?);
         }
+        let group = if code == 5 {
+            Some(GroupHeader::parse(&mut r)?)
+        } else {
+            None
+        };
         let padding = r.rest();
         if data.len() != padded_len(data.len() - padding.len()) || padding.iter().any(|b| *b != 0) {
             return Err(ProtocolError::Malformed("relleno no válido"));
         }
         let content = match (code, text.is_empty(), attachments.len()) {
-            (1, _, _) => Content::Text {
+            (1 | 5, _, _) => Content::Text {
                 text: Secret::new(text.to_owned()),
                 attachments,
+                group,
             },
             (2, true, 0) => Content::Ack,
             (3, true, 1) => Content::Notice(attachments.remove(0)),

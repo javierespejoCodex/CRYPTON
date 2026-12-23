@@ -1,14 +1,19 @@
-# Modelo de amenazas y límites de CRYPTON 0.1 (etapa 2)
+# Modelo de amenazas y límites de CRYPTON (etapas 1 a 4)
 
 Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta versión.
 
 ## Qué protege
 
-| Amenaza | Protección en 0.1 | Prueba |
+| Amenaza | Protección | Prueba |
 |---|---|---|
 | Robo o copia del directorio de datos / USB (SC-01, R01) | Claves privadas selladas con la KEK del almacén, que solo se guarda envuelta por la clave Argon2id de cada cuenta; ninguna de las dos se escribe en claro | ST-01, ST-03 |
 | Robo del USB con la credencial observada (SC-01) | Archivo de clave opcional fuera del medio (alternativa A de D-03): la clave de la cuenta depende de la credencial **y** del archivo; con otro archivo, el fallo es el de una credencial errónea (ADR-0014) | ST-01, IT |
 | Software del medio alterado (SC-02, R07) | Manifiesto firmado con Ed25519 por la clave de publicación (incluida en los binarios); al arrancar se comprueban firma, resumen y tamaño de cada archivo, versión y que el programa en curso figura en él; si algo falla no se abren claves (código 8) | ST-04, ST-05 |
+| Software del medio alterado con la sesión abierta | Guardian vuelve a comprobar el medio cada 10 minutos; si algo no cuadra, bloquea la sesión. Entre dos pasadas no se nota, y un programa ya alterado podría mentir | `app/watch.rs` |
+| Una propuesta (de las reglas o de otro programa) pide una acción peligrosa (SC-07, R11) | Solo se aceptan códigos conocidos; el motor exige evidencias observadas que justifiquen la acción y elige él el paquete, siempre firmado. Hace falta confirmar un plan que caduca a los 5 minutos, vale una vez y se vuelve a comprobar. Nada sobre claves es ejecutable. No protege de un programa ya alterado | ST-15, ST-35 |
+| Un programa ajeno intenta leer el almacén, salir a la red o bloquear el equipo (R11) | Recinto sin red ni acceso a archivos ajenos, con memoria y tiempo limitados, que se comprueba desde dentro en cada ejecución (ADR-0025). No lo usa ningún programa distribuido: el asistente de IA se descartó. En Linux, sin ejecutar. No protege de un fallo del propio sistema | ST-36, ST-37 |
+| Registro de eventos borrado o manipulado | Se avisa de líneas ilegibles, fechas futuras o un registro que se acorta con la sesión abierta. No va firmado: un cambio bien hecho, o entre sesiones, no se detecta | `storage_health`, `monitor` |
+| Reloj del equipo atrasado para alargar plazos | Se avisa si se atrasa más de 2 minutos con la sesión abierta, o si hay eventos con fecha futura | `monitor` |
 | Actualización maliciosa o antigua (SC-05, R07, R10) | Solo paquetes firmados, de versión posterior y no bloqueada; copia y comprobación antes de sustituir; el medio no cambia si se rechaza; reparación desde la copia firmada de `recovery/` | ST-11, ST-12 |
 | Rastros en el anfitrión (R13) | Desde un medio, datos, registro y temporales van al medio; nada en los directorios de datos ni temporales del anfitrión | IT (`portable.rs`) |
 | Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos, por cuenta | ST-02 |
@@ -27,6 +32,10 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Saber para quién es un contenedor o relacionar dos | Entradas de destinatario anónimas y barajadas (CRP 1.0); número de destinatarios ocultable | IT |
 | Revocación falsificada | Registro firmado por la propia identidad, o lista firmada por una autoridad de confianza | IT, fuzzing |
 | Revocación sin la clave del titular | Un administrador revoca el contacto localmente y lo distribuye en una lista firmada (ADR-0013) | IT |
+| Leer mensajes ya abiertos robando después las claves | Claves de un solo uso que se borran al abrir; el texto enviado no se guarda (ADR-0020 y 0021) | ST-20, ST-23, modelo formal |
+| Mensaje repetido, dirigido a otro o con acuse falso | Contador, destinatario y resumen dentro de lo firmado | ST-17, ST-18, ST-19 |
+| Mensajes de un contacto revocado | Se rechazan y se borran las claves que se le dieron | ST-22 |
+| Añadir a alguien a un grupo sin que los demás lo noten | La lista va firmada en cada copia, se compara con la propia y solo cambia si se pide (ADR-0022) | ST-24, ST-25 |
 
 ## Qué NO protege (límites explícitos)
 
@@ -59,6 +68,12 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   tamaño, si va firmado y el número máximo de destinatarios. El nombre del archivo (por defecto,
   el del original más `.crp`) tampoco se oculta. Los contenedores antiguos (CRP 0.1 y 0.2) llevan
   además una referencia que permite reconocer a cada destinatario: vuelve a cifrarlos si importa.
+* **Mensajes.** Quien controle el equipo ve lo que se escribe y se lee en él; para lo delicado está el [modo de dos
+  equipos](../user-guide/dos-equipos.md). Restaurar una carpeta de datos antigua devuelve claves ya gastadas. El transporte
+  ve cuándo y por dónde pasa cada archivo. Límites completos: § 9 de la [especificación](../specs/mensajes-v0.1.md).
+* **Grupos.** El remitente puede enviar textos distintos a cada miembro: solo se descubre comparando el código. Quien sale
+  conserva lo que recibió.
+* **Envío por internet.** No existe. Las amenazas de un posible mensajero están en su [propuesta](../revision/propuesta-mensajero.md).
 * **Verificación de huellas.** Importar un documento autofirmado no prueba a quién pertenece:
   compara la huella con su titular por un canal independiente.
 * **Identidades sustituidas.** Una identidad rotada (`superseded`) sigue descifrando lo antiguo.
@@ -110,14 +125,23 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 
 ## Riesgos de la memoria
 
-* **R01 (robo del USB):** tratado: claves selladas, archivo de clave fuera del medio, bloqueo por
-  intentos y revocación; probado con robo simulado (ST-01).
-* **R07 (actualización maliciosa) y R10 (fallo de recuperación):** tratados con el manifiesto
-  firmado, el anti-*rollback* y la reparación desde `recovery/` (ST-04, ST-05, ST-11, ST-12).
-* **R13 (rastros):** tratado dentro de lo que controla CRYPTON (tabla anterior). Medición
-  forense en Windows ([informe](../measurements/2026-12-22-rastros-windows.md)): ningún dato de
-  la sesión fuera del medio; Windows sí registra la ejecución y la ruta del medio. Tratamiento
-  parcial por diseño, como prevé la memoria: se informa al usuario del límite.
-* **Pendiente:** medir Prefetch en Windows 11 y Amcache, la aplicación de escritorio en un Linux con GPU y una
-  memoria USB real (BAM y la CLI en Linux ya están [medidos](../measurements/2026-12-22-rastros-ci.md)). El empaquetado del medio para Windows x86-64, Linux x86-64 y
-  Linux ARM64 ya se arma, firma y verifica en el CI.
+Revisión del 2026-12-23, al cerrar la etapa 4 (memoria, § 14.4). «Tratado» significa con pruebas propias, **sin revisión externa**.
+
+| Riesgo | Estado | Evidencia | Queda |
+|---|---|---|---|
+| **R01** Robo del USB (crítico) | Tratado | ST-01 a ST-03 | Ataque fuera de línea a una credencial débil |
+| **R02** Equipo comprometido (crítico) | Parcial, por diseño | Bloqueo automático, [modo de dos equipos](../user-guide/dos-equipos.md) | Un programa hostil en el equipo ve lo que se escribe y se descifra |
+| **R03** Fuga de claves (crítico) | Tratado | ST-03, ST-10; borrado en memoria | Memoria volcada a disco por el sistema |
+| **R04** Repetir un nonce | Tratado | Clave nueva por contenedor e índice de bloque en el nonce (ADR-0003) | — |
+| **R05** Manipular un contenedor | Tratado | ST-06 a ST-09, *fuzzing* | — |
+| **R06** Forzar una versión más débil | Tratado | Versión y suite autenticadas en la cabecera; versiones desconocidas, rechazadas | Se siguen leyendo CRP 0.1 y 0.2 |
+| **R07** Actualización maliciosa (crítico) | Tratado; a la espera de la revisión externa | ST-04, ST-05, ST-11, ST-12 | Robo de la clave de publicación; versión mínima sin firmar |
+| **R08** Perder la credencial | Tratado | Copia comprobable, certificado anticipado, recordatorio | Sin copia ni credencial no hay recuperación |
+| **R09** Corrupción de datos | Tratado en software | Escritura atómica, detección de daños, avisos de Guardian | Un disco que falla: hacen falta copias |
+| **R10** Fallo de recuperación | Tratado | Restauración y reparación probadas en cada cambio | Ensayarla con una memoria USB real |
+| **R11** La IA hace algo peligroso | Cerrado en esta versión: no hay IA | ST-15, ST-16, ST-35 | Se vuelve a abrir si se añade una |
+| **R12** Batería o alimentación | Etapa 6 | En software, escritura atómica | Hardware |
+| **R13** Rastros en el equipo | Parcial, por diseño | [Windows](../measurements/2026-12-22-rastros-windows.md) y [CI](../measurements/2026-12-22-rastros-ci.md): ningún dato de la sesión fuera del medio | El sistema registra que se ejecutó y la ruta del medio |
+| **R14** Incompatibilidad | Tratado | Vectores fijos en tres plataformas | — |
+
+Por medir en R13: Prefetch en Windows 11, Amcache, la aplicación de escritorio en un Linux con GPU y una memoria USB real.

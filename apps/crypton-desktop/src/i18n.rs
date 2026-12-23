@@ -302,7 +302,7 @@ mod tests {
         out
     }
 
-    const SOURCES: [(&str, &str); 17] = [
+    const SOURCES: [(&str, &str); 21] = [
         ("app.rs", include_str!("app.rs")),
         ("app/containers.rs", include_str!("app/containers.rs")),
         ("app/decrypt.rs", include_str!("app/decrypt.rs")),
@@ -314,8 +314,12 @@ mod tests {
         ("app/fingerprint.rs", include_str!("app/fingerprint.rs")),
         ("app/steps.rs", include_str!("app/steps.rs")),
         ("app/identities.rs", include_str!("app/identities.rs")),
+        ("app/mail_groups.rs", include_str!("app/mail_groups.rs")),
+        ("app/messages.rs", include_str!("app/messages.rs")),
+        ("mail.rs", include_str!("mail.rs")),
         ("app/session.rs", include_str!("app/session.rs")),
         ("app/settings.rs", include_str!("app/settings.rs")),
+        ("app/watch.rs", include_str!("app/watch.rs")),
         ("i18n.rs", include_str!("i18n.rs")),
         ("logic.rs", include_str!("logic.rs")),
         ("theme.rs", include_str!("theme.rs")),
@@ -344,6 +348,75 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "sin traducir:\n{}", missing.join("\n"));
+    }
+
+    /// Guardian escribe sus textos fuera de la interfaz: aquí se comprueba que
+    /// todos tienen traducción y que conserva los números.
+    #[test]
+    fn every_guardian_text_is_translated() {
+        use crypton_api::guardian::{Action, Cause, Evidence, Refusal};
+        let digits = |s: &str| -> String { s.chars().filter(char::is_ascii_digit).collect() };
+        let texts = Evidence::samples()
+            .into_iter()
+            .map(|e| e.text())
+            .chain(Cause::ALL.iter().map(|c| c.text().to_owned()))
+            .chain(Action::ALL.iter().map(|a| a.text().to_owned()))
+            .chain(Refusal::ALL.iter().map(|r| r.text().to_owned()));
+        for es in texts {
+            let en = translate_dyn(&es, 0);
+            assert_ne!(en, es, "sin traducir");
+            assert_eq!(digits(&en), digits(&es), "{es} → {en}");
+        }
+    }
+
+    /// Lo mismo con los avisos al comprobar un medio, provocados de verdad.
+    #[test]
+    fn every_medium_problem_is_translated() {
+        use crypton_update::{startup_check_at, write_release, ReleaseKey, Startup, Version};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("CRYPTON");
+        let docs = root.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        for f in ["a.txt", "b.txt"] {
+            std::fs::write(docs.join(f), f).unwrap();
+        }
+        let v = Version::current();
+        let key = ReleaseKey::generate();
+        write_release(&root, &key, v, v, 1_700_000_000).unwrap();
+        std::fs::write(docs.join("a.txt"), "x").unwrap();
+        std::fs::remove_file(docs.join("b.txt")).unwrap();
+        for extra in ["docs/c.txt", "docs/a.txt.crypton-old", "manifest/x", "raro"] {
+            std::fs::write(root.join(extra), "x").unwrap();
+        }
+        let newer = Version {
+            major: v.major + 1,
+            ..v
+        };
+        let other = ReleaseKey::generate().public_key();
+        let exe = root.join("bin").join("crypton");
+        let mut seen = 0;
+        let mut check = |trusted: Option<&[u8; 32]>| {
+            let (Startup::Blocked(r) | Startup::Intact(r)) =
+                startup_check_at(&root, &exe, newer, trusted).unwrap()
+            else {
+                panic!("es un medio")
+            };
+            for es in r.problems.iter().chain(&r.warnings) {
+                assert_ne!(translate_dyn(es, 0), *es, "sin traducir");
+                seen += 1;
+            }
+        };
+        check(None);
+        check(Some(&other));
+        for broken in [Some("{"), None] {
+            let manifest = root.join("manifest").join("manifest.json");
+            match broken {
+                Some(t) => std::fs::write(manifest, t).unwrap(),
+                None => std::fs::remove_file(manifest).unwrap(),
+            }
+            check(None);
+        }
+        assert!(seen >= 18, "{seen}");
     }
 
     #[test]

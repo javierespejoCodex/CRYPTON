@@ -217,6 +217,86 @@ crypton backup-check copia.json                         # comprobar una copia si
 
 Procedimientos completos y qué hacer en cada incidente: [manual de recuperación](recuperacion.md).
 
+## 7 ter. Mensajes
+
+Mensajes entre dos personas o en grupos, **sin red**: CRYPTON crea y abre archivos, y tú los llevas en un USB, por correo o en una
+carpeta compartida. Con la aplicación (sección **Mensajes**) o con la CLI. Cada mensaje usa una clave que se borra al abrirlo: quien robe
+tus claves más tarde no puede leer los que ya abriste y borraste.
+
+Antes de empezar, cada uno importa la identidad del otro y comprueba su huella (§ 3).
+
+**Para lo más delicado**, escribe y lee en un equipo sin red: [mensajes con dos equipos](dos-equipos.md).
+
+**Con la aplicación:**
+
+1. *Crear tarjeta…* y entrégasela a tu contacto: así podrá escribirte. Con la suya, tú a él.
+2. *Abrir archivo recibido…* (o arrástralo) sirve para tarjetas, mensajes, confirmaciones y cierres.
+3. Elige el contacto, escribe y pulsa *Cifrar y guardar archivo…*. Entrega el `.crp`.
+4. El texto recibido está oculto hasta que pulsas *Mostrar el texto*. *Cerrar y borrar* lo elimina; *Conservar* lo guarda sellado.
+
+No hay botón de copiar ni borradores: lo escrito se pierde al bloquearse la sesión. En Windows, esta sección no aparece en
+las capturas de pantalla; en Linux no se puede evitar.
+
+**Con la CLI:**
+
+```powershell
+crypton message card Ana -o para-ana.crp       # Luis: permite que Ana le escriba
+crypton message receive para-ana.crp           # Ana: ya puede escribir a Luis
+crypton message send Luis -o m1.crp            # Ana: pide el texto; termina con una línea con solo un punto
+crypton message receive m1.crp                 # Luis: lo lee y decide si lo borra
+crypton message send Ana -o m2.crp             # Luis: responder también confirma lo recibido
+```
+
+* **El texto enviado no se guarda:** tampoco tú podrás volver a leerlo. Con `--attach` se añaden archivos
+  (hasta 16, y 32 MiB en total).
+* **Solo se puede enviar mientras queden claves:** unos 8 mensajes seguidos sin respuesta, y 90 días. Si se agotan, hace
+  falta que el otro responda o una tarjeta nueva. Cada tarjeta es para una sola persona.
+* **El recibido queda sellado en tu almacén hasta que lo borras** (`message delete <id>`). `message keep <id>` lo conserva.
+  `message read <id>` lo vuelve a mostrar, y `message save-attachment <id> 1 -o <archivo>` guarda un adjunto, ya sin cifrar.
+* El texto recibido se muestra con un margen `│`. Los caracteres que podrían manipular la terminal se ven como `<U+001B>`.
+
+```powershell
+crypton message list                                      # conversaciones, sin mostrar el contenido
+crypton message ack Ana -o ack.crp                        # confirmar sin responder
+crypton message resend <id> -o m1.crp                     # el archivo se perdió: crearlo igual
+crypton message notice Luis --file ana.cambio.json -o n.crp   # enviar una revocación o un cambio de identidad
+crypton message apply-notice <id>                         # aplicar el que has recibido
+crypton message close Luis -o fin.crp                     # cerrar la conversación en los dos equipos
+crypton message forget Luis                               # borrarla solo en este
+```
+
+### Grupos
+
+Un mensaje a un grupo son varios archivos, uno por miembro (hasta 16 personas, contándote). Cada uno tiene que ser contacto tuyo
+y haberte dado una tarjeta. En la aplicación: *Grupos de conversación › Nuevo grupo…* y *Escribir al grupo*.
+
+```powershell
+crypton message group create "Peña" --with Luis --with Eva   # solo aquí; los demás lo ven al recibir un mensaje
+crypton message group cards "Peña" -d tarjetas               # una tarjeta para cada uno
+crypton message group send "Peña" -d salida                  # un archivo por miembro, en una carpeta que ya exista
+crypton message group adopt <id>                             # usar la lista de un mensaje recibido
+crypton message group edit "Peña" --remove Eva               # dejar de enviarle; --add y --rename
+crypton message group list                                   # grupos y a quién puedes escribir
+```
+
+* **Los nombres de los archivos no dicen para quién son.** CRYPTON lo indica al crearlos. Si te equivocas, el otro no podrá abrirlo.
+* **Se envía a todos o a nadie.** Si no puedes escribir a alguien, se dice a quién y no se crea nada.
+* **Cada uno tiene su propia lista.** Si sacas a alguien, los demás le siguen enviando hasta que adopten el cambio. Al recibir un
+  mensaje cuya lista no coincide con la tuya, se muestra la diferencia. Antes de adoptarla, confirma el cambio con quien lo hizo.
+* **El código del mensaje** es igual para todos. Si dudas de que todos hayáis recibido lo mismo, comparadlo por teléfono.
+* Quien sale del grupo conserva lo que ya recibió.
+
+**Límites:**
+
+* Si el equipo está infectado, el atacante ve lo que escribes y lees en él.
+* El texto queda en la ventana de la terminal, y puede que en su historial: ciérrala al terminar. Un texto en un archivo
+  (`--text-file`) sigue ahí sin cifrar.
+* Las conversaciones no entran en las copias de seguridad: tras restaurar una hace falta una tarjeta nueva.
+* Restaurar una copia de la carpeta de datos hecha a mano, o usar la misma identidad en dos equipos, rompe la conversación.
+
+Desde un programa, la credencial va en la primera línea de la entrada y el texto detrás (con `--credential-stdin`). En Windows
+PowerShell 5.1 las tildes se pierden al pasar texto por una tubería: usa `--text-file`.
+
 ## 8. Automatización
 
 `--credential-stdin` lee la credencial de la primera línea de la entrada estándar.
@@ -228,7 +308,7 @@ soportado · `3` autenticación fallida o bloqueada · `4` ninguna identidad pro
 · `5` se exigió firma de confianza y no la hay · `6` el rol de la cuenta no permite la operación
 · `7` la información de revocación está obsoleta y la política lo rechaza · `8` el software del
 medio portable está alterado, incompleto o bloqueado · `9` paquete de instalación rechazado
-(firma, integridad o versión).
+(firma, integridad o versión) · `10` mensaje rechazado, o que no se puede enviar (por ejemplo, sin claves).
 
 `--key-file <archivo>` (o `CRYPTON_KEY_FILE`) aporta el archivo de clave de las cuentas que lo
 exigen.
@@ -241,8 +321,10 @@ crypton --account mantenimiento diagnose
 
 Para el operador o el administrador. No desella ninguna clave. Muestra el estado del almacén y
 detecta problemas: cuentas bloqueadas, información de revocación obsoleta, autoridades revocadas,
-ausencia de identidades activas o temporales de una operación interrumpida. También muestra los
-últimos eventos del registro.
+ausencia de identidades activas, temporales de una operación interrumpida o falta de una copia de
+seguridad reciente. También un registro de eventos ilegible o con fechas futuras, poco espacio en el
+disco y, en Linux, una carpeta de datos abierta a otros usuarios. De cada uno dice la causa probable, en qué se basa (con un código entre
+corchetes, siempre el mismo) y qué hacer. También muestra los últimos eventos del registro.
 
 ## 9. Registro de eventos
 
@@ -316,14 +398,17 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   nombre). La clave privada nunca se muestra. **Huella…** la enseña en palabras y en QR y permite
   marcar un contacto como comprobado. **Renovar…** crea un solo archivo para tus contactos, que lo
   importan con *Importar contacto…*.
-* **Guardian**: estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
-  fijas, no IA), alertas de la sesión, recuperación controlada (reparar el software del medio,
-  aplicar listas de revocación) y **rastros en este equipo** (limpiar la caché de la GPU y MuiCache).
+* **Mensajes**: conversar con un contacto o un grupo intercambiando archivos (§ 7 ter).
+* **Guardian**: con la sesión abierta repite sus comprobaciones cada minuto (los archivos de un medio
+  portable, cada 10) y avisa de lo nuevo; *Comprobar ahora* lo hace al momento. Si cambia el software
+  del medio, bloquea la sesión. No es un antivirus. Muestra el estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
+  fijas, no IA; si CRYPTON puede encargarse, *Revisar y aplicar…* explica qué hará y pide confirmación), alertas de la sesión, recuperación controlada (aplicar
+  listas de revocación, copias) y **rastros en este equipo** (limpiar la caché de la GPU y MuiCache).
 * **Configuración**: idioma, tamaño del texto, aspecto (claro, oscuro o el del sistema), tiempo de
   bloqueo, credencial (con medidor y *Sugerir una frase*), archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
-Teclado: **Ctrl+1…Ctrl+7** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
+Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
 un diálogo de confirmación y **Tab** recorre los controles.
 
 La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**
@@ -392,6 +477,18 @@ crypton medium install --from paquete\CRYPTON --to F:\CRYPTON   # instalar o act
 crypton medium repair                                    # reinstalar desde recovery/ (CU-12)
 ```
 
+* `repair` solo actúa si el medio está alterado y su copia de recuperación está intacta y firmada. Si no,
+  indica un paquete firmado de la misma versión con `--from <paquete>`. Desde la pantalla, la reparación pide confirmación.
+* Guardian desde la terminal:
+
+  ```powershell
+  crypton guardian status                    # estado y recomendaciones, sin credencial ni nombres
+  crypton guardian plan                      # qué puede arreglar CRYPTON ahora, sin hacerlo
+  crypton guardian apply clean_temporaries   # borrar restos (administrador u operador)
+  crypton guardian apply repair_software     # como medium repair, para el medio en uso
+  ```
+
+  `apply` explica la causa y pide confirmación. `status` termina con el código 8 si el programa del medio está alterado.
 * `install` solo acepta paquetes firmados con la clave de publicación y de versión posterior a la
   instalada. Nunca acepta versiones bloqueadas por una publicación posterior. Si rechaza el
   paquete (código 9), el medio no cambia.

@@ -38,10 +38,23 @@ fn body() -> Body {
         content: Content::Text {
             text: crypton_types::Secret::new("Vector de CRYPTON: ñ, 日本, 🔑".into()),
             attachments: vec![Attachment::new("dato.bin", (0..=255).collect()).unwrap()],
+            group: None,
         },
     }
 }
 
+/// El mismo mensaje, enviado a un grupo de tres.
+fn group_body() -> Body {
+    let mut body = body();
+    let eva = person("Eva", 0x60).fp();
+    let members = vec![eva, body.from, body.to];
+    if let Content::Text { group, .. } = &mut body.content {
+        *group = Some(GroupHeader::with_send([0x66; 16], [0x77; 16], "Peña ñ", members).unwrap());
+    }
+    body
+}
+
+const GROUP: &[u8] = include_bytes!("vectors/grupo-v0.1.body");
 const BODY: &[u8] = include_bytes!("vectors/mensaje-v0.1.body");
 const CARD: &[u8] = include_bytes!("vectors/tarjeta-v0.1.crpc");
 const MESSAGE: &[u8] = include_bytes!("vectors/mensaje-v0.1.crp");
@@ -52,11 +65,61 @@ fn the_body_is_written_byte_by_byte() {
     assert_eq!(BODY.len(), 16 * 1024);
     let parsed = Body::parse(BODY).unwrap();
     assert_eq!(parsed.encode().unwrap().expose(), BODY);
-    let Content::Text { text, attachments } = parsed.content else {
+    let Content::Text {
+        text, attachments, ..
+    } = parsed.content
+    else {
         panic!()
     };
     assert_eq!(text.expose(), "Vector de CRYPTON: ñ, 日本, 🔑");
     assert_eq!(attachments[0].name(), "dato.bin");
+}
+
+#[test]
+fn the_group_is_written_byte_by_byte() {
+    assert_eq!(group_body().encode().unwrap().expose(), GROUP);
+    let parsed = Body::parse(GROUP).unwrap();
+    assert_eq!(parsed.encode().unwrap().expose(), GROUP);
+    let Content::Text {
+        text,
+        attachments,
+        group: Some(g),
+    } = parsed.content
+    else {
+        panic!()
+    };
+    assert_eq!((g.name(), g.members().len()), ("Peña ñ", 3));
+    assert_eq!(hex::encode(g.code(text.expose(), &attachments)), GROUP_CODE);
+    assert_ne!(
+        g.code("otro texto", &attachments),
+        g.code(text.expose(), &attachments)
+    );
+    assert_ne!(
+        g.code(text.expose(), &[]),
+        g.code(text.expose(), &attachments)
+    );
+}
+
+#[test]
+fn group_lists_must_include_both_parties() {
+    let (a, b) = people();
+    let eva = person("Eva", 0x60).fp();
+    let list = |m: Vec<_>| GroupHeader::new([1; 16], "x", m);
+    assert!(list(vec![a.fp()]).is_err());
+    assert!(list(vec![a.fp(), a.fp()]).is_err());
+    let many = (0..17).map(|i| crypton_types::Fingerprint::from_bytes([i; 32]));
+    assert!(list(many.clone().take(16).collect()).is_ok());
+    assert!(list(many.collect()).is_err());
+    for name in ["", " a", "a\nb", "a\u{202e}b", &"a".repeat(65)] {
+        assert!(check_group_name(name).is_err(), "{name:?}");
+    }
+    for members in [vec![a.fp(), eva], vec![b.fp(), eva]] {
+        let mut body = body();
+        if let Content::Text { group, .. } = &mut body.content {
+            *group = Some(list(members).unwrap());
+        }
+        assert!(body.encode().is_err());
+    }
 }
 
 #[test]
@@ -86,13 +149,16 @@ fn both_layers_of_the_message_open() {
 /// se escribe exactamente así: no hay dos formas de decir lo mismo.
 #[test]
 fn the_encoding_is_canonical() {
-    let used = 600;
-    for i in (0..used).chain((used..BODY.len()).step_by(97)) {
-        for bit in [1, 0x80] {
-            let mut bad = BODY.to_vec();
-            bad[i] ^= bit;
-            if let Ok(b) = Body::parse(&bad) {
-                assert_eq!(b.encode().unwrap().expose(), &bad, "byte {i}");
+    // Hasta aquí hay contenido; el resto es relleno.
+    let used = 2300;
+    for good in [BODY, GROUP] {
+        for i in (0..used).chain((used..good.len()).step_by(97)) {
+            for bit in [1, 0x80] {
+                let mut bad = good.to_vec();
+                bad[i] ^= bit;
+                if let Ok(b) = Body::parse(&bad) {
+                    assert_eq!(b.encode().unwrap().expose(), &bad, "byte {i}");
+                }
             }
         }
     }
@@ -103,7 +169,7 @@ fn the_encoding_is_canonical() {
 
 #[test]
 fn vector_files_have_not_changed() {
-    let sums: Vec<String> = [BODY, CARD, MESSAGE]
+    let sums: Vec<String> = [BODY, CARD, MESSAGE, GROUP]
         .iter()
         .map(|v| hex::encode(sha256(v)))
         .collect();
@@ -113,8 +179,19 @@ fn vector_files_have_not_changed() {
             "e1f5a21ae9652514a59420ab2dfc83a1e14f172d414a2bec84cefdc9759d03d9",
             "8306d67d0e67ab10fda4491e2145459e8179ebaaec7992aa15f9eccd3cbb3063",
             "1981a2269cf0a9d4e2d5a3bdeb5db6e9b9cad3314815557e27d81a17551d7aa1",
+            "e19e0306f876754cfd8c58e4cdcdfb7906ad0db18e01f2f668d95bb44a3883be",
         ]
     );
+}
+
+const GROUP_CODE: &str = "4c03894ef73ffd2ffb5937fc2f31802a03a94b9aa852b12c3e9e4195ba22ea68";
+
+#[test]
+#[ignore = "generó el vector una sola vez"]
+fn generate_group_vector() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/grupo-v0.1.body");
+    assert!(std::fs::read(path).unwrap().is_empty());
+    std::fs::write(path, group_body().encode().unwrap().expose()).unwrap();
 }
 
 #[test]

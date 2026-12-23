@@ -376,6 +376,28 @@ pub fn notice(ui: &mut Ui, level: Level, text: impl Into<String>) {
         });
 }
 
+/// Aviso con título y detalle debajo.
+pub fn notice_with(
+    ui: &mut Ui,
+    level: Level,
+    title: impl Into<String>,
+    detail: impl FnOnce(&mut Ui),
+) {
+    Frame::new()
+        .fill(level.background())
+        .stroke(Stroke::new(1.0, level.color()))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(level.symbol()).color(level.color()).strong());
+                ui.label(RichText::new(title.into()).color(ink()).strong());
+            });
+            detail(ui);
+        });
+}
+
 /// Etiqueta corta de estado («ACTIVA», «BLOQUEADA»…).
 pub fn badge(ui: &mut Ui, level: Level, text: &str) {
     Frame::new()

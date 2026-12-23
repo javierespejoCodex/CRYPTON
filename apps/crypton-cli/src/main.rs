@@ -5,16 +5,21 @@
 
 #![allow(clippy::print_stdout)]
 
+mod groups;
+mod guardian;
+mod messages;
+
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use crypton_api::portable::{self, InstallMode, MediumReport, SignatureCheck, Startup};
+use crypton_api::portable::{self, MediumReport, SignatureCheck, Startup};
 use crypton_api::{
     default_home, now_unix, Credential, Crypton, EncryptChoices, Error, IdentitySummary, KeyFile,
-    PlatformInfo, Profile, RevocationFreshness, RevocationReason, RevocationStatus, RevokedBy,
-    Role, SignatureStatus, TrustState, API_VERSION, DAY_SECS, MIN_CREDENTIAL_LEN,
+    PlatformInfo, Profile, RevocationFreshness, RevocationListReport, RevocationReason,
+    RevocationStatus, RevokedBy, Role, SignatureStatus, TrustState, API_VERSION, DAY_SECS,
+    MIN_CREDENTIAL_LEN,
 };
 
 #[derive(Parser, Debug)]
@@ -108,6 +113,9 @@ enum Cmd {
     },
     /// Muestra los metadatos públicos de un contenedor, sin credencial (CU-06).
     Inspect { input: PathBuf },
+    /// Mensajes con un contacto, en archivos que os intercambiáis (sin red).
+    #[command(subcommand)]
+    Message(messages::MessageCmd),
     /// Guarda una copia de seguridad del almacén (las claves siguen selladas).
     Backup {
         #[arg(short, long)]
@@ -130,6 +138,9 @@ enum Cmd {
     Revocation(RevocationCmd),
     /// Diagnóstico del almacén sin usar claves (operador o administrador).
     Diagnose,
+    /// Vigilancia de CRYPTON: estado, qué se puede arreglar y arreglarlo.
+    #[command(subcommand)]
+    Guardian(guardian::GuardianCmd),
     /// Medio portable: integridad del software, instalación, actualización y reparación.
     #[command(subcommand)]
     Medium(MediumCmd),
@@ -305,12 +316,13 @@ enum MediumCmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Reinstala el software desde la copia firmada de recovery/ (CU-12).
+    /// Reinstala la misma versión del software desde la copia firmada de
+    /// recovery/ o desde un paquete firmado (CU-12).
     Repair {
         #[arg(long)]
         root: Option<PathBuf>,
-        #[arg(long)]
-        pubkey: Option<String>,
+        #[command(flatten)]
+        from: guardian::From,
         #[arg(long)]
         yes: bool,
     },
@@ -373,14 +385,15 @@ fn exit_code(e: &Error) -> u8 {
         Error::StaleRevocationList(_) => 7,
         Error::SoftwareIntegrity(_) => 8,
         Error::PackageRejected(_) => 9,
+        Error::Message(_) => 10,
         e if e.is_integrity() => 2,
         _ => 1,
     }
 }
 
 /// Comprobación de integridad al arrancar desde un medio (SC-02, ST-04).
-/// Con el software alterado solo se permiten `medium` (diagnóstico y
-/// reparación) e `info`.
+/// Con el software alterado solo se permiten `medium` y `guardian` (diagnóstico
+/// y reparación), `host` e `info`.
 fn startup_gate(cmd: &Cmd) -> Result<(), Error> {
     if let Some(root) = portable::portable_root() {
         // Restos de una actualización anterior (el ejecutable sustituido no
@@ -407,7 +420,10 @@ fn startup_gate(cmd: &Cmd) -> Result<(), Error> {
             for p in &r.problems {
                 eprintln!("problema: {p}");
             }
-            if matches!(cmd, Cmd::Medium(_) | Cmd::Info | Cmd::Host(_)) {
+            if matches!(
+                cmd,
+                Cmd::Medium(_) | Cmd::Guardian(_) | Cmd::Info | Cmd::Host(_)
+            ) {
                 eprintln!("aviso: el software de este medio no está íntegro; solo se permite diagnosticar y reparar");
                 Ok(())
             } else {
@@ -823,6 +839,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             );
         }
 
+        Cmd::Message(cmd) => messages::run(&ctx, cmd)?,
+
         Cmd::Backup { output, force } => {
             let c = ctx.open()?;
             let cred = ctx.credential_for(&c)?;
@@ -1185,30 +1203,7 @@ fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Revocation(RevocationCmd::Import { file }) => {
             let mut c = ctx.open()?;
             let r = c.import_revocation_list(&std::fs::read_to_string(&file)?)?;
-            println!(
-                "Lista aplicada: emisor {} ({}), secuencia {}, emitida hace {} días",
-                r.issuer.name,
-                r.issuer.fingerprint.display_short(),
-                r.sequence,
-                now_unix().saturating_sub(r.issued_at_unix) / DAY_SECS
-            );
-            for id in &r.newly_revoked {
-                println!(
-                    "Revocada: {} ({}) → {}",
-                    id.name,
-                    id.fingerprint.display_short(),
-                    id.trust
-                );
-            }
-            if r.newly_revoked.is_empty() {
-                println!("Ninguna identidad conocida cambia de estado.");
-            }
-            if r.unknown_entries > 0 {
-                println!(
-                    "{} entradas de identidades que no conoces.",
-                    r.unknown_entries
-                );
-            }
+            print_revocation_list(&r);
         }
 
         Cmd::Medium(MediumCmd::Verify { root, pubkey }) => {
@@ -1260,7 +1255,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 portable::DATA_DIRS.join("/, ") + "/"
             );
             ctx.confirm("¿Instalar?", yes)?;
-            let r = portable::install(&from, &to, &key, InstallMode::Update)?;
+            let r = portable::install(&from, &to, &key)?;
             match r.previous {
                 Some(p) => println!("Actualizado de {p} a {}.", r.installed),
                 None => println!("Instalada la versión {} en un medio nuevo.", r.installed),
@@ -1271,25 +1266,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             print_medium(&r.after);
         }
 
-        Cmd::Medium(MediumCmd::Repair { root, pubkey, yes }) => {
-            let root = medium_root(root)?;
-            let key = trusted_key(pubkey.as_deref(), true)?.expect("clave exigida");
-            let before = portable::verify_medium(&root, Some(&key))?;
-            print_medium(&before);
-            let rec = portable::recovery_package(&root).ok_or_else(|| {
-                Error::Policy(
-                    "el medio no tiene copia de recuperación de la versión instalada; \
-                     instala de nuevo desde un paquete firmado con `crypton medium install`"
-                        .into(),
-                )
-            })?;
-            println!("Se reinstalará el software desde {}.", rec.display());
-            println!("No se tocan: {}.", portable::DATA_DIRS.join("/, ") + "/");
-            ctx.confirm("¿Reparar?", yes)?;
-            let r = portable::install(&rec, &root, &key, InstallMode::Repair)?;
-            println!("Reinstalada la versión {}.", r.installed);
-            print_medium(&r.after);
+        Cmd::Medium(MediumCmd::Repair { root, from, yes }) => {
+            guardian::repair(&ctx, root, &from, yes)?;
         }
+
+        Cmd::Guardian(cmd) => guardian::run(&ctx, cmd)?,
 
         Cmd::Diagnose => {
             let c = ctx.open()?;
@@ -1314,18 +1295,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                 "Registro de eventos: {} entradas · temporales sin borrar: {}",
                 d.event_log_entries, d.leftover_temp_files
             );
-            if d.findings.is_empty() {
-                println!("Sin problemas detectados.");
-            } else {
-                println!("Problemas:");
-                for f in &d.findings {
-                    println!("  ⚠ {f}");
-                }
-            }
+            guardian::print_diagnosis(&c, &d)?;
             if !d.recent_events.is_empty() {
                 println!("Últimos eventos:");
                 for e in &d.recent_events {
-                    println!("  {e}");
+                    // Un registro manipulado no debe poder dar órdenes a la terminal.
+                    println!("{}", messages::printable(e).expose());
                 }
             }
         }
@@ -1351,6 +1326,33 @@ fn freshness_text(st: &RevocationStatus) -> String {
         RevocationFreshness::Stale { .. } => {
             format!("⚠ {}", st.warning(now).unwrap_or_else(|| "obsoleta".into()))
         }
+    }
+}
+
+fn print_revocation_list(r: &RevocationListReport) {
+    println!(
+        "Lista aplicada: emisor {} ({}), secuencia {}, emitida hace {} días",
+        r.issuer.name,
+        r.issuer.fingerprint.display_short(),
+        r.sequence,
+        now_unix().saturating_sub(r.issued_at_unix) / DAY_SECS
+    );
+    for id in &r.newly_revoked {
+        println!(
+            "Revocada: {} ({}) → {}",
+            id.name,
+            id.fingerprint.display_short(),
+            id.trust
+        );
+    }
+    if r.newly_revoked.is_empty() {
+        println!("Ninguna identidad conocida cambia de estado.");
+    }
+    if r.unknown_entries > 0 {
+        println!(
+            "{} entradas de identidades que no conoces.",
+            r.unknown_entries
+        );
     }
 }
 

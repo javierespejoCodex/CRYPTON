@@ -19,8 +19,38 @@
 - **Protocolo de mensajes** (etapa 3, ADR-0020): formato, tarjetas, claves de un solo uso y reglas de la
   conversación, con vectores fijos y un modelo formal.
 - **Mensajes en el núcleo** (ADR-0021): enviar, recibir, confirmar, reenviar, conservar y cerrar, con las
-  conversaciones selladas en `mensajes/` y fuera de las copias de seguridad. Ni la aplicación ni la CLI
-  lo ofrecen todavía.
+  conversaciones selladas en `mensajes/` y fuera de las copias de seguridad.
+- **Mensajes en la CLI** (`crypton message`): dos instalaciones conversan intercambiando archivos. El texto no se
+  admite como argumento, para que no quede en el historial, y el recibido se muestra sin que pueda manipular la
+  terminal. Código de salida nuevo: `10`.
+- **Mensajes en el escritorio** (sección *Mensajes*, en español e inglés): el texto recibido está oculto hasta pedirlo, no hay
+  botón de copiar ni borradores en disco y, en Windows, la sección no aparece en las capturas de pantalla. Todo
+  desaparece al bloquear la sesión.
+- **Grupos de conversación** (ADR-0022), en el escritorio y con `crypton message group`: hasta 16 personas, con un archivo
+  cifrado para cada una. Se envía a todos o a nadie. Cada mensaje dice quién lo recibe; si no coincide con tu grupo, se
+  muestra la diferencia y decides tú. Un código permite comprobar que todos recibieron lo mismo.
+- **Guardian explica cada aviso** (ADR-0024): causa probable, en qué se basa y qué hacer, en el escritorio y en
+  `crypton diagnose`. Las reglas están en un módulo nuevo, `crypton-guardian`, que solo recibe cantidades y
+  códigos: ningún nombre, ruta ni huella. Ahora avisa también de las copias de seguridad.
+- **`crypton guardian status`, `plan` y `apply`**: ver el estado sin credencial, saber qué puede arreglar CRYPTON y
+  hacerlo tras confirmar.
+- Si falla la copia de recuperación del medio, se repara con un paquete firmado de la misma versión:
+  `crypton medium repair --from <paquete>`, o eligiendo su carpeta en la pantalla. Antes no se podía.
+- Corregido: los problemas al comprobar un medio salían en español con la interfaz en inglés.
+- **Guardian: motor de políticas.** Reparar el programa y borrar temporales pasan por un plan comprobado, que se
+  confirma, caduca a los 5 minutos y vale una vez. La pantalla de software alterado ahora pide confirmación, un
+  usuario normal no puede reparar con la sesión abierta y `crypton medium repair` no hace nada si el medio está
+  íntegro. Los temporales de menos de 10 minutos ya no se avisan ni se borran: pueden estar en uso.
+- **Guardian vigila con la sesión abierta**: repite las comprobaciones cada minuto (los archivos de un medio portable,
+  cada 10) y avisa una vez de cada problema nuevo. Detecta además un registro de eventos dañado o acortado, un reloj que
+  se atrasa, poco espacio, mensajes guardados dañados y, en Linux, una carpeta de datos abierta a otros usuarios. Si
+  cambia el software del medio, bloquea la sesión.
+- Recinto para ejecutar programas ajenos sin red ni acceso a archivos (ADR-0025). La aplicación y la CLI no
+  lo usan.
+- Guardian muestra primero el origen del problema: por ejemplo, el disco lleno antes que la instalación que dejó a medias.
+- Medido un asistente de IA local para Guardian: acierta menos que las reglas, así que no se incluye
+  ([informe](docs/measurements/2026-12-23-asistente.md)).
+- Guía del [modo de dos equipos](docs/user-guide/dos-equipos.md): escribir y leer en un equipo sin red.
 - Escritorio: **modo oscuro** (claro, oscuro o el del sistema), **tiempo de bloqueo** de 1, 2, 5, 10 o 15
   minutos y **primeros pasos** guiados en Inicio.
 

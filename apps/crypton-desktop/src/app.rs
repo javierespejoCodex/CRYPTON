@@ -15,11 +15,14 @@ mod fingerprint;
 mod guardian;
 mod home;
 mod identities;
+mod mail_groups;
+mod messages;
 mod session;
 mod settings;
 #[cfg(test)]
 mod snapshots;
 mod steps;
+pub(crate) mod watch;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -28,8 +31,8 @@ use std::time::Duration;
 use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, BackupStatus, Credential, DecryptReport, DiagnosticReport,
-    EncryptReport, Fingerprint, IdentitySummary, InspectReport, PlatformInfo, Profile,
-    RevocationReason, RevocationStatus, Role, Session, SessionState, VerifyReport,
+    EncryptReport, Fingerprint, IdentitySummary, InspectReport, KeystoreHealth, PlatformInfo,
+    Profile, RevocationReason, RevocationStatus, Role, Session, SessionState, VerifyReport,
 };
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -67,6 +70,8 @@ enum Target {
     VerifyBackup,
     IssueList(Fingerprint),
     ImportList,
+    /// Paquete firmado con el que reparar (software alterado).
+    RepairPackage,
     /// Archivo de clave para desbloquear (pantalla bloqueada).
     LoginKeyFile,
     /// Dónde guardar un archivo de clave nuevo.
@@ -75,6 +80,21 @@ enum Target {
     RestoreBackup,
     /// Archivo de clave de la cuenta de la copia (primer uso).
     RestoreKeyFile,
+    /// Mensaje o tarjeta recibidos.
+    MailIn,
+    /// Dónde guardar el archivo para el contacto.
+    MailOut(messages::Pending),
+    /// Archivos que adjuntar.
+    MailAttach,
+    /// Documento que enviar como aviso.
+    MailNotice,
+    /// Dónde guardar un adjunto, ya sin cifrar.
+    MailAttachment,
+    MailResend,
+    /// Carpeta para los archivos de un grupo.
+    MailGroupDir {
+        cards: bool,
+    },
 }
 
 /// Restaurar una copia en el primer uso.
@@ -273,6 +293,8 @@ pub struct CryptonApp {
     accounts: Vec<AccountSummary>,
     revocation: Option<RevocationStatus>,
     backup: BackupStatus,
+    /// Resumen sin nombres para Guardian.
+    health: Option<KeystoreHealth>,
     /// Cuenta elegida en la pantalla de desbloqueo.
     login_account: Option<String>,
     /// Archivo de clave elegido para desbloquear (segundo factor).
@@ -297,6 +319,8 @@ pub struct CryptonApp {
     /// Bloqueo que evita dos ventanas con la misma carpeta de datos.
     window: Claim,
     last_poll: Option<std::time::Instant>,
+    /// Comprobaciones periódicas de Guardian.
+    watch: watch::Watch,
     /// Grupos de destinatarios (fuera del almacén de claves).
     groups: Groups,
     /// Destinatarios del último cifrado de esta sesión; no se guarda en disco.
@@ -309,10 +333,16 @@ pub struct CryptonApp {
     dec: DecryptForm,
     cont: ContainersForm,
     restore: RestoreForm,
+    mail: messages::MailForm,
+    /// La ventana está excluida de las capturas de pantalla.
+    capture_blocked: bool,
     revoke: Option<RevokeDialog>,
     rotate: Option<RotateDialog>,
     fingerprint: Option<fingerprint::FingerprintDialog>,
-    confirm_repair: bool,
+    /// Plan de Guardian pendiente de confirmar.
+    plan: Option<crypton_api::guardian::Plan>,
+    /// Clave de publicación incluida al compilar.
+    release_key: Option<[u8; 32]>,
     pending_rotate_name: String,
     keys: KeysForm,
     admin: AdminForm,
@@ -366,6 +396,7 @@ impl CryptonApp {
             accounts: view.accounts,
             revocation: view.revocation,
             backup: view.backup,
+            health: view.health,
             login_account: None,
             login_key_file: None,
             startup,
@@ -379,6 +410,7 @@ impl CryptonApp {
             pending_open: vec![],
             window: Claim::Unknown,
             last_poll: None,
+            watch: watch::Watch::new(),
             groups,
             last_recipients: BTreeSet::new(),
             cred_input: String::new(),
@@ -388,10 +420,13 @@ impl CryptonApp {
             dec: DecryptForm::default(),
             cont: ContainersForm::default(),
             restore: RestoreForm::default(),
+            mail: messages::MailForm::new(),
+            capture_blocked: false,
             revoke: None,
             rotate: None,
             fingerprint: None,
-            confirm_repair: false,
+            plan: None,
+            release_key: crypton_api::portable::embedded_release_key(),
             pending_rotate_name: String::new(),
             keys: KeysForm::default(),
             admin: AdminForm::default(),
@@ -462,6 +497,7 @@ impl CryptonApp {
             self.accounts = view.accounts;
             self.revocation = view.revocation;
             self.backup = view.backup;
+            self.health = view.health;
             self.push(
                 Level::Info,
                 tr("Otro programa ha cambiado el almacén: la vista se ha actualizado."),
@@ -692,10 +728,11 @@ impl CryptonApp {
         }
         self.inspect = None;
         self.cont.verify = None;
+        self.mail.lock();
         self.revoke = None;
         self.rotate = None;
         self.fingerprint = None;
-        self.confirm_repair = false;
+        self.plan = None;
         self.keys.clear();
         self.admin.clear();
         self.diagnostic = None;
@@ -714,6 +751,9 @@ impl CryptonApp {
         ) {
             self.section = Section::Home;
         }
+        self.watch.restart(vec![]);
+        let known = self.advice().iter().map(|a| a.cause).collect();
+        self.watch.restart(known);
     }
 
     fn handle(&mut self, done: Done) {
@@ -724,6 +764,7 @@ impl CryptonApp {
         self.accounts = done.view.accounts;
         self.revocation = done.view.revocation;
         self.backup = done.view.backup;
+        self.health = done.view.health;
         let origin = self.origin.take();
         match done.result {
             Ok(Outcome::Restored(c, me)) => {
@@ -777,7 +818,7 @@ impl CryptonApp {
                 self.push(Level::Ok, m);
             }
             Ok(Outcome::Diagnosed(r)) => {
-                let level = if r.findings.is_empty() {
+                let level = if r.health.problems() == 0 {
                     Level::Ok
                 } else {
                     Level::Warn
@@ -786,7 +827,7 @@ impl CryptonApp {
                     level,
                     trf(
                         "Diagnóstico completado: {} hallazgos.",
-                        &[&r.findings.len()],
+                        &[&r.health.problems()],
                     ),
                 );
                 self.last_check = Some((now, "diagnóstico del almacén"));
@@ -794,7 +835,16 @@ impl CryptonApp {
             }
             Ok(Outcome::Message(m)) => {
                 self.new_identity_name.clear();
+                if origin == Some(Section::Messages) {
+                    self.mail.note(m.clone());
+                }
                 self.push(Level::Ok, m);
+            }
+            // Si la sesión se bloqueó entretanto, no se enseña nada.
+            Ok(Outcome::Mail(done)) => {
+                if self.active() {
+                    self.handle_mail(*done);
+                }
             }
             Ok(Outcome::ContactImported(r)) => {
                 let c = &r.contact;
@@ -803,6 +853,9 @@ impl CryptonApp {
                     None => trf("Contacto «{}» importado ({}).", &[&c.name, &c.fingerprint.display_short()]),
                 };
                 // Importar y comprobar van seguidos: se ofrece en el momento.
+                if origin == Some(Section::Messages) {
+                    self.mail.note(m.clone());
+                }
                 if !c.verified {
                     self.fingerprint = Some(fingerprint::FingerprintDialog::new(c.fingerprint));
                 }
@@ -942,6 +995,7 @@ impl CryptonApp {
                         self.dec.error = Some(msg.clone());
                     }
                     Some(Section::Containers) => self.cont.error = Some(msg.clone()),
+                    Some(Section::Messages) => self.mail.fail(msg.clone()),
                     _ => {}
                 }
                 self.push(Level::Error, msg);
@@ -1183,6 +1237,7 @@ impl CryptonApp {
             Key::Num5,
             Key::Num6,
             Key::Num7,
+            Key::Num8,
         ];
         for (k, s) in keys.into_iter().zip(Section::ALL) {
             if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, k)))
@@ -1195,7 +1250,8 @@ impl CryptonApp {
             self.revoke = None;
             self.rotate = None;
             self.fingerprint = None;
-            self.confirm_repair = false;
+            self.plan = None;
+            self.mail.close_dialog();
         }
     }
 
@@ -1229,11 +1285,15 @@ impl CryptonApp {
         if !path.is_file() {
             return;
         }
+        if self.section == Section::Messages {
+            self.receive_file(ctx, path);
+            return;
+        }
         match self.section {
             Section::Containers => self.inspect_container(ctx, path),
             _ => self.push(
                 Level::Info,
-                tr("Para usar un archivo arrastrado, abre Cifrar, Descifrar o Contenedores."),
+                tr("Para usar un archivo arrastrado, abre Cifrar, Descifrar, Contenedores o Mensajes."),
             ),
         }
     }
@@ -1309,6 +1369,16 @@ impl CryptonApp {
             return;
         };
         match target {
+            Target::MailIn => self.receive_file(ctx, path),
+            Target::MailOut(what) => self.send_pending(ctx, what, path),
+            Target::MailAttach => self.mail.attach(vec![path]),
+            Target::MailNotice => self.notice_picked(path),
+            Target::MailAttachment => self.save_attachment(ctx, path),
+            Target::MailResend => self.save_again(ctx, path),
+            Target::MailGroupDir { cards } => self.send_to_group(ctx, cards, path),
+            Target::RepairPackage => {
+                self.prepare_from(crypton_api::guardian::Action::RepairSoftware, Some(&path))
+            }
             Target::LoginKeyFile => self.login_key_file = Some(path),
             Target::RestoreBackup => self.restore.backup = Some(path),
             Target::RestoreKeyFile => self.restore.key_file = Some(path),
@@ -1468,6 +1538,7 @@ impl eframe::App for CryptonApp {
         self.poll_other_processes(ctx);
         // El bloqueo por inactividad no puede depender de que se dibuje.
         self.lock_if_inactive(now_unix());
+        self.watch_tick(ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
@@ -1507,6 +1578,7 @@ impl CryptonApp {
         self.shortcuts(&ctx);
         self.dropped_file(&ctx);
         self.open_pending(&ctx);
+        self.mail_housekeeping(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
 
         // Ancho lógico de la ventana: por debajo de este umbral la barra
@@ -1578,14 +1650,16 @@ impl CryptonApp {
             self.revoke_window(&ctx);
             self.rotate_window(&ctx);
             self.fingerprint_window(&ctx);
+            self.mail_window(&ctx);
         }
-        self.repair_window(&ctx);
+        self.plan_window(&ctx);
         self.dialog.update(&ctx);
         if let Some(paths) = self.dialog.take_picked_multiple() {
             let target = self.target.take();
             if self.active() {
                 match target {
                     Some(Target::DecryptInput) => self.set_decrypt_inputs(&ctx, &paths),
+                    Some(Target::MailAttach) => self.mail.attach(paths),
                     _ => self.set_encrypt_inputs(&paths),
                 }
             }
@@ -1593,7 +1667,12 @@ impl CryptonApp {
         if let Some(path) = self.dialog.take_picked() {
             let before_session = matches!(
                 self.target,
-                Some(Target::LoginKeyFile | Target::RestoreBackup | Target::RestoreKeyFile)
+                Some(
+                    Target::RepairPackage
+                        | Target::LoginKeyFile
+                        | Target::RestoreBackup
+                        | Target::RestoreKeyFile
+                )
             );
             if self.active() || before_session {
                 self.handle_picked(&ctx, path);
@@ -1745,6 +1824,7 @@ impl CryptonApp {
                 Section::Decrypt => self.decrypt_screen(ui),
                 Section::Containers => self.containers_screen(ui),
                 Section::Identities => self.identities_screen(ui),
+                Section::Messages => self.messages_screen(ui),
                 Section::Guardian => self.guardian_screen(ui),
                 Section::Settings => self.settings_screen(ui),
             }

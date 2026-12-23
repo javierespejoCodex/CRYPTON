@@ -1,7 +1,8 @@
 //! Pantallas fuera de sesión: crear el almacén, desbloquear y software del
 //! medio no íntegro (especificación § 8).
 
-use crypton_api::portable::{self, InstallMode, MediumReport, Startup};
+use crypton_api::guardian::Action;
+use crypton_api::portable::{self, MediumReport};
 use crypton_api::{now_unix, Credential, Profile, SessionState, MIN_CREDENTIAL_LEN};
 use eframe::egui::{self, RichText};
 
@@ -442,33 +443,28 @@ impl CryptonApp {
         });
         ui.add_space(4.0);
         theme::card(ui, tr("Recuperación controlada"), |ui| {
-            let key = portable::embedded_release_key();
-            let rec = portable::recovery_package(&r.root);
-            match (key, rec) {
-                (Some(key), Some(rec)) => {
-                    ui.label(tr(
-                        "Se puede reinstalar el software desde la copia firmada del medio:",
-                    ));
-                    theme::path_label(ui, &rec);
-                    if ui.add(theme::primary(tr("Reparar el software"))).clicked() {
-                        match portable::install(&rec, &r.root, &key, InstallMode::Repair) {
-                            Ok(rep) => {
-                                self.push(
-                                    Level::Ok,
-                                    trf("Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.", &[&rep.installed]),
-                                );
-                                self.last_check = Some((now_unix(), "reparación del software"));
-                                self.startup = Startup::Intact(rep.after);
-                            }
-                            Err(e) => self.push(Level::Error, trf("No se pudo reparar: {}", &[&e])),
-                        }
-                    }
+            if self.release_key.is_none() {
+                ui.label(
+                    tr("Repáralo desde una copia de confianza de CRYPTON: crypton medium repair --root <medio> --pubkey <clave de publicación>."),
+                );
+                return;
+            }
+            if let Some(rec) = portable::recovery_package(&r.root) {
+                ui.label(tr(
+                    "Se puede reinstalar el software desde la copia firmada del medio:",
+                ));
+                theme::path_label(ui, &rec);
+                if ui.add(theme::primary(tr("Reparar el software"))).clicked() {
+                    self.prepare(Action::RepairSoftware);
                 }
-                _ => {
-                    ui.label(
-                        tr("Repáralo desde una copia de confianza de CRYPTON: crypton medium repair --root <medio> --pubkey <clave de publicación>, o instala de nuevo un paquete firmado con crypton medium install."),
-                    );
-                }
+                ui.add_space(4.0);
+            }
+            ui.label(tr(
+                "Si esa copia falta o está dañada, sirve un paquete firmado de la misma versión:",
+            ));
+            if ui.button(tr("Elegir la carpeta del paquete…")).clicked() {
+                self.target = Some(Target::RepairPackage);
+                self.dialog.pick_directory();
             }
         });
     }

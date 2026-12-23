@@ -7,6 +7,7 @@
 pub mod credential_check;
 mod error;
 mod fingerprint;
+pub mod health;
 mod params;
 mod role;
 mod secret;

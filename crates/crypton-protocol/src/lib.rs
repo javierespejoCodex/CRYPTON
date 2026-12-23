@@ -19,6 +19,7 @@ mod body;
 mod card;
 mod channel;
 mod error;
+mod group;
 mod keys;
 mod wire;
 
@@ -26,6 +27,9 @@ pub use body::{Attachment, Body, Content, Envelope, MAX_ATTACHMENTS, MAX_BODY_LE
 pub use card::Card;
 pub use channel::{Channel, Lookup, Outgoing, Pending, Received, State};
 pub use error::{ProtocolError, Result};
+pub use group::{
+    check_group_name, new_group_id, GroupHeader, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LEN,
+};
 pub use keys::{KeyId, OfferedKey, ReceptionKey};
 
 /// Validez máxima de una clave, una tarjeta o un mensaje.

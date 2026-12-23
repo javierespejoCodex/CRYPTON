@@ -75,7 +75,7 @@ descifrar lo que te enviaron a la identidad antigua.
 | **Un dispositivo se retira** | `crypton identity revoke "<identidad>" --reason retired` |
 | **Has perdido el archivo de clave** (segundo factor) | La cuenta no se abre sin él. Entra con otra cuenta de administrador y crea una cuenta nueva, o restaura una copia de seguridad hecha antes de activarlo. Si nadie más tiene acceso, trátalo como una credencial olvidada |
 | **Te han robado el medio portable** | Sin la credencial (y el archivo de clave, si lo usas) no se abre. Aun así, si pudieron ver la credencial, cámbiala desde una copia y rota o revoca las identidades del medio |
-| **El software del medio está alterado** (código 8) | No escribas tu credencial con ese programa. Compruébalo desde una copia de confianza: `crypton medium verify --root <medio> --pubkey <clave>`. Repara con `crypton medium repair` o instala de nuevo un paquete firmado. Tus datos no se tocan |
+| **El software del medio está alterado** (código 8) | No escribas tu credencial con ese programa. Compruébalo desde una copia de confianza: `crypton medium verify --root <medio> --pubkey <clave>`. Repara con `crypton medium repair --root <medio> --pubkey <clave>` o, si su copia de recuperación también falla, añade `--from <paquete>` con un paquete firmado de la misma versión. Tus datos no se tocan |
 
 ## 4. Qué protege y qué no
 

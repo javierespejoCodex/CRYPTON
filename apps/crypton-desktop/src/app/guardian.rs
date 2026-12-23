@@ -1,12 +1,13 @@
 //! CRYPTON Guardian (especificación § 4.7): estado de los componentes,
 //! diagnóstico, alertas, recomendaciones y recuperación controlada.
 //!
-//! Todo lo que se muestra sale de comprobaciones deterministas. Las
-//! recomendaciones son reglas fijas, no un modelo de IA (el asistente con IA
-//! es trabajo futuro y, cuando exista, se distinguirá de estas).
+//! Todo lo que se muestra sale de comprobaciones deterministas. Las causas y
+//! recomendaciones las decide `crypton-guardian` con reglas fijas (ADR-0024);
+//! aquí solo se traducen y se les añaden los nombres.
 
-use crypton_api::portable::{self, SignatureCheck, Startup};
-use crypton_api::{now_unix, RevocationFreshness, RevocationStatus, DAY_SECS};
+use crypton_api::guardian::{self, ActionClass, Advice, Severity};
+use crypton_api::portable::{SignatureCheck, Startup};
+use crypton_api::{now_unix, RevocationFreshness, RevocationStatus, Role, DAY_SECS};
 use eframe::egui::{self, RichText};
 
 use super::{CryptonApp, Section, Target};
@@ -56,13 +57,13 @@ impl CryptonApp {
                 theme::kv_with(ui, tr("Almacén de claves"), |ui, _| {
                     ui.horizontal_wrapped(|ui| {
                         match &self.diagnostic {
-                            Some(d) if d.findings.is_empty() => {
+                            Some(d) if d.health.problems() == 0 => {
                                 theme::badge(ui, Level::Ok, tr("Sin hallazgos"))
                             }
                             Some(d) => theme::badge(
                                 ui,
                                 Level::Warn,
-                                &trf("{} hallazgos", &[&d.findings.len()]),
+                                &trf("{} hallazgos", &[&d.health.problems()]),
                             ),
                             None => theme::badge(ui, Level::Info, tr("Sin diagnosticar")),
                         }
@@ -112,6 +113,32 @@ impl CryptonApp {
                     });
                 });
             });
+            ui.add_space(3.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.watch.is_running(),
+                        egui::Button::new(tr("Comprobar ahora")),
+                    )
+                    .clicked()
+                {
+                    let ctx = ui.ctx().clone();
+                    self.watch_now(&ctx, true);
+                }
+                if let Some((t, what)) = self.last_check {
+                    theme::hint(
+                        ui,
+                        &trf(
+                            "{}, hace {}",
+                            &[&tr(what), &super::home::ago(now_unix().saturating_sub(t))],
+                        ),
+                    );
+                }
+            });
+            theme::hint(
+                ui,
+                tr("Con la sesión abierta se repite cada minuto; los archivos de un medio portable, cada 10. No es un antivirus: quien controle este equipo puede engañarlo."),
+            );
         });
         ui.add_space(4.0);
 
@@ -160,11 +187,13 @@ impl CryptonApp {
                         ),
                     );
                 });
-                if d.findings.is_empty() {
-                    theme::notice(ui, Level::Ok, tr("Sin problemas detectados."));
-                }
-                for f in &d.findings {
-                    theme::notice(ui, Level::Warn, tr_dyn(f));
+                match d.health.problems() {
+                    0 => theme::notice(ui, Level::Ok, tr("Sin problemas detectados.")),
+                    n => theme::notice(
+                        ui,
+                        Level::Warn,
+                        trf("{} hallazgos: mira las recomendaciones.", &[&n]),
+                    ),
                 }
                 if !d.recent_events.is_empty() {
                     egui::CollapsingHeader::new(tr("Últimos eventos"))
@@ -180,7 +209,7 @@ impl CryptonApp {
         ui.add_space(4.0);
 
         // --- Recomendaciones (reglas fijas)
-        let recs = self.recommendations();
+        let recs = self.advice();
         theme::card(ui, tr("Recomendaciones"), |ui| {
             theme::hint(
                 ui,
@@ -189,8 +218,8 @@ impl CryptonApp {
             if recs.is_empty() {
                 theme::notice(ui, Level::Ok, tr("No hay recomendaciones pendientes."));
             }
-            for (lvl, text) in &recs {
-                theme::notice(ui, *lvl, text.clone());
+            for a in &recs {
+                self.advice_notice(ui, a);
             }
         });
         ui.add_space(4.0);
@@ -211,37 +240,13 @@ impl CryptonApp {
 
         // --- Recuperación controlada
         theme::card(ui, tr("Recuperación controlada"), |ui| {
-            let root = match &self.startup {
-                Startup::Intact(r) | Startup::Blocked(r) => Some(r.root.clone()),
-                Startup::NotPortable => None,
-            };
-            match root {
-                Some(root) => {
-                    let rec = portable::recovery_package(&root);
-                    let key = portable::embedded_release_key();
-                    match (rec, key) {
-                        (Some(rec), Some(_)) => {
-                            ui.label(tr("Reinstalar el software del medio desde su copia firmada:"));
-                            theme::path_label(ui, &rec);
-                            if ui.button(tr("Reparar el software…")).clicked() {
-                                self.confirm_repair = true;
-                            }
-                        }
-                        (None, _) => theme::hint(
-                            ui,
-                            tr("El medio no tiene copia de recuperación para su versión: repara desde un paquete firmado con la CLI (crypton medium repair)."),
-                        ),
-                        (Some(_), None) => theme::hint(
-                            ui,
-                            tr("Esta compilación no incluye la clave de publicación: repara con la CLI indicando --pubkey."),
-                        ),
-                    }
-                }
-                None => theme::hint(
-                    ui,
-                    tr("Instalación local: la reparación del software se hace reinstalando CRYPTON."),
-                ),
-            }
+            theme::hint(
+                ui,
+                match &self.startup {
+                    Startup::NotPortable => tr("Instalación local: la reparación del software se hace reinstalando CRYPTON."),
+                    _ => tr("El programa del medio está íntegro. Si dejara de estarlo, CRYPTON se bloquea y ofrece reinstalarlo desde su copia firmada."),
+                },
+            );
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -338,66 +343,75 @@ impl CryptonApp {
         }
     }
 
-    /// Recomendaciones deterministas a partir del estado observado.
-    fn recommendations(&self) -> Vec<(Level, String)> {
-        let mut out = vec![];
-        if let Startup::Intact(r) = &self.startup {
-            if !matches!(r.signature, SignatureCheck::Verified { .. }) {
-                out.push((
-                    Level::Warn,
-                    tr("Usa una compilación con la clave de publicación incluida para comprobar la autenticidad del software.").into(),
-                ));
+    /// Lo que Guardian puede ver: códigos y cantidades.
+    pub(super) fn snapshot(&self) -> guardian::Snapshot<'_> {
+        guardian::Snapshot {
+            startup: &self.startup,
+            platform_declared: self.platform.declared,
+            keystore: self.health,
+            storage: self.watch.storage,
+            trend: self.watch.trend,
+            session: self
+                .me
+                .as_ref()
+                .filter(|_| self.active())
+                .map(|me| guardian::SessionInfo {
+                    role: me.role,
+                    key_file: me.key_file,
+                    diagnosed: self.diagnostic.is_some(),
+                    conversations_damaged: self.mail.conversations_damaged(),
+                    groups_damaged: self.mail.groups_damaged(),
+                }),
+        }
+    }
+
+    /// Causas probables según las reglas de Guardian.
+    pub(super) fn advice(&self) -> Vec<Advice> {
+        guardian::advise(&guardian::observe(&self.snapshot()))
+    }
+
+    /// Recomendación con su botón, si CRYPTON puede encargarse.
+    fn advice_notice(&mut self, ui: &mut egui::Ui, a: &Advice) {
+        let mut go = false;
+        theme::notice_with(ui, advice_level(a), tr_dyn(a.cause.text()), |ui| {
+            self.advice_detail(ui, a);
+            // El motor decide si se puede; aquí solo se ofrece a quien puede.
+            if a.action.class() == ActionClass::Software && self.role() != Some(Role::User) {
+                go = ui.button(tr("Revisar y aplicar…")).clicked();
             }
-            for w in &r.warnings {
-                out.push((Level::Warn, tr_dyn(w)));
+        });
+        ui.add_space(2.0);
+        if go {
+            self.prepare(a.action);
+        }
+    }
+
+    /// Causa, evidencia y acción: nunca solo la conclusión (SC-07).
+    pub(super) fn advice_body(&self, ui: &mut egui::Ui, a: &Advice) {
+        theme::notice_with(ui, advice_level(a), tr_dyn(a.cause.text()), |ui| {
+            self.advice_detail(ui, a)
+        });
+    }
+
+    fn advice_detail(&self, ui: &mut egui::Ui, a: &Advice) {
+        for e in &a.evidence {
+            let mut line = tr_dyn(&e.text());
+            let names =
+                guardian::subjects(*e, &self.startup, &self.accounts, self.revocation.as_ref());
+            if !names.is_empty() {
+                line = format!("{line} {}", names.join(", "));
             }
+            ui.label(RichText::new(format!("• {line}")).color(theme::muted()));
         }
-        if !self.platform.declared {
-            out.push((
-                Level::Warn,
-                tr("Esta plataforma no está declarada: no hay garantías de funcionamiento.").into(),
-            ));
-        }
-        if let Some(w) = self.revocation_warning() {
-            out.push((
-                Level::Warn,
-                trf("{} Aplica una lista de revocación reciente.", &[&w]),
-            ));
-        }
-        if self.has_keys() && self.own_active().is_empty() {
-            out.push((
-                Level::Warn,
-                tr("No tienes ninguna identidad propia activa: pide al administrador que te aprovisione una.").into(),
-            ));
-        }
-        if self.me.as_ref().is_some_and(|m| !m.key_file)
-            && !matches!(self.startup, Startup::NotPortable)
-        {
-            out.push((
-                Level::Info,
-                tr("En un medio portable conviene exigir un archivo de clave guardado fuera del medio (Configuración).").into(),
-            ));
-        }
-        if self.diagnostic.is_none() {
-            out.push((
-                Level::Info,
-                tr("Ejecuta el diagnóstico del almacén al menos una vez por sesión.").into(),
-            ));
-        }
-        if self.is_admin()
-            && self
-                .accounts
-                .iter()
-                .filter(|a| a.role == crypton_api::Role::Admin)
-                .count()
-                < 2
-        {
-            out.push((
-                Level::Info,
-                tr("Solo hay una cuenta de administrador: guarda una copia de seguridad del almacén por si pierdes su credencial.").into(),
-            ));
-        }
-        out
+        ui.label(RichText::new(tr_dyn(a.action.text())).color(theme::ink()));
+    }
+}
+
+fn advice_level(a: &Advice) -> Level {
+    match a.severity() {
+        Severity::Info => Level::Info,
+        Severity::Warning => Level::Warn,
+        Severity::Error => Level::Error,
     }
 }
 

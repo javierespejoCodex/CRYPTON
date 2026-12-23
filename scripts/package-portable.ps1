@@ -33,11 +33,13 @@ try {
     Remove-Item Env:CRYPTON_RELEASE_PUBKEY
 }
 
+# La carpeta de compilación puede no ser `target/` (target-dir de Cargo).
+$bin = Join-Path (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory 'release'
 $pkgArgs = @(
     'run', '-q', '--release', '-p', 'crypton-release', '--', 'package',
     '--out', $Out, '--key', $Key,
-    '--bin', 'windows-x86_64=target/release/crypton.exe',
-    '--bin', 'windows-x86_64=target/release/crypton-desktop.exe',
+    '--bin', "windows-x86_64=$bin\crypton.exe",
+    '--bin', "windows-x86_64=$bin\crypton-desktop.exe",
     '--doc', 'docs/user-guide',
     '--doc', 'LICENSE'
 )

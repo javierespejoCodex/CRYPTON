@@ -333,6 +333,66 @@ fn portable_medium_end_to_end() {
     );
     let out = ok(host.run(&exe, &["medium", "repair", "--pubkey", &pk, "--yes"], None));
     assert!(out.contains("Reinstalada"), "{out}");
+    let out = ok(host.run(&exe, &["medium", "repair", "--pubkey", &pk, "--yes"], None));
+    assert!(out.contains("nada que reparar"), "{out}");
+    // Con la copia de recuperación alterada, no se repara.
+    let copia = p("copia-mala").join("CRYPTON");
+    copy_tree(&usb, &copia);
+    fs::write(copia.join("docs").join("LEEME.txt"), "alterado").unwrap();
+    let rec = copia.join("recovery").join(Version::current().to_string());
+    fs::write(rec.join("docs").join("LEEME.txt"), "malicioso").unwrap();
+    let args = [
+        "medium",
+        "repair",
+        "--root",
+        &s(&copia),
+        "--pubkey",
+        &pk,
+        "--yes",
+    ];
+    let err = fails(host.run(local, &args, None), 9);
+    assert!(err.contains("copia de recuperación"), "{err}");
+    assert_eq!(
+        fs::read_to_string(copia.join("docs").join("LEEME.txt")).unwrap(),
+        "alterado"
+    );
+    // Con un paquete firmado de la misma versión, sí; con otro firmante, no.
+    let ajeno = p("paquete-ajeno");
+    package(&ajeno, &ReleaseKey::generate(), Version::current());
+    let con = |paquete: &Path| {
+        let paquete = s(paquete);
+        let args = [&args[..], &["--from", &paquete]].concat();
+        host.run(local, &args, None)
+    };
+    fails(con(&ajeno), 9);
+    let bueno = p("paquete-igual");
+    package(&bueno, &key, Version::current());
+    let out = ok(con(&bueno));
+    assert!(out.contains("Reinstalada"), "{out}");
+    assert_eq!(
+        fs::read_to_string(rec.join("docs").join("LEEME.txt")).unwrap(),
+        "CRYPTON Portable",
+        "la copia de recuperación también se renueva"
+    );
+
+    // Lo mismo desde el propio medio con las órdenes de Guardian.
+    ok(host.run(&exe, &["guardian", "status", "--pubkey", &pk], None));
+    fs::write(usb.join("docs").join("LEEME.txt"), "alterado").unwrap();
+    let o = host.run(&exe, &["guardian", "status", "--pubkey", &pk], None);
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    fails(o, 8);
+    assert!(out.contains("guardian apply repair_software"), "{out}");
+    let out = ok(host.run(&exe, &["guardian", "plan", "--pubkey", &pk], None));
+    assert!(out.contains("No se ha cambiado nada"), "{out}");
+    let apply = ["guardian", "apply", "repair_software", "--pubkey", &pk];
+    fails(host.run(&exe, &apply, None), 1);
+    assert_eq!(
+        fs::read_to_string(usb.join("docs").join("LEEME.txt")).unwrap(),
+        "alterado"
+    );
+    let out = ok(host.run(&exe, &[&apply[..], &["--yes"]].concat(), None));
+    assert!(out.contains("Reinstalada"), "{out}");
+
     ok(host.run(&exe, &["list"], None));
     assert!(
         usb.join("keystore").join("keystore.json").is_file(),

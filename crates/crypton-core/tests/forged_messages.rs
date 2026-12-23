@@ -10,7 +10,7 @@ use common::{open, seal, Person};
 use crypton_core::{now_unix, Crypton, Error, MessageReceived, Profile, Secret};
 use crypton_format::{EncryptOptions, RecipientKey, Signer, WriteFormat};
 use crypton_identity::{IdentityDocument, PrivateIdentity, PublicIdentity};
-use crypton_protocol::{Content, Envelope};
+use crypton_protocol::{Attachment, Content, Envelope};
 use crypton_testkit::{credential, tempdir};
 
 /// Contenedor con la suite clásica, para la clave de identidad de `to`.
@@ -59,6 +59,7 @@ fn forged_layers_are_rejected_without_spending_the_key() {
     let mut channel = crypton_protocol::Channel::new(ana.fp(), to.fingerprint()).unwrap();
     channel.import_card(&card, &to, now).unwrap();
     let content = Content::Text {
+        group: None,
         text: Secret::new("soy Ana".into()),
         attachments: vec![],
     };
@@ -107,4 +108,22 @@ fn forged_layers_are_rejected_without_spending_the_key() {
         }
         other => panic!("{other:?}"),
     }
+
+    // Un aviso con un documento de identidad no añade un contacto.
+    let intruder = Person::new("Intruso");
+    let doc = IdentityDocument::issue(&intruder.keys, "Intruso", 1).unwrap();
+    let json = serde_json::to_vec(&doc).unwrap();
+    let notice = Content::Notice(Attachment::new("aviso.json", json).unwrap());
+    let outgoing = channel.prepare(notice, now).unwrap();
+    let inner = seal(outgoing.key.public(), Some(&ana), outgoing.body.expose());
+    let envelope = channel.record_sent(outgoing, &inner);
+    let id = match receive(&seal(to_xwing, None, &envelope)).unwrap() {
+        MessageReceived::Message { message, .. } => message.id,
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(
+        blas.apply_notice(&cred, &id),
+        Err(Error::Policy(_))
+    ));
+    assert!(blas.resolve(&intruder.fp().to_hex()).is_err());
 }

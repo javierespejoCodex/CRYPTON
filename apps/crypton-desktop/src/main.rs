@@ -14,6 +14,7 @@ mod groups;
 mod i18n;
 mod instance;
 mod logic;
+mod mail;
 mod prefs;
 mod theme;
 mod worker;
@@ -21,7 +22,7 @@ mod worker;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crypton_api::portable::{self, Startup};
+use crypton_api::portable;
 use crypton_api::{default_home, Profile};
 use eframe::egui;
 use instance::Claim;
@@ -145,17 +146,8 @@ fn main() -> std::process::ExitCode {
     if let Some(root) = portable::portable_root() {
         let _ = portable::cleanup_leftovers(&root);
     }
-    let startup = portable::startup_check().unwrap_or_else(|e| {
-        Startup::Blocked(portable::MediumReport {
-            root: portable::portable_root().unwrap_or_default(),
-            version: None,
-            floor: None,
-            signature: portable::SignatureCheck::Invalid,
-            files_checked: 0,
-            problems: vec![format!("no se puede comprobar el medio: {e}")],
-            warnings: vec![],
-        })
-    });
+    let startup =
+        portable::startup_check().unwrap_or_else(|e| app::watch::unverifiable(&e.to_string()));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CRYPTON")

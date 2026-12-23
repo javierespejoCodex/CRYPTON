@@ -10,8 +10,12 @@ license-file.workspace = true
 
 [dependencies]
 crypton-core.workspace = true
+crypton-guardian.workspace = true
 crypton-platform.workspace = true
 crypton-update.workspace = true
+
+[dev-dependencies]
+crypton-testkit.workspace = true
 
 [lints]
 workspace = true

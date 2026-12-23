@@ -1,0 +1,17 @@
+[package]
+name = "crypton-assistant-bench"
+description = "Compara las reglas de Guardian con un modelo de lenguaje aislado (paso 4.6; no forma parte del producto)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[dependencies]
+crypton-guardian.workspace = true
+crypton-sandbox = { path = "../../crates/crypton-sandbox" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

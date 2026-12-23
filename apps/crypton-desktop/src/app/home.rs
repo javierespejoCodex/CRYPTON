@@ -204,7 +204,7 @@ impl CryptonApp {
 }
 
 /// «3 min», «2 h»…
-fn ago(secs: u64) -> String {
+pub(super) fn ago(secs: u64) -> String {
     match secs {
         0..=59 => format!("{secs} s"),
         60..=3599 => format!("{} min", secs / 60),

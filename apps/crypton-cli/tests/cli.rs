@@ -400,6 +400,10 @@ fn roles_and_revocation_lists() {
     ));
     assert!(diag.contains("Cuentas:") && diag.contains("ops (operador)"));
     assert!(!diag.contains("ops-cred-123"));
+    // Causa, evidencia con su código y acción.
+    assert!(diag.contains("[backup.never]") && diag.contains("→ "));
+
+    guardian_orders(&a);
 
     // ST-14: Beto confía en Ana como autoridad y rechaza si está obsoleta.
     ok(crypton(
@@ -525,4 +529,63 @@ fn fingerprints_and_identity_change() {
         got.contains("Avalada por") && got.contains("ya consta"),
         "{got}"
     );
+}
+
+/// `crypton guardian`: mirar no pide credencial ni nombra a nadie; arreglar
+/// exige un rol y vuelve a comprobarlo todo.
+fn guardian_orders(home: &Path) {
+    let st = ok(crypton(home, &["guardian", "status"], None));
+    assert!(st.contains("[backup.never]"), "{st}");
+    for name in ["Ana", "ops", "lector"] {
+        assert!(!st.contains(name), "{name}: {st}");
+    }
+    let plan = ok(crypton(home, &["guardian", "plan"], None));
+    assert!(plan.contains("No hay nada"), "{plan}");
+
+    let temp = home.join(".crypton-resto.tmp");
+    std::fs::File::create(&temp)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let st = ok(crypton(home, &["guardian", "status"], None));
+    assert!(st.contains("guardian apply clean_temporaries"), "{st}");
+    let run = |account: &str, cred: &str, args: &[&str]| {
+        let args = [&["--account", account, "guardian"][..], args].concat();
+        crypton(home, &args, Some(cred))
+    };
+    let apply = ["apply", "clean_temporaries", "--yes"];
+    let plan = ok(run("ops", "ops-cred-123", &["plan"]));
+    assert!(plan.contains("[storage.leftover_temps]"), "{plan}");
+    for (o, code) in [
+        (run("ops", "credencial-falsa", &apply), 3),
+        (run("lector", "lector-cred-1", &apply), 1),
+        // Sin confirmar no se hace.
+        (
+            run("ops", "ops-cred-123", &["apply", "clean_temporaries"]),
+            1,
+        ),
+        // Lo que afecta a claves no se ejecuta, ni lo que no existe.
+        (
+            run("ops", "ops-cred-123", &["apply", "make_backup", "--yes"]),
+            1,
+        ),
+        (
+            run("ops", "ops-cred-123", &["apply", "delete_keys", "--yes"]),
+            1,
+        ),
+        (
+            run(
+                "ops",
+                "ops-cred-123",
+                &["apply", "repair_software", "--yes"],
+            ),
+            1,
+        ),
+    ] {
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(code), "{err}");
+        assert!(temp.exists());
+    }
+    let out = ok(run("ops", "ops-cred-123", &apply));
+    assert!(out.contains("borrados: 1") && !temp.exists(), "{out}");
 }

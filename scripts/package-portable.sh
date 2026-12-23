@@ -13,8 +13,11 @@ esac
 CRYPTON_RELEASE_PUBKEY="$pub" cargo build --release -p crypton-cli -p crypton-desktop
 
 plat="linux-$(uname -m)"
+# La carpeta de compilación puede no ser `target/` (target-dir de Cargo).
+bin=$(cargo metadata --no-deps --format-version 1 |
+  sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release
 set -- run -q --release -p crypton-release -- package --out "$out" --key "$key" \
-  --bin "$plat=target/release/crypton" --bin "$plat=target/release/crypton-desktop" \
+  --bin "$plat=$bin/crypton" --bin "$plat=$bin/crypton-desktop" \
   --doc docs/user-guide --doc LICENSE
 if [ -n "$min" ]; then set -- "$@" --min-version "$min"; fi
 cargo "$@"

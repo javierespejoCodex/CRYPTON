@@ -60,7 +60,7 @@ El proceso:
 * Copia cada archivo junto a su destino y lo comprueba antes de sustituir nada.
 * Sustituye por renombrado. Esto funciona aunque el ejecutable esté en uso en Windows.
 * Escribe el manifiesto al final y vuelve a verificar el medio.
-* Guarda una copia firmada en `recovery/<versión>/`, con la que `medium repair` reinstala sin
+* Guarda una copia firmada en `recovery/<versión>/`, con la que `medium repair` (o un paquete de la misma versión, con `--from`) reinstala sin
   conexión.
 
 **Anti-rollback.** El marcador guarda la mayor `min_version` instalada. El publicador sube

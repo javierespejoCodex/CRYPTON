@@ -17,7 +17,7 @@ python docs/formal/comprobar.py RUTA/proverif
 
 ## Resultado (2026-12-22, menos de 5 segundos)
 
-Todas las propiedades del § 8 de la especificación se demuestran. Los siete diseños rotos hacen perder la suya:
+Todas las propiedades del § 9 de la especificación se demuestran. Los siete diseños rotos hacen perder la suya:
 
 | Cambio | Se pierde |
 |---|---|
@@ -37,7 +37,9 @@ real un acuse puede cubrir varios mensajes, así que el resumen sí hace falta.
 * **La criptografía se supone perfecta.** No dice nada de X-Wing, Ed25519 o ChaCha20-Poly1305, ni de tamaños, tiempos o
   fechas.
 * **Es una simplificación.** Cada contenedor es un cifrado para una clave más una firma. No incluye varias
-  claves nuevas por mensaje, acuses de varios mensajes, contadores, caducidades, avisos, cierres ni grupos.
+  claves nuevas por mensaje, acuses de varios mensajes, contadores, caducidades, avisos ni cierres.
+* **No modela los grupos.** Cada copia es un mensaje entre dos, que sí está cubierto; la lista de miembros y el código común
+  (§ 8 de la especificación) solo los comprueban las pruebas.
 * **Supone comprobada la huella.** Se parte de que cada uno tiene la identidad correcta del otro.
 * **No mira el código.** Que el programa haga lo que dice la especificación lo comprueban sus pruebas.
 

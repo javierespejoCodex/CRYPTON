@@ -24,6 +24,7 @@ qrcodegen = "1.8"
 rfd = { version = "0.15", default-features = false }
 
 [dev-dependencies]
+crypton-update.workspace = true
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 tempfile.workspace = true
 

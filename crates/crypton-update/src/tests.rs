@@ -124,6 +124,69 @@ fn st04_tampered_binary_or_manifest_blocks() {
     ));
 }
 
+/// Un programa que lee un archivo recién copiado no impide guardar la copia.
+#[test]
+fn rename_waits_for_a_busy_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("a"), dir.path().join("b"));
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("x"), "x").unwrap();
+    let busy = fs::File::open(from.join("x")).unwrap();
+    if cfg!(windows) {
+        assert!(fs::rename(&from, &to).is_err(), "el caso que se evita");
+    }
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(busy);
+    });
+    rename_dir(&from, &to).unwrap();
+    reader.join().unwrap();
+    assert!(to.join("x").is_file() && !from.exists());
+}
+
+/// La clasificación que usa Guardian coincide con lo que pasa en el medio.
+#[test]
+fn issues_match_the_medium() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let running = v("1.0.0");
+    let check =
+        |root: &Path, exe: &Path, running| match startup_check_at(root, exe, running, Some(&pk))
+            .unwrap()
+        {
+            Startup::Intact(r) | Startup::Blocked(r) => r.issues,
+            Startup::NotPortable => panic!("es un medio"),
+        };
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let program = exe(pkg.path());
+    assert_eq!(
+        check(pkg.path(), &program, running),
+        MediumIssues::default()
+    );
+
+    // Otro programa u otra versión.
+    let bin = pkg.path().join("bin");
+    let stray = bin.join("ajeno.exe");
+    fs::write(&stray, "x").unwrap();
+    fs::write(pkg.path().join("nota.txt"), "x").unwrap();
+    let i = check(pkg.path(), &stray, running);
+    assert!(i.program_mismatch);
+    assert_eq!(i.unexpected, ["bin/ajeno.exe", "nota.txt"]);
+    assert!(check(pkg.path(), &program, v("1.0.1")).program_mismatch);
+
+    // Restos, archivo alterado y archivo ausente.
+    fs::write(bin.join(format!("viejo{OLD_SUFFIX}")), "x").unwrap();
+    fs::write(&program, "otro").unwrap();
+    let i = check(pkg.path(), &program, running);
+    assert_eq!((i.altered.len(), i.leftovers.len()), (1, 1));
+    fs::remove_file(&program).unwrap();
+    let i = check(pkg.path(), &program, running);
+    assert_eq!((i.altered.len(), i.missing.len()), (0, 1));
+
+    fs::write(pkg.path().join(MANIFEST_PATH), "{").unwrap();
+    assert!(check(pkg.path(), &program, running).manifest_unreadable);
+}
+
 /// ST-05: archivos inesperados o configuración alterada se avisan.
 #[test]
 fn st05_unexpected_files_warn() {

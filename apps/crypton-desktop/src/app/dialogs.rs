@@ -1,11 +1,14 @@
 //! Confirmaciones de acciones destructivas o sensibles (especificación § 10).
 
-use crypton_api::portable::{self, InstallMode, Startup};
+use std::path::Path;
+
+use crypton_api::guardian::{self, Done};
+use crypton_api::portable::Startup;
 use crypton_api::{now_unix, RevocationReason};
 use eframe::egui::{self, RichText};
 
 use super::{CryptonApp, Target};
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, tr, tr_dyn, trf};
 use crate::theme::{self, Level};
 use crate::worker::Job;
 
@@ -146,38 +149,35 @@ impl CryptonApp {
         }
     }
 
-    /// Reparación del software del medio desde su copia firmada (Guardian).
-    pub(super) fn repair_window(&mut self, ctx: &egui::Context) {
-        if !self.confirm_repair {
-            return;
-        }
-        let root = match &self.startup {
-            Startup::Intact(r) | Startup::Blocked(r) => r.root.clone(),
-            Startup::NotPortable => {
-                self.confirm_repair = false;
-                return;
-            }
-        };
-        let (Some(key), Some(rec)) = (
-            portable::embedded_release_key(),
-            portable::recovery_package(&root),
-        ) else {
-            self.confirm_repair = false;
+    /// Plan de Guardian ya comprobado: se explica y se pide confirmación.
+    pub(super) fn plan_window(&mut self, ctx: &egui::Context) {
+        let Some(plan) = &self.plan else {
             return;
         };
         let mut close = false;
         let mut go = false;
-        modal(tr("Reparar el software del medio")).show(ctx, |ui| {
-            ui.label(tr("Se reinstalará el software desde la copia firmada:"));
-            theme::path_label(ui, &rec);
-            theme::notice(
-                ui,
-                Level::Info,
-                tr("Antes de copiar nada se verifica la firma con la clave de publicación incluida en esta compilación. Tus datos (claves, identidades y contenedores) no se tocan."),
-            );
-            theme::hint(ui, tr("Al terminar, cierra y vuelve a abrir CRYPTON."));
+        modal(tr("Confirmar la acción")).show(ctx, |ui| {
+            self.advice_body(ui, plan.advice());
+            ui.add_space(4.0);
+            match plan.package() {
+                Some((package, _)) => {
+                    ui.label(tr("Se reinstalará el software desde la copia firmada:"));
+                    theme::path_label(ui, package);
+                    theme::notice(
+                        ui,
+                        Level::Info,
+                        tr("Antes de copiar nada se verifica la firma con la clave de publicación incluida en esta compilación. Tus datos (claves, identidades y contenedores) no se tocan."),
+                    );
+                    theme::hint(ui, tr("Al terminar, cierra y vuelve a abrir CRYPTON."));
+                }
+                None => theme::notice(
+                    ui,
+                    Level::Info,
+                    tr("Se borran solo restos de operaciones interrumpidas de CRYPTON. No se pueden recuperar, ni hacen falta."),
+                ),
+            }
             ui.horizontal_wrapped(|ui| {
-                if ui.add(theme::primary(tr("Verificar y reparar"))).clicked() {
+                if ui.add(theme::primary(tr("Aplicar"))).clicked() {
                     go = true;
                 }
                 if ui.button(tr("Cancelar (Esc)")).clicked() {
@@ -186,20 +186,58 @@ impl CryptonApp {
             });
         });
         if go {
-            self.confirm_repair = false;
-            match portable::install(&rec, &root, &key, InstallMode::Repair) {
-                Ok(rep) => {
-                    self.push(
-                        Level::Ok,
-                        trf("Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.", &[&rep.installed]),
-                    );
-                    self.last_check = Some((now_unix(), "reparación del software"));
-                    self.startup = Startup::Intact(rep.after);
-                }
-                Err(e) => self.push(Level::Error, trf("No se ha podido reparar: {}.", &[&e])),
-            }
+            self.apply_plan();
         } else if close {
-            self.confirm_repair = false;
+            self.plan = None;
+        }
+    }
+
+    /// Pide al motor un plan para `action`. No cambia nada.
+    pub(super) fn prepare(&mut self, action: guardian::Action) {
+        self.prepare_from(action, None);
+    }
+
+    /// Igual, reparando con el paquete que ha elegido la persona.
+    pub(super) fn prepare_from(&mut self, action: guardian::Action, package: Option<&Path>) {
+        let from = guardian::Sources {
+            key: self.release_key.as_ref(),
+            package,
+        };
+        let plan = guardian::plan(action, &self.snapshot(), from);
+        match plan {
+            Ok(p) => self.plan = Some(p),
+            Err(why) => self.push(
+                Level::Error,
+                trf("No se puede hacer: {}.", &[&tr_dyn(why.text())]),
+            ),
+        }
+    }
+
+    /// Ejecuta el plan confirmado; el motor lo comprueba otra vez.
+    pub(super) fn apply_plan(&mut self) {
+        let Some(plan) = self.plan.take() else {
+            return;
+        };
+        let done = guardian::execute(plan, &self.snapshot(), &self.home);
+        match done {
+            Ok(Done::Repaired(rep)) => {
+                self.push(
+                    Level::Ok,
+                    trf("Software reinstalado y verificado (versión {}). Cierra y vuelve a abrir CRYPTON.", &[&rep.installed]),
+                );
+                self.last_check = Some((now_unix(), "reparación del software"));
+                self.startup = Startup::Intact(rep.after);
+            }
+            Ok(Done::Cleaned(n)) => {
+                self.push(Level::Ok, trf("Archivos temporales borrados: {}.", &[&n]));
+                if let Some(h) = self.worker.health() {
+                    self.health = Some(h);
+                }
+            }
+            Err(e) => self.push(
+                Level::Error,
+                trf("No se ha hecho: {}.", &[&tr_dyn(&e.to_string())]),
+            ),
         }
     }
 }

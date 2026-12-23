@@ -1,7 +1,7 @@
 # Especificación de los mensajes de CRYPTON 0.1
 
 Estado: **borrador** ([ADR-0020](../adr/0020-mensajes-con-claves-de-un-solo-uso.md)). Implementación de
-referencia: `crates/crypton-protocol` y, para los archivos y el almacén, `crates/crypton-core/src/messages.rs`; todavía no la usan ni la CLI ni la aplicación. Solo cubre conversaciones entre dos identidades; los grupos se añadirán después.
+referencia: `crates/crypton-protocol` y, para los archivos y el almacén, `crates/crypton-core/src/messages.rs`; la usan la CLI (`crypton message`) y la aplicación (sección *Mensajes*). Cubre conversaciones entre dos identidades y, sobre ellas, grupos (§ 8, [ADR-0022](../adr/0022-grupos-sin-estado-comun.md)).
 
 Enteros en *big-endian*. `‖` es concatenación. `H` es SHA-256. Fechas en segundos Unix (u64). «Contenedor» es un
 [CRP 1.0](crp-v1.0.md) con la suite `0x0002` y **una sola** entrada de destinatario, sin relleno de entradas.
@@ -54,7 +54,7 @@ interior  = contenedor firmado por el remitente, para la clave de recepción, co
 |---|---|
 | 4 | `CRPM` |
 | 2 | Versión: `00 01` |
-| 1 | Tipo: 1 texto, 2 acuse, 3 aviso, 4 cierre |
+| 1 | Tipo: 1 texto, 2 acuse, 3 aviso, 4 cierre, 5 texto a un grupo |
 | 16 | Serie: aleatoria, la elige cada parte para los mensajes que envía |
 | 8 | Contador: empieza en 1 y sube de uno en uno dentro de la serie |
 | 32 + 32 | Huellas del remitente y del destinatario |
@@ -64,6 +64,7 @@ interior  = contenedor firmado por el remitente, para la clave de recepción, co
 | 1 + 1224·k | Claves de recepción nuevas: caducidad (8) ‖ clave pública (1216) (0…8) |
 | 4 + t | Texto en UTF-8 (hasta 1 MiB) |
 | 1 + … | Adjuntos (0…16): longitud del nombre (2) ‖ nombre ‖ tamaño (8) ‖ contenido |
+| 34 + n + 32·m | Solo en el tipo 5: grupo (§ 8) |
 | resto | Relleno de ceros |
 
 * El relleno lleva el cuerpo al tamaño [Padmé](https://petsymposium.org/popets/2019/popets-2019-0056.php) siguiente,
@@ -85,7 +86,7 @@ interior  = contenedor firmado por el remitente, para la clave de recepción, co
 3. Escribir el archivo. Si falla, se puede volver a exportar desde «pendientes» el mismo contenedor.
 4. Al llegar el acuse, borrarlo de «pendientes».
 
-Por tanto se pueden enviar hasta **8 mensajes seguidos** sin recibir nada del otro.
+Por tanto se pueden enviar **8 mensajes seguidos** sin recibir nada del otro, y alguno más si había claves añadidas (§ 2).
 
 ## 6. Recibir
 
@@ -119,9 +120,31 @@ verificado», no «leído». No produce otro acuse.
 Si el contacto **renueva** su identidad, los mensajes de la nueva se aceptan solo después de importar el cambio firmado
 ([ADR-0018](../adr/0018-huella-en-palabras-y-cambio-de-identidad.md)), y con una tarjeta nueva.
 
-## 8. Propiedades
+## 8. Grupos
 
-Comprobadas en el [modelo formal](../formal/README.md):
+Un mensaje a un grupo es **un mensaje independiente para cada miembro**, por su conversación entre dos y con todas las
+reglas anteriores. No hay claves de grupo ni estado común. El cuerpo es el de un texto, con este bloque tras los adjuntos:
+
+| Tamaño | Campo |
+|---|---|
+| 16 | Identificador del grupo, al azar al crearlo |
+| 16 | Identificador del envío, al azar; igual en todas las copias |
+| 1 + n | Nombre en UTF-8 (1…64 bytes), sin espacios en los extremos ni caracteres engañosos |
+| 1 + 32·m | Huellas de **todos** los miembros, con quien escribe, en orden ascendente y sin repetir (2…16) |
+
+* Remitente y destinatario tienen que figurar en la lista; si no, se rechaza el mensaje.
+* **Enviar.** A todos o a nadie: antes de escribir ningún archivo se comprueba que se puede cifrar para cada miembro. Después cada
+  copia es independiente: si falla la escritura de una, se indica cuál y se vuelve a exportar (§ 5).
+* **Recibir.** La lista se compara con la que hay guardada (identificador, nombre, miembros y si quien escribe es uno de ellos)
+  y las diferencias se muestran. **Nunca cambia la guardada sin que el usuario lo pida.** Las renovaciones de identidad ya
+  importadas cuentan como la misma persona.
+* **Código del mensaje** = `H("CRYPTON/MSG/0.1/group" ‖ bloque ‖ H(texto) ‖ a (1) ‖ a × (H(nombre) ‖ H(contenido)))`, con `a` adjuntos.
+  Es igual en todas las copias. Si dos miembros comparan los suyos por otro medio y difieren, no recibieron lo mismo.
+* Una copia perdida solo afecta a su destinatario: el aviso de huecos y el reenvío son los de su conversación.
+
+## 9. Propiedades
+
+De los mensajes entre dos, comprobadas en el [modelo formal](../formal/README.md):
 
 * **Secreto.** Para leer un mensaje hay que robar la clave de identidad del destinatario **y además** la de un solo
   uso (o su clave de firma antes de enviarlo, para dar una tarjeta falsa).
@@ -139,9 +162,11 @@ Límites:
 * Si se restaura un almacén antiguo copiando la carpeta, reaparecen claves gastadas: un mensaje viejo se podría abrir otra
   vez. La restauración normal no las incluye.
 * La firma permite al destinatario demostrar ante otros quién escribió el mensaje.
+* En un grupo, el remitente puede mentir en la lista o enviar textos distintos: solo se descubre comparando el código.
+  Los archivos creados a la vez y de tamaño parecido sugieren un grupo.
 * Se ve que hay un contenedor CRP con un destinatario y su tamaño aproximado.
 
-## 9. Vectores fijos
+## 10. Vectores fijos
 
 En `crates/crypton-protocol/tests/vectors`; las claves de prueba y el contenido esperado están en
 `crates/crypton-protocol/tests/interop.rs`. No se regeneran.
@@ -150,4 +175,5 @@ En `crates/crypton-protocol/tests/vectors`; las claves de prueba y el contenido 
 |---|---|---|
 | `tarjeta-v0.1.crpc` | 9 879 B | `8306d67d0e67ab10fda4491e2145459e8179ebaaec7992aa15f9eccd3cbb3063` |
 | `mensaje-v0.1.body` (cuerpo sin cifrar) | 16 384 B | `e1f5a21ae9652514a59420ab2dfc83a1e14f172d414a2bec84cefdc9759d03d9` |
+| `grupo-v0.1.body` (cuerpo de tipo 5, sin cifrar) | 16 384 B | `e19e0306f876754cfd8c58e4cdcdfb7906ad0db18e01f2f668d95bb44a3883be` |
 | `mensaje-v0.1.crp` (las dos capas) | 19 134 B | `1981a2269cf0a9d4e2d5a3bdeb5db6e9b9cad3314815557e27d81a17551d7aa1` |

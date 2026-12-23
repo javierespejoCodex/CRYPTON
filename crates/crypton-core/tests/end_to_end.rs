@@ -850,7 +850,7 @@ fn roles_separate_duties() {
     let d = bob.c.diagnose(&ops).unwrap();
     assert_eq!(d.accounts.len(), 3);
     assert_eq!((d.identities_active, d.contacts_active), (1, 1));
-    assert!(d.findings.is_empty(), "{:?}", d.findings);
+    assert_eq!(d.health.problems(), 0, "{:?}", d.health);
     assert!(d.recent_events.iter().any(|e| e.contains("forbidden")));
     // El diagnóstico no contiene credenciales ni contenido.
     let text = format!("{d:?}");
@@ -877,11 +877,11 @@ fn admin_unblocks_and_manages_accounts() {
         bob.c.verify_file(&credential(USER_CRED), &ct),
         Err(Error::Locked { .. })
     ));
+    // Se mira enseguida: el primer bloqueo dura solo dos segundos.
+    assert_eq!(bob.c.health().accounts_locked, 1);
     // El bloqueo de una cuenta no afecta a las demás.
     bob.c.select_account(Some("admin")).unwrap();
     bob.c.verify_file(&admin, &ct).unwrap();
-    let ops = bob.c.diagnose(&admin).unwrap();
-    assert!(ops.findings.iter().any(|f| f.contains("bob-user")));
 
     let a = bob.c.unblock_account(&admin, "bob-user").unwrap();
     assert_eq!((a.failed_attempts, a.locked_until_unix), (0, None));

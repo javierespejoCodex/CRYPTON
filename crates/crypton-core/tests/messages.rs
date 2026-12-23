@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crypton_core::{
     ConversationState, ConversationSummary, Crypton, Error, MessageDraft, MessageReceived,
-    MessageReport, MessageView, Profile, RevocationReason, Role, Secret,
+    MessageReport, MessageView, NoticeApplied, Profile, RevocationReason, Role, Secret,
 };
 use crypton_testkit::{credential, dir_contains, tempdir, SimToken, TempDir};
 
@@ -452,9 +452,15 @@ fn a_notice_revokes_only_when_applied() {
         .unwrap();
     let got = message(receive(&e.blas, &e.path("n")).unwrap());
     assert!(e.blas.resolve("Ana").unwrap().trust.is_active());
-    e.blas
-        .import_revocation(got.notice.unwrap().expose())
-        .unwrap();
+    assert!(got.notice.is_some());
+    // Un texto corriente no se puede aplicar.
+    send(&e.ana, "Blas", "hola", &e.path("m")).unwrap();
+    let text = message(receive(&e.blas, &e.path("m")).unwrap());
+    assert!(e.blas.apply_notice(&cred, &text.id).is_err());
+    assert!(matches!(
+        e.blas.apply_notice(&cred, &got.id).unwrap(),
+        NoticeApplied::Revoked(id) if id.name == "Ana"
+    ));
     assert!(!e.blas.resolve("Ana").unwrap().trust.is_active());
 }
 

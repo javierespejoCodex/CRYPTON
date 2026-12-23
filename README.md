@@ -5,7 +5,7 @@ Plataforma criptográfica modular, portable y *offline-first*.
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no
 > protege frente a un equipo anfitrión comprometido, análisis físico, canales laterales ni coerción,
-> y su formato y parámetros son *provisionales* (CRP 1.0 espera revisión externa; D-09 y D-10 siguen abiertas). No lo uses todavía
+> y su formato y parámetros son *provisionales* (CRP 1.0 espera revisión externa y D-09 sigue abierta). No lo uses todavía
 > con datos reales. Ver [límites](docs/threat-model/README.md).
 
 Autor y titular: Javier Espejo Sánchez — BITCRAFT Research Division (nombre del proyecto).
@@ -38,6 +38,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Firma opcional del remitente, oculta a terceros y ligada al contenedor | CU-02 | RF-02 |
 | Contenedores que no dicen para quién son, y número de destinatarios ocultable (CRP 1.0) | CU-01 | RF-05 |
 | Protección post-cuántica opcional y experimental (X25519 + ML-KEM-768, `--post-quantum`) | CU-01 | D-02 |
+| Mensajes en archivos, entre dos personas o en grupos de hasta 16, con claves de un solo uso (`crypton message` y sección *Mensajes*) | — | RF-13, RF-18 |
 | Registro de eventos sin secretos | — | RF-09 |
 | Perfiles `desktop`, `portable`, `minimal` | — | RF-14, RNF-07 |
 | Aplicación de escritorio sobre la misma API, con bloqueo manual y por inactividad | CU-08 | RF-07, RF-19 |
@@ -48,8 +49,8 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Publicación firmada: clave de publicación, empaquetado y firma del manifiesto | — | RNF-16 |
 
 Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de
-cobertura y token de autorización separado (alternativa B de D-03).
-Etapas 3–8 según el plan maestro. Estado de objetivos y etapas frente a la memoria: [docs/etapas/estado-general.md](docs/etapas/estado-general.md); detalle de la etapa 2 y su puerta: [docs/etapas/etapa-2.md](docs/etapas/etapa-2.md).
+cobertura, token de autorización separado (alternativa B de D-03) y revisión externa ([guía para quien la haga](docs/revision/guia-revisor.md)).
+Etapas 5–8 según el plan maestro. Estado de objetivos y etapas frente a la memoria: [docs/etapas/estado-general.md](docs/etapas/estado-general.md); detalle de la etapa 2 y su puerta: [docs/etapas/etapa-2.md](docs/etapas/etapa-2.md).
 
 ## Compilar y probar
 
@@ -97,16 +98,20 @@ crates/
   crypton-platform   rutas por perfil, reloj, detección de plataforma
   crypton-storage    escritura atómica, temporales, JSON, registro de eventos
   crypton-identity   identidades, documentos firmados, huellas, revocación y listas de revocación
+  crypton-protocol   mensajes: tarjetas, claves de un solo uso y reglas de la conversación
   crypton-keystore   cuentas, custodia y sellado de claves, contactos, autoridades, copia de seguridad
   crypton-auth       autorización por rol, política de intentos y máquina de estados de sesión
   crypton-core       orquestación de los casos de uso
   crypton-api        API estable para las interfaces
   crypton-update     medio portable: manifiesto firmado, verificación, instalación, anti-rollback
+  crypton-guardian   diagnóstico por reglas y motor de políticas, sin acceso a claves
+  crypton-sandbox    recinto para programas ajenos (no se distribuye)
   crypton-testkit    utilidades de prueba y prueba de arquitectura
 apps/
   crypton-cli        interfaz de terminal (`crypton`)
   crypton-desktop    interfaz de escritorio (egui), sin lógica criptográfica
 tools/
+  crypton-assistant-bench  comparación de las reglas de Guardian con modelos de IA (no forma parte del producto)
   crypton-bench      mediciones de rendimiento y recursos (no forma parte del producto)
   crypton-release    clave de publicación, empaquetado y firma de medios portables
 scripts/             empaquetado del medio portable (Windows y Linux)
@@ -130,12 +135,15 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
   segundo factor ausente o falso.
 * **Integración**: ciclo completo entre usuarios, copia/restauración, sin salidas parciales.
 * **Interoperabilidad**: vectores CRP 0.1, 0.2 y 1.0 fijos en `crates/crypton-format/tests/vectors/`.
-* **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16).
-* **CLI**: prueba de caja negra con códigos de salida.
+* **Arquitectura**: reglas de dependencia, ausencia de ciclos, Guardian aislado (ST-16) y sin nombres (ST-34).
+* **Guardian**: propuestas hostiles (ST-15) y planes caducados, repetidos o de otro estado (ST-35).
+* **Aislamiento**: un programa hostil real no lee, escribe, crea procesos ni usa la red (ST-36), y sus fallos no afectan a
+  CRYPTON (ST-37).
+* **CLI**: prueba de caja negra con códigos de salida, y dos instalaciones que conversan solo con archivos.
 * **Medio portable**: el ejecutable real se instala en una carpeta-USB y se usa desde allí, con el
   anfitrión simulado; robo simulado con y sin segundo factor, software alterado, reparación,
   paquetes rechazados y ausencia de rastros en el anfitrión (`apps/crypton-cli/tests/portable.rs`).
-* **Propiedades y fuzzing**: `proptest` sobre el formato y seis objetivos de `cargo-fuzz`
+* **Propiedades y fuzzing**: `proptest` sobre el formato y siete objetivos de `cargo-fuzz`
   ([fuzz/README.md](fuzz/README.md)).
 * **Mediciones**: `cargo run --release -p crypton-bench`
   ([informe](docs/measurements/2026-12-21-windows-x86_64.md)).

@@ -8,11 +8,12 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 
 use crate::i18n::{self, tr, tr_dyn, trf};
+use crate::mail::{self, MailDone};
 use crypton_api::{
     AccountSummary, BackupStatus, ContactImport, Credential, Crypton, DecryptReport,
     DiagnosticReport, EncryptChoices, EncryptReport, Error, Fingerprint, IdentitySummary,
-    InspectReport, KeyFile, Profile, Progress, RevocationReason, RevocationStatus, Role,
-    VerifyReport,
+    InspectReport, KeyFile, KeystoreHealth, Profile, Progress, RevocationReason, RevocationStatus,
+    Role, VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -197,6 +198,11 @@ pub enum Job {
     Diagnose {
         credential: Credential,
     },
+    /// Mensajes (etapa 3).
+    Mail {
+        credential: Credential,
+        action: mail::Action,
+    },
 }
 
 impl Job {
@@ -223,6 +229,7 @@ impl Job {
             Job::SetRevocationPolicy { .. } => tr("Cambiando la política de revocación…"),
             Job::IssueRevocationList { .. } => tr("Emitiendo la lista de revocación…"),
             Job::ImportRevocationList { .. } => tr("Aplicando la lista de revocación…"),
+            Job::Mail { action, .. } => action.label(),
             Job::Diagnose { .. } => tr("Diagnosticando…"),
             Job::Encrypt { .. } => tr("Cifrando…"),
             Job::EncryptMany { .. } => tr("Cifrando los archivos…"),
@@ -273,6 +280,7 @@ pub enum Outcome {
     DecryptedMany(DecryptBatch),
     Verified(VerifyReport),
     Inspected(InspectReport),
+    Mail(Box<MailDone>),
 }
 
 /// Resultado de cifrar varios archivos.
@@ -316,6 +324,7 @@ pub struct View {
     pub accounts: Vec<AccountSummary>,
     pub revocation: Option<RevocationStatus>,
     pub backup: BackupStatus,
+    pub health: Option<KeystoreHealth>,
 }
 
 impl View {
@@ -324,6 +333,7 @@ impl View {
             accounts: c.accounts(),
             revocation: Some(c.revocation_status()),
             backup: c.backup_status(),
+            health: Some(c.health()),
         }
     }
 }
@@ -387,6 +397,14 @@ impl Worker {
         // Un error (p. ej. medio retirado) lo dará la siguiente operación.
         g.as_mut()
             .is_some_and(|c| c.may_have_changed() && c.refresh().unwrap_or(false))
+    }
+
+    /// Resumen actual para Guardian, si no hay nada en curso.
+    pub fn health(&self) -> Option<KeystoreHealth> {
+        if self.busy.is_some() {
+            return None;
+        }
+        self.crypton.try_lock().ok()?.as_ref().map(Crypton::health)
     }
 
     pub fn busy(&self) -> Option<&'static str> {
@@ -710,20 +728,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         }
         Job::ImportRevocationList { path } => {
             let r = c.import_revocation_list(&std::fs::read_to_string(&path)?)?;
-            let revoked: Vec<String> = r.newly_revoked.iter().map(|i| i.name.clone()).collect();
-            Ok(Outcome::Message(trf(
-                "Lista n.º {} de «{}» aplicada. {}",
-                &[
-                    &r.sequence,
-                    &r.issuer.name,
-                    &if revoked.is_empty() {
-                        tr("Ninguna identidad conocida cambia de estado.").to_owned()
-                    } else {
-                        trf("Revocadas: {}.", &[&revoked.join(", ")])
-                    },
-                ],
-            )))
+            Ok(Outcome::Message(mail::list_applied(&r)))
         }
+        Job::Mail { credential, action } => mail::run(c, &credential, action),
         Job::Diagnose { credential } => c.diagnose(&credential).map(Outcome::Diagnosed),
         Job::Encrypt {
             credential,

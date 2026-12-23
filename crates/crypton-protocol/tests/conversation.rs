@@ -21,6 +21,7 @@ fn a_conversation_from_first_contact_to_close() {
     assert_eq!(ca.state(), State::Started);
 
     let hello = Content::Text {
+        group: None,
         text: crypton_types::Secret::new("Hola, Blas".into()),
         attachments: vec![Attachment::new("plano.pdf", vec![7; 40_000]).unwrap()],
     };

@@ -24,8 +24,8 @@ La alternativa 2, según la [especificación](../specs/mensajes-v0.1.md). Ademá
   incluía la propuesta.
 * **Modo de dos equipos** para lo delicado: se escribe y se lee en un equipo limpio y sin red; el conectado solo lleva
   el contenedor cifrado. Es la única protección real frente a un equipo infectado mientras se escribe.
-* **Grupos** con una copia para cada miembro, después de los mensajes entre dos.
-* **Envío directo** en un programa aparte y sin claves, con su propio diseño. CRYPTON sigue sin abrir conexiones.
+* **Grupos** con una copia para cada miembro, después de los mensajes entre dos ([ADR-0022](0022-grupos-sin-estado-comun.md)).
+* **Envío directo** en un programa aparte y sin claves, con su propio diseño ([ADR-0023](0023-mensajero-aparte-y-aislado.md)). CRYPTON sigue sin abrir conexiones.
 
 ## Consecuencias
 * Leer un mensaje exige robar dos claves, y una deja de existir al abrirlo.

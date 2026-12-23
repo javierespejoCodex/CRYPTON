@@ -44,10 +44,16 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
                 "crypton-protocol",
             ][..],
         ),
-        // La API expone también el medio portable (etapa 2, ADR-0014).
+        // La API expone también el medio portable (ADR-0014) y une el núcleo con
+        // Guardian, que no se conocen entre sí (ADR-0024).
         (
             "crypton-api",
-            &["crypton-core", "crypton-platform", "crypton-update"][..],
+            &[
+                "crypton-core",
+                "crypton-guardian",
+                "crypton-platform",
+                "crypton-update",
+            ][..],
         ),
         // Herramienta de publicación: firma manifiestos (no forma parte del
         // producto que se distribuye).
@@ -60,6 +66,11 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
         ),
         ("crypton-cli", &["crypton-api"][..]),
         ("crypton-desktop", &["crypton-api"][..]),
+        // Medición del asistente (paso 4.6): tampoco forma parte del producto.
+        (
+            "crypton-assistant-bench",
+            &["crypton-guardian", "crypton-sandbox"][..],
+        ),
         // Herramienta de medición: puede usar el formato y las primitivas
         // directamente para aislar costes, pero no forma parte del producto.
         (
@@ -79,6 +90,8 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
             "crypton-update",
             &["crypton-types", "crypton-crypto", "crypton-platform"][..],
         ),
+        // Ejecuta programas hostiles: no conoce nada del producto (ADR-0025).
+        ("crypton-sandbox", &[][..]),
         // Guardian NUNCA puede enlazar con keystore ni core (SC-07).
         (
             "crypton-guardian",
@@ -189,4 +202,41 @@ fn interfaces_do_not_touch_crypto_directly() {
             );
         }
     }
+}
+
+/// `crypton-crypto` es la única puerta a las bibliotecas criptográficas
+/// (ADR-0004). `zeroize` solo borra memoria y se permite en todos.
+#[test]
+fn only_one_module_uses_crypto_libraries() {
+    const LIBRARIES: [&str; 11] = [
+        "chacha20poly1305",
+        "hkdf",
+        "hmac",
+        "sha2",
+        "argon2",
+        "x25519-dalek",
+        "ed25519-dalek",
+        "curve25519-dalek",
+        "x-wing",
+        "ml-kem",
+        "rand_core",
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found = 0;
+    for group in ["crates", "apps", "tools"] {
+        for dir in std::fs::read_dir(root.join(group)).unwrap() {
+            let dir = dir.unwrap();
+            let Ok(manifest) = std::fs::read_to_string(dir.path().join("Cargo.toml")) else {
+                continue;
+            };
+            for line in manifest.lines() {
+                let name = line.split(['.', '=', ' ']).next().unwrap_or("");
+                if LIBRARIES.contains(&name) {
+                    assert_eq!(dir.file_name(), "crypton-crypto", "{line}");
+                    found += 1;
+                }
+            }
+        }
+    }
+    assert!(found >= 8, "la prueba ya no encuentra las bibliotecas");
 }

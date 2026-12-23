@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crypton_api::{ContainerInfo, Error, Fingerprint, IdentitySummary, InspectReport, Role};
+use crypton_api::{
+    ContainerInfo, Error, Fingerprint, IdentitySummary, InspectReport, Role, Secret,
+};
 
 use crate::i18n::{tr, tr_dyn, trf};
 
@@ -181,17 +183,19 @@ pub enum Section {
     Decrypt,
     Containers,
     Identities,
+    Messages,
     Guardian,
     Settings,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Home,
         Section::Encrypt,
         Section::Decrypt,
         Section::Containers,
         Section::Identities,
+        Section::Messages,
         Section::Guardian,
         Section::Settings,
     ];
@@ -203,6 +207,7 @@ impl Section {
             Section::Decrypt => tr("Descifrar"),
             Section::Containers => tr("Contenedores"),
             Section::Identities => tr("Identidades"),
+            Section::Messages => tr("Mensajes"),
             Section::Guardian => tr("Guardian"),
             Section::Settings => tr("Configuración"),
         }
@@ -216,6 +221,7 @@ impl Section {
             Section::Decrypt => "🔓",
             Section::Containers => "📦",
             Section::Identities => "👤",
+            Section::Messages => "✉",
             Section::Guardian => "🛡",
             Section::Settings => "⚙",
         }
@@ -241,7 +247,9 @@ pub enum Availability {
 
 pub fn availability(section: Section, role: Role) -> Availability {
     match section {
-        Section::Encrypt | Section::Decrypt if !role.has_key_access() => Availability::NotForRole,
+        Section::Encrypt | Section::Decrypt | Section::Messages if !role.has_key_access() => {
+            Availability::NotForRole
+        }
         Section::Identities => match role {
             Role::Admin => Availability::Available,
             Role::User => Availability::ReadOnly,
@@ -398,6 +406,30 @@ pub fn access<'a>(report: &'a InspectReport, own: &[IdentitySummary]) -> Access<
         .filter_map(|(_, id)| id.as_ref())
         .find(|i| active(i))
         .map_or(Access::No, Access::Mine)
+}
+
+/// Texto recibido, para enseñarlo: los caracteres de control y los que invierten
+/// la lectura se ven como «<U+202E>», para que no finjan otra cosa.
+pub fn visible(text: &str) -> Secret<String> {
+    let mut out = Secret::new(String::with_capacity(text.len() * 2 + 16));
+    let s = out.expose_mut();
+    for c in text.replace("\r\n", "\n").chars() {
+        let deceives = c.is_control() && !matches!(c, '\n' | '\t')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        if deceives {
+            s.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            s.push(c);
+        }
+    }
+    out
+}
+
+/// ¿Podría ser un mensaje? Por fuera, un mensaje es un contenedor híbrido, sin
+/// firma y con una sola entrada; que lo sea solo se sabe al abrirlo.
+pub fn may_be_message(info: &ContainerInfo) -> bool {
+    const HYBRID: u16 = 0x0002;
+    info.suite == HYBRID && !info.signed && info.anonymous && info.recipient_entries == 1
 }
 
 /// Número de destinatarios que se puede afirmar sin descifrar.
@@ -571,6 +603,8 @@ mod tests {
             NotForRole
         );
         assert_eq!(availability(Section::Guardian, Role::Operator), Available);
+        assert_eq!(availability(Section::Messages, Role::Operator), NotForRole);
+        assert_eq!(availability(Section::Messages, Role::User), Available);
         assert_eq!(availability(Section::Containers, Role::Operator), Available);
     }
 
@@ -638,6 +672,12 @@ mod tests {
         ];
         assert!(has_namesake(&all, &all[0]));
         assert!(!has_namesake(&all, &all[2]));
+    }
+
+    #[test]
+    fn received_text_cannot_deceive() {
+        let v = visible("año\r\n\tdos\u{202e}fdp\u{1b}[2J\u{200b}");
+        assert_eq!(v.expose(), "año\n\tdos<U+202E>fdp<U+001B>[2J<U+200B>");
     }
 
     #[test]

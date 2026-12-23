@@ -24,7 +24,14 @@ use crypton_storage::{AtomicOutput, Outcome};
 use crypton_types::{Credential, Error, Fingerprint, Result, Secret};
 use serde::{Deserialize, Serialize};
 
-use crate::{now_unix, ActiveKeys, Crypton, IdentitySummary};
+use crate::{now_unix, ActiveKeys, ContactImport, Crypton, IdentitySummary, RevocationListReport};
+
+mod groups;
+
+use groups::Groups;
+pub use groups::{
+    GroupEdit, GroupInfo, GroupMember, GroupPerson, GroupReport, GroupStatus, GroupSummary,
+};
 
 const FORMAT: &str = "crypton-conversation/v1";
 /// Lo que ocupan de más, como mucho, las dos capas de un mensaje.
@@ -175,6 +182,7 @@ pub struct StoredMessage {
 pub struct ConversationSummary {
     /// Identidad propia que participa; `None` si ya no existe.
     pub me: Option<IdentitySummary>,
+    pub me_fingerprint: Fingerprint,
     pub peer_fingerprint: Fingerprint,
     /// `None` si se eliminó el contacto.
     pub peer: Option<IdentitySummary>,
@@ -200,6 +208,8 @@ pub enum ConversationState {
 pub struct Conversations {
     pub list: Vec<ConversationSummary>,
     pub damaged: usize,
+    pub groups: Vec<GroupSummary>,
+    pub groups_damaged: bool,
 }
 
 /// Archivo creado para entregar al otro.
@@ -227,6 +237,41 @@ pub struct MessageView {
     /// Aviso de revocación o de cambio de identidad (JSON). Se aplica como si
     /// hubiera llegado en un archivo: no vale más por venir en un mensaje.
     pub notice: Option<Secret<String>>,
+    /// Si se envió a un grupo.
+    pub group: Option<Box<GroupInfo>>,
+}
+
+/// Qué cambió al aplicar un aviso.
+#[derive(Debug)]
+pub enum NoticeApplied {
+    Revoked(IdentitySummary),
+    RevocationList(RevocationListReport),
+    IdentityChange(ContactImport),
+}
+
+/// Los únicos documentos que viajan como aviso.
+enum NoticeKind {
+    Revocation,
+    RevocationList,
+    IdentityChange,
+}
+
+impl NoticeKind {
+    fn of(json: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Kind {
+            format: String,
+        }
+        let kind: Kind = crypton_storage::read_json_str(json, "aviso")?;
+        match kind.format.as_str() {
+            crypton_identity::REVOCATION_FORMAT => Ok(Self::Revocation),
+            crypton_identity::REVOCATION_LIST_FORMAT => Ok(Self::RevocationList),
+            crypton_identity::CHANGE_FORMAT => Ok(Self::IdentityChange),
+            _ => Err(Error::Policy(
+                "solo se admiten como aviso revocaciones y cambios de identidad".into(),
+            )),
+        }
+    }
 }
 
 /// Qué contenía el archivo recibido.
@@ -274,7 +319,8 @@ impl Crypton {
     fn load_conversations(&self, store: &MessageStore) -> Result<(Vec<Conversation>, usize)> {
         let (records, mut damaged) = store.load_all()?;
         let mut list = vec![];
-        for r in records {
+        let groups = Groups::record_name(store);
+        for r in records.into_iter().filter(|r| r.name != groups) {
             match Conversation::decode(r.name, r.revision, r.data.expose()) {
                 Ok(c) => list.push(c),
                 Err(_) => damaged += 1,
@@ -359,11 +405,20 @@ impl Crypton {
         let me = self.messaging_identity(me)?;
         let peer = self.messaging_peer(peer)?;
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
+        self.ready_for(&unlocked, &me, peer)
+    }
+
+    fn ready_for(
+        &self,
+        unlocked: &Unlocked,
+        me: &IdentitySummary,
+        peer: IdentitySummary,
+    ) -> Result<Ready> {
         let mut warnings = self.revocation_check(true)?;
         warnings.extend(unverified_warning(&peer));
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(unlocked);
         let conversation = self.conversation(&store, &me.fingerprint, &peer.fingerprint)?;
-        let keys = self.keystore.identity_keys(&unlocked, &me.fingerprint)?;
+        let keys = self.keystore.identity_keys(unlocked, &me.fingerprint)?;
         Ok(Ready {
             store,
             keys,
@@ -420,14 +475,17 @@ impl Crypton {
         output: &Path,
         overwrite: bool,
     ) -> Result<MessageReport> {
-        let r = (|| {
-            let mut r = self.ready(credential, me, peer)?;
-            let now = now_unix();
-            let card = r.conversation.channel.issue_card(r.keys.as_ref(), now)?;
-            let file = self.seal_outer(&r.peer, &card)?;
-            self.deliver(r, &file, &[], output, overwrite)
-        })();
+        let r = self
+            .ready(credential, me, peer)
+            .and_then(|r| self.card_ready(r, output, overwrite));
         self.logged("message.card", r)
+    }
+
+    fn card_ready(&self, mut r: Ready, output: &Path, overwrite: bool) -> Result<MessageReport> {
+        let now = now_unix();
+        let card = r.conversation.channel.issue_card(r.keys.as_ref(), now)?;
+        let file = self.seal_outer(&r.peer, &card)?;
+        self.deliver(r, &file, &[], output, overwrite)
     }
 
     /// Guarda la conversación y, solo entonces, publica el archivo. El archivo
@@ -461,8 +519,18 @@ impl Crypton {
         output: &Path,
         overwrite: bool,
     ) -> Result<MessageReport> {
-        let mut r = self.ready(credential, me, peer)?;
-        let outgoing = r.conversation.channel.prepare(content()?, now_unix())?;
+        let r = self.ready(credential, me, peer)?;
+        self.send_ready(r, content()?, output, overwrite)
+    }
+
+    fn send_ready(
+        &self,
+        mut r: Ready,
+        content: Content,
+        output: &Path,
+        overwrite: bool,
+    ) -> Result<MessageReport> {
+        let outgoing = r.conversation.channel.prepare(content, now_unix())?;
         let key = RecipientKey {
             fingerprint: Fingerprint::from_bytes(*outgoing.key.id().as_bytes()),
             // La suite híbrida no la usa.
@@ -504,6 +572,7 @@ impl Crypton {
             Ok(Content::Text {
                 text: draft.text,
                 attachments,
+                group: None,
             })
         };
         let r = self.send_content(credential, me, peer, content, output, overwrite);
@@ -521,23 +590,7 @@ impl Crypton {
         overwrite: bool,
     ) -> Result<MessageReport> {
         let content = || {
-            // Un aviso es siempre uno de estos documentos: nada más.
-            #[derive(Deserialize)]
-            struct Kind {
-                format: String,
-            }
-            let kind: Kind = crypton_storage::read_json_str(json, "aviso")?;
-            if ![
-                crypton_identity::REVOCATION_FORMAT,
-                crypton_identity::REVOCATION_LIST_FORMAT,
-                crypton_identity::CHANGE_FORMAT,
-            ]
-            .contains(&kind.format.as_str())
-            {
-                return Err(Error::Policy(
-                    "solo se envían como aviso revocaciones y cambios de identidad".into(),
-                ));
-            }
+            NoticeKind::of(json)?;
             Ok(Content::Notice(Attachment::new(
                 "aviso.json",
                 json.as_bytes().to_vec(),
@@ -708,6 +761,8 @@ impl Crypton {
             .map(|s| fingerprint_of(&s.x25519_public, &s.ed25519_public, s.xwing_digest.as_ref()));
         let received = c.channel.accept(&envelope, signer, body.expose(), now)?;
         let acknowledged = received.acknowledged.len();
+        let ids = self.identities();
+        let groups = Groups::load(&store, &ids);
         match received.content {
             Content::Ack => {
                 c.save(&store, &[])?;
@@ -739,8 +794,18 @@ impl Crypton {
                             .into(),
                     );
                 }
+                if groups.is_err() {
+                    warnings.push("no se pueden abrir tus grupos guardados: están dañados".into());
+                }
                 Ok(MessageReceived::Message {
-                    message: view(&item, Some(peer), c.channel.peer(), received.content)?,
+                    message: view(
+                        &item,
+                        Some(peer),
+                        c.channel.peer(),
+                        received.content,
+                        &groups.unwrap_or_default(),
+                        &ids,
+                    )?,
                     acknowledged,
                     missing: received.missing,
                     warnings,
@@ -791,12 +856,16 @@ impl Crypton {
         let (mut list, damaged) = self.load_conversations(&store)?;
         let now = now_unix();
         self.tidy_conversations(&store, &mut list, now)?;
+        let groups = self.group_summaries(&store);
+        let groups_damaged = groups.is_err();
+        let groups = groups.unwrap_or_default();
         let ids = self.identities();
         let find = |fp| ids.iter().find(|i| i.fingerprint == fp).cloned();
         let list = list
             .iter()
             .map(|c| ConversationSummary {
                 me: find(c.channel.me()),
+                me_fingerprint: c.channel.me(),
                 peer_fingerprint: c.channel.peer(),
                 peer: find(c.channel.peer()),
                 state: match c.channel.state() {
@@ -830,7 +899,12 @@ impl Crypton {
                     .collect(),
             })
             .collect();
-        Ok(Conversations { list, damaged })
+        Ok(Conversations {
+            list,
+            damaged,
+            groups,
+            groups_damaged,
+        })
     }
 
     /// Ejecuta `f` con la conversación y la posición de un mensaje guardado.
@@ -865,7 +939,30 @@ impl Crypton {
             let body = Body::parse(body.expose())?;
             let peer = c.channel.peer();
             let from = self.resolve(&peer.to_hex()).ok();
-            view(item, from, peer, body.content)
+            let ids = self.identities();
+            let groups = Groups::load(store, &ids).unwrap_or_default();
+            view(item, from, peer, body.content, &groups, &ids)
+        })
+    }
+
+    /// Aplica el aviso de un mensaje recibido. Se valida igual que si hubiera
+    /// llegado en un archivo: quién lo envió no le da ni le quita valor.
+    pub fn apply_notice(&mut self, credential: &Credential, id: &str) -> Result<NoticeApplied> {
+        let notice = self
+            .read_message(credential, id)?
+            .notice
+            .ok_or_else(|| Error::Policy("ese mensaje no lleva ningún aviso".into()))?;
+        let json = notice.expose();
+        // Quien envía elige el contenido: un documento de identidad suelto no
+        // puede colarse por aquí como contacto nuevo.
+        Ok(match NoticeKind::of(json)? {
+            NoticeKind::Revocation => NoticeApplied::Revoked(self.import_revocation(json)?),
+            NoticeKind::RevocationList => {
+                NoticeApplied::RevocationList(self.import_revocation_list(json)?)
+            }
+            NoticeKind::IdentityChange => {
+                NoticeApplied::IdentityChange(self.import_received(credential, json)?)
+            }
         })
     }
 
@@ -1057,9 +1154,27 @@ fn view(
     from: Option<IdentitySummary>,
     from_fingerprint: Fingerprint,
     content: Content,
+    groups: &Groups,
+    ids: &[IdentitySummary],
 ) -> Result<MessageView> {
+    let group = match &content {
+        Content::Text {
+            text,
+            attachments,
+            group: Some(g),
+        } => Some(Box::new(groups.describe(
+            g,
+            from_fingerprint,
+            text.expose(),
+            attachments,
+            ids,
+        ))),
+        _ => None,
+    };
     let (text, attachments, notice) = match content {
-        Content::Text { text, attachments } => (
+        Content::Text {
+            text, attachments, ..
+        } => (
             text,
             attachments
                 .iter()
@@ -1089,5 +1204,6 @@ fn view(
         text,
         attachments,
         notice,
+        group,
     })
 }
