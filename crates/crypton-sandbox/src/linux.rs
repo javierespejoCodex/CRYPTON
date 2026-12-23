@@ -20,7 +20,7 @@ use seccompiler::{
     SeccompRule,
 };
 
-use crate::guard::{number, Escape, LEAK, NO_CAGE};
+use crate::guard::{no_cage, number, Escape, LEAK};
 use crate::{converse, Bait, Failure, Request};
 
 type Error = Box<dyn std::error::Error>;
@@ -83,13 +83,25 @@ pub(crate) fn run(r: &Request<'_>, bait: &Bait, deadline: Instant) -> Result<Vec
     };
     match status.code() {
         Some(0) => Ok(out),
-        // El programa podría imitar estos dos códigos: solo cambiaría el aviso.
+        // El programa podría imitar estos códigos: solo cambiaría el aviso.
         Some(LEAK) => Err(Failure::NotIsolated),
-        Some(NO_CAGE) => Err(Failure::Unavailable(
-            "hace falta Linux 6.2 o posterior con Landlock y seccomp".into(),
-        )),
-        _ => Err(Failure::Crashed),
+        Some(code) => Err(match reason(code) {
+            Some(why) => Failure::Unavailable(why.into()),
+            None => Failure::Crashed,
+        }),
+        None => Err(Failure::Crashed),
     }
+}
+
+fn reason(code: i32) -> Option<&'static str> {
+    Some(match code {
+        no_cage::START => "no se ha podido limitar o arrancar el programa",
+        no_cage::PARENT => "el proceso que lo lanzó ya no existe",
+        no_cage::INHERITED => "se ha heredado un archivo abierto",
+        no_cage::FILES => "hace falta Linux 6.2 o posterior con Landlock",
+        no_cage::CALLS => "no se ha podido aplicar seccomp",
+        _ => return None,
+    })
 }
 
 /// Dentro del ayudante. Si todo va bien no vuelve: el programa ocupa su lugar.
@@ -99,28 +111,34 @@ pub(crate) fn enter(escape: &Escape, args: &mut impl Iterator<Item = OsString>) 
     let work: PathBuf = args.next()?.into();
     let folder: PathBuf = args.next()?.into();
     let program = args.next()?;
-    if close(parent, &work, &folder).is_err() {
-        return Some(NO_CAGE);
+    if let Err(step) = close(parent, &work, &folder) {
+        return Some(step);
     }
     if escape.succeeds() {
         return Some(LEAK);
     }
     if limit(memory).is_err() {
-        return Some(NO_CAGE);
+        return Some(no_cage::START);
     }
     let _ = Command::new(program).args(args).exec();
-    Some(NO_CAGE)
+    Some(no_cage::START)
 }
 
-fn close(parent: i32, work: &Path, folder: &Path) -> Result<(), Error> {
-    // Si CRYPTON muere, este proceso también.
+/// Si falla, el paso que no se ha podido dar.
+fn close(parent: i32, work: &Path, folder: &Path) -> Result<(), i32> {
+    die_with(parent).map_err(|_| no_cage::PARENT)?;
+    no_inherited_files().map_err(|_| no_cage::INHERITED)?;
+    files(work, folder).map_err(|_| no_cage::FILES)?;
+    calls().map_err(|_| no_cage::CALLS)
+}
+
+/// Si CRYPTON muere, este proceso también.
+fn die_with(parent: i32) -> Result<(), Error> {
     rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
     if getppid().map(|p| p.as_raw_nonzero().get()) != Some(parent) {
         return Err("el proceso que lo lanzó ya no existe".into());
     }
-    no_inherited_files()?;
-    files(work, folder)?;
-    calls()
+    Ok(())
 }
 
 /// Un archivo abierto que se heredase escaparía a Landlock.
@@ -177,6 +195,7 @@ fn files(work: &Path, folder: &Path) -> Result<(), Error> {
 /// Lista cerrada: lo que no está responde «no existe». Quedan fuera la red, crear
 /// procesos, `io_uring`, `ptrace`, las señales a otros procesos y `ioctl`.
 fn calls() -> Result<(), Error> {
+    #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
     let mut allowed = vec![
         // Archivos (los decide Landlock)
         libc::SYS_openat,

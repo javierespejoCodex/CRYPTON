@@ -40,9 +40,15 @@ jobs:
       # Todas, aunque falle una. Los fallos se publican como anotación, que se lee sin sesión.
       - name: Pruebas
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           cargo test --workspace --locked --no-fail-fast 2>&1 | tee pruebas.txt && exit 0
-          fallos=$(awk '/^failures:$/ {n = 1} /^test result:/ {n = 0} n || /^error/' pruebas.txt | head -c 12000)
+          fallos=$(awk '/^failures:$/ {n = 1} /^test result:/ {n = 0} /^error/ {e = 12} n || e-- > 0' pruebas.txt | cut -c1-300 | sed -n '1,60p')
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Lo que necesita el recinto (ADR-0025): núcleo, Landlock y archivos heredados.
+            fallos+=$(printf '\n\n'; uname -r; cat /sys/kernel/security/lsm; echo; ls -l /proc/$$/fd)
+          fi
           echo "::error title=pruebas ${{ matrix.os }}::$(printf '%s' "$fallos" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit 1
 

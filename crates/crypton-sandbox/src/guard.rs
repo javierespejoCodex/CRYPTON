@@ -14,9 +14,15 @@ use std::time::Duration;
 pub(crate) const CLOSED: i32 = 0;
 /// Algo ha dejado salir.
 pub(crate) const LEAK: i32 = 81;
-/// No se ha podido cerrar el recinto (Linux).
+/// No se ha podido cerrar el recinto (Linux): qué paso ha fallado.
 #[cfg(target_os = "linux")]
-pub(crate) const NO_CAGE: i32 = 82;
+pub(crate) mod no_cage {
+    pub(crate) const START: i32 = 82;
+    pub(crate) const PARENT: i32 = 84;
+    pub(crate) const INHERITED: i32 = 85;
+    pub(crate) const FILES: i32 = 86;
+    pub(crate) const CALLS: i32 = 87;
+}
 /// Petición mal formada.
 const BAD_CALL: i32 = 83;
 
