@@ -917,6 +917,109 @@ mod tests {
         let mut forged = r;
         forged.reason = RevocationReason::Compromised;
         assert!(forged.verify(&p).is_err());
+
+        // Ni aunque lo firme la propia identidad: sucederse a sí misma, nombrar
+        // sucesora por otro motivo o usar otro formato no significa nada.
+        let itself = RevocationRecord::issue_superseded_by(&old, &old.fingerprint(), 9).unwrap();
+        let reason = RevocationReason::Compromised;
+        let named = RevocationRecord::build(&old, reason, 9, Some(&new.fingerprint())).unwrap();
+        let mut format = RevocationRecord::issue(&old, reason, 9).unwrap();
+        format.verify(&p).unwrap();
+        format.format = "otro".into();
+        // El registro de otra persona, válido para ella, no vale para esta.
+        let foreign = RevocationRecord::issue(&new, reason, 9).unwrap();
+        for (what, r) in [
+            ("ella misma", itself),
+            ("otro motivo", named),
+            ("formato", format),
+            ("otra persona", foreign),
+        ] {
+            assert!(
+                matches!(r.verify(&p), Err(Error::InvalidDocument(_))),
+                "{what}"
+            );
+        }
+    }
+
+    /// Quien cambia de identidad debe nombrar justo a la nueva: un documento
+    /// ajeno, otro motivo o un registro de otra persona no sirven.
+    #[test]
+    fn identity_change_needs_the_exact_successor() {
+        let issue = |k: &IdentityKeys| IdentityDocument::issue(k, "A", 1).unwrap();
+        let old = IdentityKeys::generate();
+        let new = IdentityKeys::generate();
+        let other = IdentityKeys::generate();
+        let p = issue(&old).verify().unwrap();
+        let named = RevocationRecord::issue_superseded_by(&old, &new.fingerprint(), 9).unwrap();
+
+        let good = IdentityChange::new(issue(&new), named.clone());
+        assert_eq!(good.verify(&p).unwrap().fingerprint(), new.fingerprint());
+
+        let mut format = good;
+        format.format = "otro".into();
+        let by_other =
+            RevocationRecord::issue_superseded_by(&other, &new.fingerprint(), 9).unwrap();
+        let unnamed = RevocationRecord::issue(&old, RevocationReason::Superseded, 9).unwrap();
+        let compromised = RevocationRecord::issue(&old, RevocationReason::Compromised, 9).unwrap();
+        for (what, change) in [
+            ("formato", format),
+            ("otra sucesora", IdentityChange::new(issue(&other), named)),
+            ("sin nombrarla", IdentityChange::new(issue(&new), unnamed)),
+            ("otro motivo", IdentityChange::new(issue(&new), compromised)),
+            ("otra persona", IdentityChange::new(issue(&new), by_other)),
+        ] {
+            assert!(
+                matches!(change.verify(&p), Err(Error::InvalidDocument(_))),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn reasons_and_states_are_read_and_shown() {
+        for (names, reason, shown) in [
+            (
+                ["compromised", "Comprometida"],
+                RevocationReason::Compromised,
+                "comprometida",
+            ),
+            (
+                ["superseded", "sustituida"],
+                RevocationReason::Superseded,
+                "sustituida",
+            ),
+            (
+                ["retired", " baja "],
+                RevocationReason::Retired,
+                "dada de baja",
+            ),
+        ] {
+            for n in names {
+                assert_eq!(n.parse::<RevocationReason>().unwrap(), reason);
+            }
+            assert_eq!(reason.to_string(), shown);
+        }
+        assert!("otro".parse::<RevocationReason>().is_err());
+        assert!(TrustState::Active.is_active());
+        assert_eq!(TrustState::Active.to_string(), "activa");
+        let revoked = TrustState::Revoked {
+            reason: RevocationReason::Compromised,
+            revoked_at_unix: 1,
+        };
+        assert_eq!(revoked.to_string(), "revocada (comprometida)");
+    }
+
+    #[test]
+    fn list_size_is_limited() {
+        let e = RevocationListEntry::new(
+            &Fingerprint::from_bytes([1; 32]),
+            RevocationReason::Retired,
+            1,
+        );
+        let mut entries = vec![e; MAX_REVOCATION_LIST_ENTRIES];
+        assert!(parse_entries(&entries).is_ok());
+        entries.push(entries[0].clone());
+        assert!(parse_entries(&entries).is_err());
     }
 
     #[test]
@@ -1038,6 +1141,7 @@ mod tests {
         assert!(validate_name("").is_err());
         assert!(validate_name(" x").is_err());
         assert!(validate_name("a\nb").is_err());
+        assert!(validate_name(&"ñ".repeat(64)).is_ok());
         assert!(validate_name(&"x".repeat(65)).is_err());
     }
 }

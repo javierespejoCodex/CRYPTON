@@ -2732,6 +2732,46 @@ mod tests {
         assert!(matches!(r, Err(Error::IdentityRevoked(_))), "{:?}", r.err());
     }
 
+    /// La lista alcanza también a las identidades propias, y cuenta las que
+    /// esta instalación no conoce.
+    #[test]
+    fn a_list_revokes_own_identities_and_counts_unknown_ones() {
+        let (_da, mut a, ua, auth, db, mut b) = two_installations();
+        let c = cred("admin-credencial");
+        let ub = b.unlock(&c).unwrap();
+        let bob = b.create_identity(&ub, "Bob", 1).unwrap().fingerprint();
+        let carol = IdentityDocument::issue(&IdentityKeys::generate(), "Carol", 1).unwrap();
+        let carol_fp = carol.fingerprint().unwrap();
+        a.add_contact(doc_of(&b, &bob), 2).unwrap();
+        a.add_contact(carol, 2).unwrap();
+        b.add_contact(doc_of(&a, &auth), 2).unwrap();
+        b.add_authority(&auth, 2).unwrap();
+        for fp in [bob, carol_fp] {
+            a.revoke_contact(&fp, RevocationReason::Compromised, "admin", 50)
+                .unwrap();
+        }
+        let list = a.issue_revocation_list(&ua, &auth, 100).unwrap();
+        let r = b.import_revocation_list(&list, 100).unwrap();
+        assert_eq!((r.newly_revoked, r.unknown_entries), (vec![bob], 1));
+
+        // Sigue revocada al volver a abrir el almacén.
+        let b = Keystore::open(db.path()).unwrap();
+        let id = &b.identities()[0];
+        assert!(!id.trust.is_active() && !id.trust.can_decrypt());
+        assert_eq!(
+            id.revoked_by,
+            Some(RevokedBy::Authority {
+                fingerprint: auth.to_hex()
+            })
+        );
+    }
+
+    #[test]
+    fn printing_open_material_never_shows_it() {
+        let (_da, _a, ua, _auth, _db, _b) = two_installations();
+        assert_eq!(format!("{ua:?}"), "Unlocked([REDACTED])");
+    }
+
     /// Un almacén cambiado a mano no se abre: ni sin administrador, ni con
     /// cuentas repetidas, ni con protecciones que no se entienden.
     #[test]
@@ -2789,6 +2829,7 @@ mod tests {
         assert!(b.add_authority(&auth, 1).is_err(), "repetida");
         assert!(b.remove_contact(&auth).is_err(), "es autoridad");
         b.remove_authority(&auth).unwrap();
+        assert!(b.remove_authority(&auth).is_err(), "ya no lo es");
         b.remove_contact(&auth).unwrap();
     }
 

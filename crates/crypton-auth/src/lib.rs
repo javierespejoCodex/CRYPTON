@@ -341,6 +341,12 @@ mod tests {
                 retry_after_secs: 1
             })
         ));
+        assert!(matches!(
+            authenticate(&ks, "admin", &good, t, &p),
+            Err(Error::Locked {
+                retry_after_secs: 2
+            })
+        ));
         // Pasado el bloqueo, la credencial correcta entra y reinicia el contador.
         authenticate(&ks, "admin", &good, t + 2, &p).unwrap();
         assert_eq!(ks.auth_state("admin").unwrap(), AuthState::default());
@@ -400,6 +406,7 @@ mod tests {
             RotateIdentity,
             RevocationCertificate,
             ImportContact,
+            VerifyContact,
             RemoveContact,
             RevokeContact,
             ManageRevocationPolicy,
@@ -410,6 +417,12 @@ mod tests {
             Diagnose,
             Login,
         ];
+        // Cada operación se distingue en los mensajes y en el registro.
+        let distinct = |f: fn(Operation) -> &'static str| {
+            let names: std::collections::BTreeSet<_> = all.iter().map(|op| f(*op)).collect();
+            names.len() == all.len() && !names.contains("")
+        };
+        assert!(distinct(Operation::describe) && distinct(Operation::code));
         for op in all {
             // El administrador hereda todo lo del usuario.
             if permits(Role::User, op) {
@@ -424,6 +437,17 @@ mod tests {
             }
         }
         assert!(!permits(Role::User, Backup));
+        assert!(!permits(Role::User, VerifyContact));
+    }
+
+    #[test]
+    fn a_shorter_timeout_applies_to_the_open_session() {
+        let mut s: Session<&str> = Session::new(600);
+        s.on_authenticated("kek", 100);
+        s.set_inactivity_timeout(60);
+        assert_eq!(s.inactivity_timeout(), 60);
+        assert!(s.use_material(159).is_ok());
+        assert!(s.use_material(219).is_err());
     }
 
     #[test]

@@ -188,6 +188,14 @@ fn messages_are_bound_to_both_people() {
         try_with(&cb, &a, other.expose()),
         Err(ProtocolError::LayerMismatch)
     );
+    // Ana firma un cuerpo que dice venir de Eva.
+    let mut other = Body::parse(good.expose()).unwrap();
+    other.from = eva.fp();
+    let other = other.encode().unwrap();
+    assert_eq!(
+        try_with(&cb, &a, other.expose()),
+        Err(ProtocolError::WrongSender)
+    );
     assert_eq!(try_with(&cb, &a, good.expose()), Ok(()));
 
     // Sin firma tampoco vale.
@@ -413,6 +421,53 @@ fn saved_state_is_exact_and_debug_hides_keys() {
     let out = ca.prepare(Content::text("texto delicado"), NOW).unwrap();
     assert!(!format!("{out:?}").contains("delicado"));
     assert!(Channel::from_secret_bytes(b"{}").is_err());
+}
+
+/// Un estado guardado que no puede haber escrito CRYPTON no se carga.
+#[test]
+fn impossible_saved_states_are_refused() {
+    use serde_json::{json, Value};
+    let (a, b, mut ca, mut cb) = pair();
+    let f = send(&mut ca, &a, &b, Content::text("uno"), NOW).unwrap();
+    accepted(receive(&mut cb, &b, &f, NOW).unwrap());
+    let load = |v: &Value| Channel::from_secret_bytes(v.to_string().as_bytes());
+    let good: Value = serde_json::from_slice(cb.to_secret_bytes().unwrap().expose()).unwrap();
+    load(&good).unwrap();
+
+    type Change = fn(&mut Value);
+    let changes: [(&str, Change); 9] = [
+        ("formato", |v| v["format"] = json!("otro")),
+        ("huella", |v| v["peer"] = json!("zz")),
+        ("semilla corta", |v| v["own_keys"][0]["seed"] = json!("00")),
+        ("clave del otro", |v| v["peer_keys"][0][0] = json!("00")),
+        ("demasiadas claves", |v| {
+            let k = v["own_keys"][0].clone();
+            v["own_keys"] = json!(vec![k; 10_000]);
+        }),
+        ("hueco en el cero", |v| v["streams"][0][2] = json!([[0, 0]])),
+        ("hueco al revés", |v| {
+            v["streams"][0][1] = json!(9);
+            v["streams"][0][2] = json!([[5, 4]]);
+        }),
+        ("hueco sin alcanzar", |v| {
+            v["streams"][0][1] = json!(9);
+            v["streams"][0][2] = json!([[4, 9]]);
+        }),
+        ("huecos mezclados", |v| {
+            v["streams"][0][1] = json!(9);
+            v["streams"][0][2] = json!([[2, 4], [4, 5]]);
+        }),
+    ];
+    for (what, change) in changes {
+        let mut v = good.clone();
+        change(&mut v);
+        assert_ne!(v, good, "{what}");
+        assert!(load(&v).is_err(), "{what}");
+    }
+    let mut v = good;
+    v["streams"][0][1] = json!(9);
+    v["streams"][0][2] = json!([[2, 4], [6, 8]]);
+    load(&v).unwrap();
 }
 
 #[derive(Debug, Clone)]

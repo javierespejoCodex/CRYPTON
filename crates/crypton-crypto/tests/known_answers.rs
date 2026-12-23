@@ -1,7 +1,14 @@
 //! Vectores de prueba conocidos (KAT) de las primitivas (RNF-04).
 //! Fuentes: RFC 8439, RFC 5869, RFC 4231, FIPS 180-4, RFC 7748, RFC 8032, RFC 9106.
 
-use crypton_crypto::{aead, ed25519, hash, kdf, x25519};
+use crypton_crypto::{
+    aead,
+    ed25519::{self, Ed25519Key},
+    hash, kdf, rng, suite_name,
+    x25519::{self, X25519Key},
+    xwing::{self, XWingKey},
+    SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305, SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305,
+};
 
 fn h(s: &str) -> Vec<u8> {
     hex::decode(s.replace([' ', '\n'], "")).unwrap()
@@ -70,6 +77,98 @@ fn sha256_and_hmac() {
         b"what do ya want for nothing!",
         &tag
     ));
+}
+
+#[test]
+fn hashing_in_parts_gives_the_same_result() {
+    let whole = hash::sha256(b"abc");
+    assert_eq!(hash::sha256_parts(&[b"a", b"", b"bc"]), whole);
+    let mut s = hash::Sha256Stream::new();
+    s.update(b"ab");
+    s.update(b"c");
+    assert_eq!(s.finalize(), whole);
+}
+
+/// No mide la calidad del generador del sistema: avisa si deja de usarse.
+#[test]
+fn random_bytes_come_from_the_system() {
+    let a = rng::random_array::<32>().unwrap();
+    let b = rng::random_array::<32>().unwrap();
+    assert_ne!(a, b);
+    assert!([a, b].iter().all(|r| r.iter().any(|x| *x != r[0])));
+}
+
+/// El resto de CRYPTON usa las claves así, igual que las de un token.
+#[test]
+fn keys_behave_the_same_through_their_traits() {
+    let x = x25519::X25519Secret::from_bytes([7; 32]);
+    let peer = x25519::X25519Secret::generate().public_key();
+    let k: &dyn X25519Key = &x;
+    assert_eq!(k.public_key(), x.public_key());
+    assert_eq!(
+        k.agree(&peer).unwrap().expose(),
+        x.agree(&peer).unwrap().expose()
+    );
+    assert_eq!(x.to_bytes().expose(), &[7; 32]);
+
+    let e = ed25519::Ed25519Secret::from_bytes(&[8; 32]);
+    let k: &dyn Ed25519Key = &e;
+    assert_eq!(k.public_key(), e.public_key());
+    assert_eq!(k.sign(b"m").unwrap(), e.sign(b"m"));
+    assert_eq!(ed25519::sign_checked(k, b"m").unwrap(), e.sign(b"m"));
+    assert_eq!(e.to_bytes().expose(), &[8; 32]);
+
+    let w = xwing::XWingSecret::from_seed([9; 32]);
+    let k: &dyn XWingKey = &w;
+    assert_eq!(k.public_key(), w.public_key());
+    let (ct, shared) = xwing::encapsulate(&w.public_key()).unwrap();
+    assert_eq!(k.decapsulate(&ct).unwrap().expose(), shared.expose());
+    assert_eq!(w.seed(), &[9; 32]);
+    assert_eq!(
+        xwing::public_digest(&w.public_key()),
+        hash::sha256(&w.public_key())
+    );
+}
+
+/// Un token averiado que firma mal: la firma no llega a salir.
+#[test]
+fn a_wrong_signature_is_not_delivered() {
+    #[derive(Debug)]
+    struct Broken(ed25519::Ed25519Secret);
+    impl Ed25519Key for Broken {
+        fn public_key(&self) -> [u8; 32] {
+            self.0.public_key()
+        }
+        fn sign(&self, m: &[u8]) -> crypton_types::Result<[u8; ed25519::SIGNATURE_LEN]> {
+            let mut s = self.0.sign(m);
+            s[0] ^= 1;
+            Ok(s)
+        }
+    }
+    let k = Broken(ed25519::Ed25519Secret::generate());
+    assert!(ed25519::sign_checked(&k, b"m").is_err());
+}
+
+#[test]
+fn printing_a_key_never_shows_it() {
+    let shown = [
+        format!("{:?}", aead::AeadKey::new(&[7; 32])),
+        format!("{:?}", x25519::X25519Secret::from_bytes([7; 32])),
+        format!("{:?}", ed25519::Ed25519Secret::from_bytes(&[7; 32])),
+        format!("{:?}", xwing::XWingSecret::from_seed([7; 32])),
+    ];
+    for s in shown {
+        assert!(s.ends_with("([REDACTED])"), "{s}");
+    }
+}
+
+#[test]
+fn suites_are_named_by_what_they_use() {
+    let classic = suite_name(SUITE_X25519_HKDF_SHA256_CHACHA20POLY1305).unwrap();
+    assert!(classic.starts_with("X25519 +"), "{classic}");
+    let hybrid = suite_name(SUITE_XWING_HKDF_SHA256_CHACHA20POLY1305).unwrap();
+    assert!(hybrid.contains("ML-KEM-768"), "{hybrid}");
+    assert_eq!(suite_name(0), None);
 }
 
 #[test]

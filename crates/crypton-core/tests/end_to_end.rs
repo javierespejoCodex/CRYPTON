@@ -1140,6 +1140,17 @@ fn authority_list_revokes_without_holder_key() {
             .revoke_contact(&credential(USER_CRED), "Alice", RevocationReason::Retired),
         Err(Error::Forbidden { .. })
     ));
+
+    // El administrador sí la retira, y una sola vez.
+    bob.c.select_account(Some("admin")).unwrap();
+    let admin = credential(BOB_CRED);
+    bob.c.remove_revocation_authority(&admin, "Alice").unwrap();
+    assert!(bob.c.revocation_status().authorities.is_empty());
+    assert!(bob.c.remove_revocation_authority(&admin, "Alice").is_err());
+    assert!(matches!(
+        bob.c.remove_revocation_authority(&admin, "nadie"),
+        Err(Error::IdentityNotFound(_))
+    ));
 }
 
 /// Progreso y cancelación: el progreso llega al total y una operación

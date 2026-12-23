@@ -250,8 +250,27 @@ fn manifest_rejects_unsafe_paths() {
     m2.min_version = "2.0.0".into();
     assert!(m2.validate().is_err(), "mínima posterior a la versión");
     m2.min_version = "1.0.0".into();
-    m2.files.reverse();
-    assert!(m2.validate().is_err(), "desordenado");
+    m2.validate().unwrap();
+    type Change = fn(&mut Manifest);
+    let changes: [(&str, Change); 7] = [
+        ("desordenado", |m| m.files.reverse()),
+        ("formato", |m| m.format = "otro".into()),
+        ("otro producto", |m| m.product = "otro".into()),
+        ("sin archivos", |m| m.files.clear()),
+        ("demasiados archivos", |m| {
+            m.files = vec![m.files[0].clone(); MAX_MANIFEST_FILES + 1];
+        }),
+        ("resumen corto", |m| m.files[0].sha256 = "00".into()),
+        ("resumen no hexadecimal", |m| {
+            m.files[0].sha256 = "z".repeat(64);
+        }),
+    ];
+    for (what, change) in changes {
+        let mut m = m2.clone();
+        change(&mut m);
+        assert!(m.validate().is_err(), "{what}");
+        assert!(key.sign(&m).is_err(), "{what}");
+    }
 }
 
 #[test]
@@ -419,6 +438,10 @@ fn repair_from_recovery_copy() {
     // Repair con otra versión se rechaza.
     let pkg = package(&key, "1.1.0", "1.0.0");
     assert!(install(pkg.path(), &dst, &pk, InstallMode::Repair).is_err());
+    // Y sin nada instalado no hay qué reparar: no se crea nada.
+    let empty = usb.path().join("vacía");
+    assert!(install(pkg.path(), &empty, &pk, InstallMode::Repair).is_err());
+    assert!(!empty.exists());
 }
 
 #[test]

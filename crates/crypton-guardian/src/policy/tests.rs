@@ -44,6 +44,14 @@ impl Medium {
     }
 
     fn damage(&self) {
+        // En Windows, otro programa (un antivirus) puede tener abierto un
+        // instante el archivo recién copiado.
+        for _ in 0..50 {
+            if fs::write(self.readme(), "alterado").is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         fs::write(self.readme(), "alterado").unwrap();
     }
 

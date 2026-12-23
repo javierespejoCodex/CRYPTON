@@ -177,6 +177,76 @@ fn the_card_is_accepted() {
 }
 
 #[test]
+fn malformed_cards_are_refused() {
+    let (a, b) = people();
+    let verify = |d: &[u8]| Card::verify(d, &b.public, &a.fp(), NOW).unwrap_err();
+    // Número de claves: detrás de marca, versión, dos huellas y dos fechas.
+    const COUNT: usize = 4 + 2 + 32 * 2 + 8 * 2;
+    assert_eq!(usize::from(CARD[COUNT]), TARGET_KEYS);
+    for n in [0, TARGET_KEYS as u8 + 1] {
+        let mut d = CARD.to_vec();
+        d[COUNT] = n;
+        assert_eq!(
+            verify(&d),
+            ProtocolError::Malformed("número de claves no válido")
+        );
+    }
+    let long = [CARD, &[0]].concat();
+    assert_eq!(verify(&long), ProtocolError::Malformed("sobran datos"));
+    assert_eq!(
+        verify(&CARD[..CARD.len() - 1]),
+        ProtocolError::Malformed("está incompleto")
+    );
+    let mut version = CARD.to_vec();
+    version[4] ^= 0xff;
+    assert!(matches!(
+        verify(&version),
+        ProtocolError::UnsupportedVersion(..)
+    ));
+    assert_eq!(
+        Card::verify(CARD, &a.public, &a.fp(), NOW).unwrap_err(),
+        ProtocolError::WrongSender
+    );
+    assert_eq!(
+        Card::verify(CARD, &b.public, &b.fp(), NOW).unwrap_err(),
+        ProtocolError::WrongRecipient
+    );
+}
+
+/// Un cuerpo que ningún CRYPTON escribiría, byte a byte.
+#[test]
+fn malformed_bodies_are_refused() {
+    const ACKS: usize = 4 + 2 + 1 + 16 + 8 + 32 * 3 + 8 * 2;
+    const KEYS: usize = ACKS + 2 + 32 * 2;
+    const TEXT: usize = KEYS + 1 + 8 + 1216 + 4;
+    let attachments = TEXT + "Vector de CRYPTON: ñ, 日本, 🔑".len();
+    Body::parse(BODY).unwrap();
+    for (at, value, why) in [
+        (ACKS, 0xff, "demasiados acuses o claves"),
+        (KEYS, 0xff, "demasiados acuses o claves"),
+        (TEXT, 0xff, "el texto no es UTF-8"),
+        (attachments, 0xff, "demasiados adjuntos"),
+        (attachments + 3, 0xff, "nombre de adjunto no UTF-8"),
+        (6, 2, "tipo o contenido no válido"),
+        (6, 9, "tipo o contenido no válido"),
+        (BODY.len() - 1, 1, "relleno no válido"),
+    ] {
+        let mut d = BODY.to_vec();
+        assert_ne!(d[at], value);
+        d[at] = value;
+        assert_eq!(
+            Body::parse(&d).unwrap_err(),
+            ProtocolError::Malformed(why),
+            "byte {at}"
+        );
+    }
+    assert_eq!(
+        Body::parse(&vec![0; MAX_BODY_LEN + 1]).unwrap_err(),
+        ProtocolError::Malformed("es demasiado grande")
+    );
+}
+
+#[test]
 fn both_layers_of_the_message_open() {
     let (a, b) = people();
     let (outer, signer) = open(MESSAGE, b.keys.xwing().unwrap()).unwrap();
