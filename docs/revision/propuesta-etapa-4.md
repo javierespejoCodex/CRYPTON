@@ -190,7 +190,7 @@ hueco preparado. La memoria pide que esté aislada y sin autoridad, no que se us
 | 4.2 **(hecho)** | Monitor | Cada comprobación detecta su avería, provocada a propósito |
 | 4.3 **(hecho)** | Motor de políticas y plan verificado; la reparación pasa por él | ST-15 y ST-35 |
 | 4.4 **(hecho)** | CLI y pantalla. Además, reparar con un paquete firmado de la misma versión si falla la copia de recuperación del medio | Capturas en español e inglés, claro y oscuro |
-| 4.5 **(hecho en Windows; en Linux falta ejecutar las pruebas en el CI)** | Lanzador aislado en Windows y Linux | ST-36 y ST-37 en los dos sistemas |
+| 4.5 **(hecho)** | Lanzador aislado en Windows y Linux | ST-36 y ST-37 en los dos sistemas |
 | 4.6 **(hecho: no se incluye)** | Medición del asistente | Informe, y decisión de incluirlo o no según el § 8 |
 | 4.7 **(hecho; el cierre es provisional, ver [etapa-4.md](../etapas/etapa-4.md))** | Cierre: amenazas, riesgos R07 y R11, y documentación para la revisión externa | Un revisor puede empezar sin preguntar |
 

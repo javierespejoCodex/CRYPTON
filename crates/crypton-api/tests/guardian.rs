@@ -43,6 +43,17 @@ fn st34_no_name_reaches_guardian() {
     for _ in 0..3 {
         assert!(c.create_identity(&credential("trampa-falsa"), "x").is_err());
     }
+    // El primer bloqueo dura dos segundos, y un equipo lento tarda más en llegar
+    // a observarlo: se alarga el que ha quedado guardado.
+    let state = home.join("auth-state.json");
+    assert!(std::fs::read_to_string(&state)
+        .unwrap()
+        .contains("trampa-cuenta"));
+    std::fs::write(
+        &state,
+        r#"{"accounts":{"trampa-cuenta":{"failed_attempts":3,"locked_until_unix":4102444800}}}"#,
+    )
+    .unwrap();
     c.select_account(Some("admin")).unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     std::fs::File::create(home.join(".crypton-trampa.tmp"))

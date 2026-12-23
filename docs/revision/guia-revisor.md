@@ -111,7 +111,7 @@ No hace falta redescubrirlo, aunque sí opinar sobre su gravedad.
 * CRP 1.0, la suite post-cuántica y las identidades son **candidatos** hasta esta revisión.
 * `argon2`, `hkdf`, `hmac`, `sha2`, `x-wing` y `ml-kem` no tienen auditoría publicada. Las de las demás son de 2019 y 2020.
 * Los parámetros de Argon2id no se han medido en un equipo modesto.
-* Las pruebas del recinto (ST-36 y ST-37) solo se han ejecutado en Windows.
+* En Linux, el recinto solo se ha probado en el CI (ST-36 y ST-37), no con un programa real.
 * Ni los mensajes ni el medio se han usado entre personas y equipos reales. Tampoco se ha probado con una memoria USB real.
 * No se ha medido la cobertura de las pruebas ni se ha hecho *fuzzing* prolongado.
 * Los ejecutables de Windows no llevan firma de código.

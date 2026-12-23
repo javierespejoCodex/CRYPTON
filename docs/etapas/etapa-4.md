@@ -3,8 +3,8 @@
 Fecha: 2026-12-23. Plan maestro, cap. 14: «Monitor, diagnóstico, asistente de IA aislado, políticas y restauración firmada». Prueba de salida:
 «módulo auxiliar probado sin acceso a secretos».
 
-**Conclusión: el trabajo de la etapa está terminado y su prueba de salida se cumple. El cierre es provisional**: faltan la ejecución en Linux de las
-pruebas del recinto y la [revisión externa](../revision/guia-revisor.md).
+**Conclusión: el trabajo de la etapa está terminado y su prueba de salida se cumple. El cierre es provisional**: falta la
+[revisión externa](../revision/guia-revisor.md).
 
 ## Qué se entrega
 
@@ -15,7 +15,7 @@ pruebas del recinto y la [revisión externa](../revision/guia-revisor.md).
 | Diagnóstico | Causa, evidencia y acción recomendada; el origen, primero | 48 de 49 casos nuevos ([informe](../measurements/2026-12-23-asistente.md)) |
 | Políticas | Un motor determinista valida cada propuesta y prepara un plan que caduca y vale una vez | ST-15, ST-35 |
 | Restauración firmada | Reparación desde la copia firmada del medio o desde otro paquete de la misma versión | ST-11, ST-12, `policy/tests.rs` |
-| Asistente de IA aislado | **Medido y descartado:** acierta menos que las reglas. El recinto queda hecho para el mensajero (ADR-0025) | ST-36, ST-37 en Windows |
+| Asistente de IA aislado | **Medido y descartado:** acierta menos que las reglas. El recinto queda hecho para el mensajero (ADR-0025) | ST-36, ST-37 en Windows y Linux |
 
 La memoria describe una IA que propone. CRYPTON no la incluye: el motor trata igual cualquier propuesta, venga de las reglas o de un programa.
 
@@ -35,7 +35,6 @@ alguien ajeno lo revise. El estado de los catorce está en el [modelo de amenaza
 
 | Pendiente | Depende de |
 |---|---|
-| Ejecutar ST-36 y ST-37 en Linux x86-64 y ARM64 | Subir los cambios: lo hace el CI |
 | Validar `win-custody` (ADR-0025) | El autor. No afecta a lo que se distribuye |
 | Revisión externa | Encontrar a quien la haga. La guía está lista |
 

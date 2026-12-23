@@ -21,12 +21,14 @@ Evaluación del 2026-12-23, leyendo el código publicado:
 | Linux | Resultado |
 |---|---|
 | `landlock` 0.4.8 y `seccompiler` 0.5.0 | **Elegidas.** Las mantienen el autor de Landlock y el proyecto rust-vmm; uso muy amplio |
+| `close_fds` 0.3.2 | **Elegida** para cerrar los archivos heredados sin `unsafe` propio. Muy usada y pequeña, pero sin cambios desde 2021: después se comprueba que no quede ninguno |
 | `birdcage`, `hakoniwa` | Descartadas por licencia (GPL, LGPL) |
 
 ## Decisión
 1. **Módulo propio, `crypton-sandbox`,** que no depende de ningún otro de CRYPTON. Entran unos bytes y salen otros.
 2. **Windows:** `AppContainer` sin capacidades y un *job*: un solo proceso, memoria máxima y muerte al cerrarse.
 3. **Linux (6.2 o posterior):** Landlock, una lista cerrada de llamadas al sistema con `seccomp` y límites de recursos.
+   Los archivos abiertos que deje el lanzador se cierran al arrancar el programa; si queda alguno, no arranca.
 4. **El recinto se prueba en cada ejecución.** Antes que el programa, `crypton-cage` intenta desde dentro leer los datos privados y
    unos cebos, escribir fuera y conectarse. Si algo le sale bien, el programa no arranca. Cubre lo que no se puede dar por
    supuesto, como una carpeta con permisos abiertos o una memoria USB sin permisos (exFAT).
@@ -57,4 +59,4 @@ sí lo consigue.
 | Sistema | Estado |
 |---|---|
 | Windows 11 x86-64 | **Pasan.** Comprobado además a mano: sin salida a internet ni DNS, y sin ver ninguna unidad de disco. Usado con `llama.cpp` en 94 ejecuciones |
-| Linux | **Sin ejecutar.** Compila sin avisos; las pruebas correrán en el CI con el próximo envío |
+| Linux x86-64 y ARM64 | **Pasan** en el CI (núcleo 7.0, ejecución [51367681250](https://github.com/javierespejoCodex/CRYPTON/actions/runs/51367681250)). No se ha usado con un programa real, como en Windows |
