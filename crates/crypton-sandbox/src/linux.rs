@@ -97,7 +97,7 @@ fn reason(code: i32) -> Option<&'static str> {
     Some(match code {
         no_cage::START => "no se ha podido limitar o arrancar el programa",
         no_cage::PARENT => "el proceso que lo lanzó ya no existe",
-        no_cage::INHERITED => "se ha heredado un archivo abierto",
+        no_cage::INHERITED => "no se han podido cerrar los archivos heredados",
         no_cage::FILES => "hace falta Linux 6.2 o posterior con Landlock",
         no_cage::CALLS => "no se ha podido aplicar seccomp",
         _ => return None,
@@ -141,8 +141,10 @@ fn die_with(parent: i32) -> Result<(), Error> {
     Ok(())
 }
 
-/// Un archivo abierto que se heredase escaparía a Landlock.
+/// Un archivo abierto que se heredase escaparía a Landlock. Algunos terminales y
+/// lanzadores los dejan: se cierran al arrancar el programa, y se comprueba.
 fn no_inherited_files() -> Result<(), Error> {
+    close_fds::set_fds_cloexec(3, &[]);
     for entry in std::fs::read_dir("/proc/self/fdinfo")? {
         let name = entry?.file_name();
         if matches!(name.to_str(), Some("0" | "1" | "2")) {
@@ -160,7 +162,7 @@ fn no_inherited_files() -> Result<(), Error> {
             .and_then(|f| i32::from_str_radix(f.trim(), 8).ok())
             .ok_or("no se entiende fdinfo")?;
         if flags & libc::O_CLOEXEC == 0 {
-            return Err("se ha heredado un archivo abierto".into());
+            return Err("queda un archivo heredado".into());
         }
     }
     Ok(())

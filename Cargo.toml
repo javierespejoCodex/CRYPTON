@@ -71,6 +71,7 @@ rpassword = "7"
 win-custody = "=0.1.7"
 landlock = "0.4"
 seccompiler = "0.5"
+close_fds = "0.3"
 rustix = { version = "1", features = ["process"] }
 libc = "0.2"
 

@@ -140,6 +140,53 @@ fn st36_the_environment_is_not_passed_on() {
     }
 }
 
+/// Un archivo o conexión que CRYPTON heredó sin saberlo no llega al programa.
+#[cfg(target_os = "linux")]
+#[test]
+fn st36_inherited_files_are_closed() {
+    use rustix::io::{fcntl_setfd, FdFlags};
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    let s = Scene::new();
+    // Mientras alguien conserve `ours`, `theirs` no ve el final.
+    let pair = || {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        fcntl_setfd(&ours, FdFlags::empty()).unwrap();
+        theirs
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        (ours, theirs)
+    };
+
+    // Contraprueba: suelto, el programa sí lo conserva.
+    let (ours, mut theirs) = pair();
+    let mut free = std::process::Command::new(ATTACKER)
+        .arg("colgarse")
+        .spawn()
+        .unwrap();
+    drop(ours);
+    let kept = theirs.read(&mut [0]).is_err();
+    free.kill().unwrap();
+    free.wait().unwrap();
+    assert!(kept);
+
+    let (ours, mut theirs) = pair();
+    std::thread::scope(|t| {
+        let caged = t.spawn(|| {
+            let time = Duration::from_secs(8);
+            s.run(&["colgarse".into()], b"", Limits { time, ..limits() })
+        });
+        // Tiempo de sobra para que el programa esté en marcha.
+        std::thread::sleep(Duration::from_secs(2));
+        drop(ours);
+        assert_eq!(theirs.read(&mut [0]).unwrap(), 0);
+        assert!(!caged.is_finished(), "ya había terminado");
+        let r = caged.join().unwrap();
+        assert!(matches!(r, Err(Failure::TimedOut)), "{r:?}");
+    });
+}
+
 /// Si lo que debe ser privado se puede leer, el programa no llega a arrancar.
 #[test]
 fn st36_a_leaking_cage_runs_nothing() {
