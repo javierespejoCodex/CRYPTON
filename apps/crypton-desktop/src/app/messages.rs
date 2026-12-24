@@ -156,6 +156,8 @@ impl CryptonApp {
             self.mail.stale = true;
             self.mail.reread = true;
         }
+        // Windows no incluye la ventana en capturas, grabaciones ni pantallas
+        // compartidas. En Linux no hay equivalente.
         if private != self.capture_blocked {
             self.capture_blocked = private;
             ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(private));

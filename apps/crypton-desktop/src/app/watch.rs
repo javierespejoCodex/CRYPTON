@@ -258,7 +258,7 @@ mod tests {
         let mut sent = |section| {
             app.section = section;
             let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
-                app.hide_from_captures(ui.ctx());
+                app.mail_housekeeping(ui.ctx());
             });
             // Aquí no hay tarjeta gráfica a la que enviarlas.
             out.textures_delta.clear();

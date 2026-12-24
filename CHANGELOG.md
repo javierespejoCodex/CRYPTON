@@ -21,7 +21,6 @@ Primera versión preparada para que la use cualquiera, en Windows y en Linux. Ci
     `.crp` que se abre.
   - **Marca de internet**: al descifrar un contenedor descargado, o guardar un adjunto, el archivo sigue marcado y Windows avisa al abrirlo.
   - Se rechazan contactos nuevos con caracteres invisibles en el nombre, que los harían parecer otra persona.
-  - En *Mensajes*, la ventana no sale en capturas ni grabaciones de pantalla (Windows).
   - La memoria de trabajo de Argon2id se borra; los archivos de clave se crean solo para su dueño (Linux); los desbordamientos detienen la operación.
   - Controles automáticos: `scripts/comprobar-binarios.py` y `scripts/comprobar-repositorio.py`.
 - [SECURITY.md](SECURITY.md): cómo avisar de un fallo y comprobar una descarga. [Plan](docs/revision/clave-de-publicacion.md) por si se
