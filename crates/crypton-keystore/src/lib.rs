@@ -33,7 +33,9 @@ use crypton_identity::{
     PublicIdentity, RevocationList, RevocationListEntry, RevocationReason, RevocationRecord,
     TrustState, CHANGE_FORMAT,
 };
-use crypton_storage::{ensure_private_dir, read_json, write_json_atomic, EventLog, WriteLock};
+use crypton_storage::{
+    ensure_private_dir, read_file, read_json, write_json_atomic, EventLog, WriteLock,
+};
 use crypton_types::words::WORDS;
 use crypton_types::{
     credential_check, Argon2Params, Credential, Error, Fingerprint, Profile, Result, Role, Secret,
@@ -610,7 +612,7 @@ fn stamps(home: &Path) -> Stamps {
 }
 
 fn read_opt(path: &Path) -> Result<Option<Vec<u8>>> {
-    match std::fs::read(path) {
+    match read_file(path) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::Io(e)),
@@ -2918,5 +2920,287 @@ mod tests {
             id["sealed_keys"]["nonce"].is_string() && id["sealed_keys"]["ciphertext"].is_string()
         );
         assert_eq!(id.len(), 3, "document, trust y sealed_keys");
+    }
+
+    /// La cuenta de operador no guarda claves: su credencial se comprueba con
+    /// un texto conocido, y tiene que comprobarse de verdad.
+    #[test]
+    fn operator_credential_is_checked() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        ks.add_account(None, "ops", Role::Operator, &cred("operador-cred"), 2)
+            .unwrap();
+        ks.unlock_account("ops", &cred("operador-cred")).unwrap();
+        for bad in ["operador-cred2", "admin-credencial"] {
+            assert!(matches!(
+                ks.unlock_account("ops", &cred(bad)),
+                Err(Error::AuthenticationFailed)
+            ));
+        }
+        assert_eq!(
+            ks.accounts()
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>(),
+            ["admin", "ops"]
+        );
+        // Bien sellado, pero con otro contenido.
+        let blob = seal(&[1; 32], b"a", b"otra cosa").unwrap();
+        assert!(matches!(
+            check_blob(&[1; 32], b"a", &blob),
+            Err(Error::AuthenticationFailed)
+        ));
+        let blob = seal(&[1; 32], b"a", CHECK_PLAINTEXT).unwrap();
+        check_blob(&[1; 32], b"a", &blob).unwrap();
+    }
+
+    #[test]
+    fn credential_length_has_an_exact_limit() {
+        let too_short = |s: &str| {
+            check_credential_policy(&cred(s)).is_err_and(|e| e.to_string().contains("al menos"))
+        };
+        for (s, short) in [("k7#Qz", true), ("k7#Qz2!", true), ("k7#Qz2!w", false)] {
+            assert_eq!(too_short(s), short, "{s}");
+        }
+    }
+
+    #[test]
+    fn suggested_passphrases_are_random_words() {
+        let a = suggest_passphrase().unwrap();
+        let words: Vec<_> = a.expose().split(' ').collect();
+        assert_eq!(words.len(), SUGGESTED_WORDS);
+        assert!(words.iter().all(|w| WORDS.contains(w)));
+        assert_ne!(a.expose(), suggest_passphrase().unwrap().expose());
+        check_credential_policy(&cred(a.expose())).unwrap();
+    }
+
+    #[test]
+    fn key_files_are_never_overwritten_nor_printed() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.key");
+        let kf = KeyFile::generate().unwrap();
+        kf.write_new(&p).unwrap();
+        let before = std::fs::read(&p).unwrap();
+        assert!(matches!(
+            KeyFile::generate().unwrap().write_new(&p),
+            Err(Error::OutputExists(_))
+        ));
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+        assert_eq!(format!("{kf:?}"), "KeyFile([REDACTED])");
+
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(&d.path().join("h"), Profile::Minimal, &c).unwrap();
+        assert!(!ks.has_key_file());
+        ks.set_key_file(Some(kf));
+        assert!(ks.has_key_file());
+    }
+
+    /// Un almacén que no se puede leer no es un almacén que falta.
+    #[test]
+    fn unreadable_is_not_missing() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(read_opt(&d.path().join("no")).unwrap().is_none());
+        assert!(matches!(read_opt(d.path()), Err(Error::Io(_))));
+    }
+
+    /// Lo que ata unas claves selladas a su identidad es parte del formato.
+    #[test]
+    fn sealed_keys_are_bound_to_their_identity() {
+        let fp = Fingerprint::from_bytes([3; 32]);
+        let aad = identity_aad(&fp);
+        assert_eq!(
+            aad,
+            [&b"CRYPTON/v0/keystore/identity"[..], &[3; 32]].concat()
+        );
+        let blob = seal(&[1; 32], &aad, b"claves").unwrap();
+        let other = identity_aad(&Fingerprint::from_bytes([4; 32]));
+        assert!(unseal(&[1; 32], &other, &blob).is_err());
+    }
+
+    /// Los intentos fallidos sobreviven a cerrar el programa, cada cuenta los
+    /// suyos.
+    #[test]
+    fn failed_attempts_are_kept_on_disk() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let st = |n| AuthState {
+            failed_attempts: n,
+            locked_until_unix: 100 * u64::from(n),
+        };
+        ks.save_auth_state("Admin", st(3)).unwrap();
+        ks.save_auth_state("ana", st(1)).unwrap();
+        let ks = Keystore::open(d.path()).unwrap();
+        assert_eq!(ks.auth_state("admin").unwrap(), st(3));
+        assert_eq!(ks.auth_state("ANA").unwrap(), st(1));
+        ks.save_auth_state("admin", AuthState::default()).unwrap();
+        assert_eq!(ks.auth_state("admin").unwrap(), AuthState::default());
+        assert_eq!(ks.auth_state("ana").unwrap(), st(1));
+    }
+
+    #[test]
+    fn token_serials_are_checked() {
+        let longest = "a".repeat(MAX_TOKEN_SERIAL_LEN);
+        for ok in ["1", "YK-5_c.nano:7", longest.as_str()] {
+            validate_token_serial(ok).unwrap();
+        }
+        let long = "a".repeat(MAX_TOKEN_SERIAL_LEN + 1);
+        for bad in ["", "a b", "a\n", "ñ", "a/b", "a\u{202e}b", long.as_str()] {
+            let r = validate_token_serial(bad);
+            assert!(matches!(r, Err(Error::Token(_))), "{bad:?}");
+        }
+    }
+
+    /// Una identidad en un token: solo opera con ese token conectado, y no se
+    /// aceptan otras claves en su lugar.
+    #[test]
+    fn token_identities_need_their_own_token() {
+        use crypton_testkit::SimToken;
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("admin-credencial");
+        let mut ks = Keystore::create(d.path(), Profile::Minimal, &c).unwrap();
+        let u = ks.unlock(&c).unwrap();
+        let (one, two) = (SimToken::new("SIM-1"), SimToken::new("SIM-2"));
+        assert!(ks.connect_token(Arc::new(SimToken::new("a b"))).is_err());
+        ks.connect_token(Arc::new(two)).unwrap();
+        assert!(matches!(
+            ks.create_token_identity(&u, "SIM-1", "Ana", 1),
+            Err(Error::Token(_))
+        ));
+        ks.connect_token(Arc::new(one.clone())).unwrap();
+        let fp = ks
+            .create_token_identity(&u, "SIM-1", "Ana", 1)
+            .unwrap()
+            .fingerprint();
+        let sealed = ks.create_identity(&u, "Eva", 1).unwrap().fingerprint();
+        let tokens: Vec<_> = ks.identities().iter().map(StoredIdentity::token).collect();
+        assert_eq!(tokens, [Some("SIM-1"), None]);
+        assert_eq!(ks.identity_keys(&u, &fp).unwrap().fingerprint(), fp);
+
+        one.set_wrong_keys(true);
+        assert!(matches!(ks.identity_keys(&u, &fp), Err(Error::Token(_))));
+        one.set_wrong_keys(false);
+
+        // Al retirarlo, solo deja de estar ese.
+        ks.disconnect_token("SIM-1");
+        assert!(matches!(ks.identity_keys(&u, &fp), Err(Error::Token(_))));
+        assert!(ks.identity_keys(&u, &sealed).is_ok());
+        ks.create_token_identity(&u, "SIM-2", "Luz", 1).unwrap();
+
+        let b = ks.export_backup(&u, 7).unwrap();
+        let s = Keystore::verify_backup(&b, None, &c, None).unwrap();
+        assert_eq!((s.identities, s.on_token), (3, 2));
+    }
+
+    #[test]
+    fn verified_contacts_stay_verified() {
+        let (_da, a, _ua, auth, db, mut b) = two_installations();
+        b.add_contact(doc_of(&a, &auth), 2).unwrap();
+        let on_disk = || Keystore::open(db.path()).unwrap().contacts()[0].verified_unix;
+        b.set_contact_verified(&auth, Some(9)).unwrap();
+        assert_eq!(on_disk(), Some(9));
+        b.set_contact_verified(&auth, None).unwrap();
+        assert_eq!(on_disk(), None);
+
+        // Una revocada no se puede dar por comprobada, pero sí desmarcar.
+        b.set_contact_verified(&auth, Some(9)).unwrap();
+        b.revoke_contact(&auth, RevocationReason::Compromised, "admin", 10)
+            .unwrap();
+        assert!(matches!(
+            b.set_contact_verified(&auth, Some(11)),
+            Err(Error::IdentityRevoked(_))
+        ));
+        b.set_contact_verified(&auth, None).unwrap();
+        assert_eq!(on_disk(), None);
+    }
+
+    #[test]
+    fn an_identity_change_can_be_repeated_but_not_revive_a_revoked_one() {
+        let (_da, mut a, ua, old, _db, mut b) = two_installations();
+        let dc = tempfile::tempdir().unwrap();
+        let mut c =
+            Keystore::create(dc.path(), Profile::Minimal, &cred("otra-credencial")).unwrap();
+        for ks in [&mut b, &mut c] {
+            ks.add_contact(doc_of(&a, &old), 2).unwrap();
+        }
+        let new = a.rotate_identity(&ua, &old, "Ana", 5).unwrap().0;
+        let json = serde_json::to_string(&a.identity_change(&old).unwrap()).unwrap();
+        let received = || match ReceivedIdentity::parse(&json).unwrap() {
+            ReceivedIdentity::Change(c) => *c,
+            other => panic!("{other:?}"),
+        };
+        let doc = serde_json::to_string(&doc_of(&a, &old)).unwrap();
+        assert!(matches!(
+            ReceivedIdentity::parse(&doc).unwrap(),
+            ReceivedIdentity::Document(_)
+        ));
+        for _ in 0..2 {
+            let r = b.apply_identity_change(received(), 6).unwrap();
+            assert_eq!(r, (old, new.fingerprint()));
+            assert_eq!(b.contacts().len(), 2);
+        }
+        c.revoke_contact(&old, RevocationReason::Compromised, "admin", 5)
+            .unwrap();
+        assert!(matches!(
+            c.apply_identity_change(received(), 6),
+            Err(Error::IdentityRevoked(_))
+        ));
+        assert_eq!(c.contacts().len(), 1);
+    }
+
+    /// Límites exactos: reloj adelantado, plazos iguales y autoridad revocada.
+    #[test]
+    fn revocation_limits_are_exact() {
+        assert_eq!(MAX_CLOCK_SKEW_SECS, 86_400);
+        let (_da, mut a, ua, auth, _db, mut b) = two_installations();
+        b.add_contact(doc_of(&a, &auth), 2).unwrap();
+        b.add_authority(&auth, 2).unwrap();
+        let l = a
+            .issue_revocation_list(&ua, &auth, 500 + MAX_CLOCK_SKEW_SECS)
+            .unwrap();
+        assert!(b.import_revocation_list(&l, 499).is_err());
+        b.import_revocation_list(&l, 500).unwrap();
+
+        b.set_revocation_policy(Some(Some(50)), Some(Some(50)))
+            .unwrap();
+        let p = b.revocation_policy();
+        assert_eq!(
+            (p.warn_age_secs, p.block_age_secs, p.authorities.len()),
+            (Some(50), Some(50), 1)
+        );
+
+        b.remove_authority(&auth).unwrap();
+        b.revoke_contact(&auth, RevocationReason::Compromised, "admin", 3)
+            .unwrap();
+        assert!(matches!(
+            b.add_authority(&auth, 4),
+            Err(Error::IdentityRevoked(_))
+        ));
+    }
+
+    /// Una lista no reescribe por qué ni quién revocó lo que ya estaba revocado.
+    #[test]
+    fn a_list_keeps_earlier_revocations() {
+        let (_da, mut a, ua, auth, _db, mut b) = two_installations();
+        let carol = IdentityDocument::issue(&IdentityKeys::generate(), "Carol", 1).unwrap();
+        let fp = carol.fingerprint().unwrap();
+        a.add_contact(carol.clone(), 2).unwrap();
+        b.add_contact(carol, 2).unwrap();
+        b.add_contact(doc_of(&a, &auth), 2).unwrap();
+        b.add_authority(&auth, 2).unwrap();
+        b.revoke_contact(&fp, RevocationReason::Compromised, "admin", 30)
+            .unwrap();
+        a.revoke_contact(&fp, RevocationReason::Compromised, "admin", 50)
+            .unwrap();
+        let state = |ks: &Keystore| {
+            let c = ks.contacts().iter().find(|c| !c.trust.is_active()).unwrap();
+            (c.trust, c.revoked_by.clone())
+        };
+        let before = state(&b);
+        let list = a.issue_revocation_list(&ua, &auth, 100).unwrap();
+        let r = b.import_revocation_list(&list, 100).unwrap();
+        assert_eq!((r.newly_revoked.len(), r.unknown_entries), (0, 0));
+        assert_eq!(state(&b), before);
     }
 }

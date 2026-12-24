@@ -9,6 +9,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crypton_types::health::StorageHealth;
 use crypton_types::{Error, Result};
@@ -25,6 +26,39 @@ pub const TEMP_SUFFIX: &str = ".tmp";
 pub fn ensure_private_dir(path: &Path) -> Result<()> {
     fs::create_dir_all(path)?;
     crypton_platform::restrict_dir_to_owner(path)
+}
+
+/// Intentos con un archivo ocupado. Entre todos se espera medio segundo.
+const BUSY_TRIES: u32 = 10;
+
+/// En Windows, un archivo que otro proceso tiene abierto (otra ventana de
+/// CRYPTON, el antivirus) no se puede sustituir ni, a veces, leer en ese
+/// instante. No se distingue de un acceso denegado de verdad: ese también se
+/// reintenta, y se devuelve igual.
+fn is_busy(e: &std::io::Error) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    cfg!(windows) && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION))
+}
+
+/// Espera antes de repetir el intento `n` (desde 0), o `false` si ya no quedan.
+fn wait_if_busy(e: &std::io::Error, n: u32) -> bool {
+    let again = is_busy(e) && n + 1 < BUSY_TRIES;
+    if again {
+        std::thread::sleep(Duration::from_millis(1 << n));
+    }
+    again
+}
+
+/// Lee un archivo entero, con paciencia si está ocupado.
+pub fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut n = 0;
+    loop {
+        match fs::read(path) {
+            Err(e) if wait_if_busy(&e, n) => n += 1,
+            res => return res,
+        }
+    }
 }
 
 /// Archivo de salida que solo aparece en su ruta final al confirmarse.
@@ -68,10 +102,17 @@ impl AtomicOutput {
     pub fn commit(self) -> Result<PathBuf> {
         self.tmp.as_file().sync_all()?;
         let dest = self.dest;
-        let res = if self.overwrite {
-            self.tmp.persist(&dest)
-        } else {
-            self.tmp.persist_noclobber(&dest)
+        let (mut tmp, mut n) = (self.tmp, 0);
+        let res = loop {
+            let res = if self.overwrite {
+                tmp.persist(&dest)
+            } else {
+                tmp.persist_noclobber(&dest)
+            };
+            match res {
+                Err(e) if wait_if_busy(&e.error, n) => (tmp, n) = (e.file, n + 1),
+                res => break res,
+            }
         };
         match res {
             Ok(_) => Ok(dest),
@@ -171,8 +212,7 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let f = File::open(path)?;
-    serde_json::from_reader(BufReader::new(f))
+    serde_json::from_slice(&read_file(path)?)
         .map_err(|e| Error::Corrupt(format!("{}: {e}", path.display())))
 }
 
@@ -345,8 +385,8 @@ mod tests {
             f.set_modified(t).unwrap();
             p
         };
-        let old = put(".crypton-a.tmp", 3600);
-        let fresh = put(".crypton-b.tmp", 0);
+        let old = put(".crypton-a.tmp", 601);
+        let fresh = put(".crypton-b.tmp", 9 * 60);
         let other = put("keystore.json", 3600);
         let lookalike = put("x.crypton-a.tmp", 3600);
         assert_eq!(stale_temps(dir.path()).unwrap(), std::slice::from_ref(&old));
@@ -479,5 +519,123 @@ mod tests {
         let text = fs::read_to_string(log.path()).unwrap();
         assert_eq!(text.lines().count(), 2);
         assert!(text.contains("\"op\":\"encrypt\""));
+    }
+
+    /// Dos ventanas de CRYPTON: una guarda mientras la otra lee. En Windows,
+    /// un archivo abierto no se puede sustituir en ese instante.
+    #[test]
+    fn saving_and_reading_at_once_never_fails() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("datos.json");
+        write_json_atomic(&path, &0u32).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        read_json::<u32>(&path).unwrap();
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                });
+            }
+            let saved: Result<()> = (1..=300u32).try_for_each(|n| write_json_atomic(&path, &n));
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            saved.unwrap();
+        });
+        assert_eq!(read_json::<u32>(&path).unwrap(), 300);
+    }
+
+    #[test]
+    fn private_folders_are_closed_to_others() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("uno").join("dos");
+        ensure_private_dir(&dir).unwrap();
+        assert!(dir.is_dir());
+        assert_ne!(crypton_platform::open_to_others(&dir), Some(true));
+    }
+
+    #[test]
+    fn only_busy_files_are_retried_and_not_forever() {
+        let error = std::io::Error::from_raw_os_error;
+        for code in [5, 32] {
+            assert_eq!(is_busy(&error(code)), cfg!(windows), "{code}");
+            assert_eq!(wait_if_busy(&error(code), 0), cfg!(windows));
+            assert!(!wait_if_busy(&error(code), BUSY_TRIES - 1));
+        }
+        assert!(!is_busy(&error(2)) && !wait_if_busy(&error(2), 0));
+        let start = std::time::Instant::now();
+        if wait_if_busy(&error(32), 6) {
+            assert!(start.elapsed() >= Duration::from_millis(64));
+        }
+        let d = tempfile::tempdir().unwrap();
+        let e = read_file(&d.path().join("no-existe")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    /// Si lo sueltan a tiempo, se lee y se guarda; si no, se avisa y se
+    /// conserva lo anterior.
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_file_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("datos.json");
+        write_json_atomic(&path, &1u32).unwrap();
+        let hold = || {
+            let mut o = OpenOptions::new();
+            o.read(true).share_mode(0).open(&path).unwrap()
+        };
+        let held = hold();
+        assert!(read_file(&path).is_err());
+        assert!(matches!(write_json_atomic(&path, &2u32), Err(Error::Io(_))));
+        assert!(leftover_temps(d.path()).unwrap().is_empty());
+        drop(held);
+        assert_eq!(read_json::<u32>(&path).unwrap(), 1);
+
+        let release_soon = |held: File| {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                drop(held);
+            })
+        };
+        let t = release_soon(hold());
+        assert_eq!(read_file(&path).unwrap(), b"1\n");
+        t.join().unwrap();
+        let t = release_soon(hold());
+        write_json_atomic(&path, &3u32).unwrap();
+        t.join().unwrap();
+        assert_eq!(read_json::<u32>(&path).unwrap(), 3);
+    }
+
+    #[test]
+    fn a_file_that_appears_meanwhile_is_not_overwritten() {
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("salida.bin");
+        let mut o = AtomicOutput::create(&dest, false).unwrap();
+        assert_eq!(o.tmp.path().parent(), dest.parent());
+        o.file().write_all(b"nuevo").unwrap();
+        fs::write(&dest, b"de otro").unwrap();
+        assert!(matches!(o.commit(), Err(Error::OutputExists(_))));
+        assert_eq!(fs::read(&dest).unwrap(), b"de otro");
+    }
+
+    #[test]
+    fn json_text_is_read_back() {
+        let text = to_json_pretty(&[1u32, 2]).unwrap();
+        assert_eq!(read_json_str::<Vec<u32>>(&text, "x").unwrap(), [1, 2]);
+    }
+
+    #[test]
+    fn the_clock_margin_is_five_minutes() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("events.log");
+        let future = |ts: u64| {
+            let line = format!("{{\"ts\":{ts},\"op\":\"auth\",\"outcome\":\"ok\"}}\n");
+            fs::write(&log, line).unwrap();
+            storage_health(d.path(), &log, 1000).unwrap().log_future
+        };
+        assert_eq!((future(1300), future(1301)), (0, 1));
+        // Un registro que no se puede leer no pasa por un registro vacío.
+        assert!(storage_health(d.path(), d.path(), 1000).is_none());
     }
 }

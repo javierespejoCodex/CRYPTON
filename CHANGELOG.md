@@ -55,6 +55,8 @@
   minutos y **primeros pasos** guiados en Inicio.
 
 ### Corregido
+- **Guardar con dos ventanas abiertas** (Windows): si una leía el almacén justo cuando la otra guardaba, el guardado podía fallar con
+  «Acceso denegado». No se perdía nada, pero había que repetirlo. Ahora espera un instante y lo reintenta.
 - Escritorio: al terminar de cifrar, al aplicar una revocación y en las identidades sustituidas salía un cuadradito en
   lugar de una flecha. Una prueba comprueba ahora que todos los textos se pueden dibujar.
 - **La CLI y la aplicación ya no se pisan los cambios del almacén.** Antes de guardar se comprueba, con
