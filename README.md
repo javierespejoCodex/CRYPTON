@@ -28,6 +28,8 @@ cada sistema: [guía de uso](docs/user-guide/README.md#abrirlo-en-cada-sistema).
 28fac1e87999c25ba4e4c8d161648594b58256d1224db729a0438b4174ce1d41
 ```
 
+Antes de usarlos, [comprueba la descarga](SECURITY.md#comprobar-una-descarga). Ahí se explica también cómo avisar de un fallo de seguridad.
+
 ## Qué hace esta versión
 
 | Función | Caso de uso | Requisitos |
@@ -165,6 +167,6 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
 ## Licencia
 
 **Puedes ver el código y usar gratis los programas publicados**, sin modificarlos y con fines no comerciales. No se permite copiar,
-modificar ni redistribuir el código o los programas sin autorización escrita del autor: para compartir CRYPTON, enlaza este repositorio.
+modificar ni redistribuir el código o los programas, ni atribuirse su autoría, sin autorización escrita del autor: para compartir CRYPTON, enlaza este repositorio.
 Se ofrece «tal cual», sin garantías, y cada persona lo usa bajo su responsabilidad. Ver [LICENSE](LICENSE). Las bibliotecas de
 terceros conservan sus propias licencias ([avisos](AVISOS-DE-TERCEROS.txt)).

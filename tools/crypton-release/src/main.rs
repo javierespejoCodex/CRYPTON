@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use crypton_types::{Error, Result};
+use crypton_types::{Error, Result, Secret};
 use crypton_update::{key_id, write_release, ReleaseKey, Version};
 
 #[derive(Parser, Debug)]
@@ -82,7 +82,8 @@ fn main() -> ExitCode {
 }
 
 fn read_key(path: &Path) -> Result<ReleaseKey> {
-    ReleaseKey::from_text(fs::read_to_string(path)?.as_str())
+    let text = Secret::new(fs::read_to_string(path)?);
+    ReleaseKey::from_text(text.expose())
 }
 
 fn versions(version: Option<String>, min: Option<String>) -> Result<(Version, Version)> {

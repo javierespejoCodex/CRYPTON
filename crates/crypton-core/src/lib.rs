@@ -1733,7 +1733,7 @@ impl Crypton {
         credential: &Credential,
         key_file: Option<&KeyFile>,
     ) -> Result<BackupSummary> {
-        let json = std::fs::read_to_string(backup)?;
+        let json = crypton_platform::read_document(backup)?;
         Keystore::verify_backup(&json, account, credential, key_file)
     }
 
@@ -1814,7 +1814,7 @@ impl Crypton {
         credential: &Credential,
         key_file: Option<&KeyFile>,
     ) -> Result<Self> {
-        let json = std::fs::read_to_string(backup)?;
+        let json = crypton_platform::read_document(backup)?;
         let ks = Keystore::restore_backup(home, &json, account, credential, key_file)?;
         let mut me = Self::from_keystore(ks);
         if let Some(a) = account {

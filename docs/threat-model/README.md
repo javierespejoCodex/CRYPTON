@@ -48,10 +48,12 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Un USB no es una raíz de confianza (cap. 11).** Un programa alterado puede saltarse su propia
   comprobación de integridad: esta detecta daños y alteraciones torpes, no a un atacante que
   reescriba el binario. Frente a él, verifica el medio desde una copia de confianza
-  (`crypton medium verify --root … --pubkey …`). El estado anti-*rollback* del medio
+  (`crypton medium verify --root … --pubkey …`). Una DLL ajena junto al programa no se carga y bloquea el
+  arranque, pero quien pueda dejarla ahí también puede cambiar el programa entero. El estado anti-*rollback* del medio
   (`CRYPTON.portable`) no va firmado: quien pueda escribir en el medio puede bajarlo.
 * **Clave de publicación.** Quien la tenga puede publicar software que todos los medios
-  aceptarán. Se guarda fuera de línea; su compromiso invalida el modelo (SC-05). Las
+  aceptarán. Se guarda fuera de línea; su compromiso invalida el modelo (SC-05;
+  [plan](../revision/clave-de-publicacion.md)). Las
   compilaciones de desarrollo no la incluyen y solo comprueban resúmenes (lo avisan siempre).
 * **Archivo de clave copiado.** Si se guarda junto al medio o se copia con él, deja de ser un
   segundo factor. Perderlo equivale a perder la cuenta.
@@ -105,7 +107,8 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   memoria (en un `Secret`, borrado al bloquear). Además, el texto tecleado pasa por los búferes
   de egui y del sistema de ventanas, que no se pueden borrar desde CRYPTON.
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
-  el volcado a disco por el sistema (swap, hibernación).
+  el volcado a disco por el sistema (swap, hibernación). En Linux el proceso no deja volcados al
+  fallar ni admite que otro programa del usuario se enganche a él; en Windows depende del equipo.
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
 * **Ordenadores cuánticos.** Por defecto no hay protección: un contenedor copiado hoy podría
   descifrarse en el futuro. Con `--post-quantum` se usa la suite híbrida X-Wing (D-02, ADR-0017),

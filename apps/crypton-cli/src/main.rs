@@ -16,8 +16,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use crypton_api::portable::{self, MediumReport, SignatureCheck, Startup};
 use crypton_api::{
-    default_home, now_unix, Credential, Crypton, EncryptChoices, Error, IdentitySummary, KeyFile,
-    PlatformInfo, Profile, RevocationFreshness, RevocationListReport, RevocationReason,
+    default_home, host, now_unix, Credential, Crypton, EncryptChoices, Error, IdentitySummary,
+    KeyFile, PlatformInfo, Profile, RevocationFreshness, RevocationListReport, RevocationReason,
     RevocationStatus, RevokedBy, Role, SignatureStatus, TrustState, API_VERSION, DAY_SECS,
     MIN_CREDENTIAL_LEN,
 };
@@ -361,6 +361,7 @@ enum ContactCmd {
 }
 
 fn main() -> ExitCode {
+    host::harden_process();
     let cli = Cli::parse();
     if let Err(e) = startup_gate(&cli.cmd) {
         eprintln!("error: {e}");
@@ -409,7 +410,8 @@ fn startup_gate(cmd: &Cmd) -> Result<(), Error> {
         }
     };
     match startup {
-        Startup::NotPortable => Ok(()),
+        // En un medio, lo mismo sale de comprobarlo entero.
+        Startup::NotPortable => host::check_program_folder(),
         Startup::Intact(r) => {
             for w in &r.warnings {
                 eprintln!("aviso: {w}");
@@ -611,7 +613,7 @@ fn run(cli: Cli) -> Result<(), Error> {
 
         Cmd::Contact(ContactCmd::Import { file }) => {
             let mut c = ctx.open()?;
-            let doc = std::fs::read_to_string(&file)?;
+            let doc = crypton_api::read_document(&file)?;
             let cred = ctx.credential_for(&c)?;
             let id = c.import_contact(&cred, &doc)?;
             println!("Contacto importado: {}", id.name);
@@ -680,7 +682,7 @@ fn run(cli: Cli) -> Result<(), Error> {
 
         Cmd::Contact(ContactCmd::ImportRevocation { file }) => {
             let mut c = ctx.open()?;
-            let id = c.import_revocation(&std::fs::read_to_string(&file)?)?;
+            let id = c.import_revocation(&crypton_api::read_document(&file)?)?;
             println!(
                 "Revocación aplicada: {} ({}) → {}",
                 id.name,
@@ -1202,7 +1204,7 @@ fn run(cli: Cli) -> Result<(), Error> {
 
         Cmd::Revocation(RevocationCmd::Import { file }) => {
             let mut c = ctx.open()?;
-            let r = c.import_revocation_list(&std::fs::read_to_string(&file)?)?;
+            let r = c.import_revocation_list(&crypton_api::read_document(&file)?)?;
             print_revocation_list(&r);
         }
 

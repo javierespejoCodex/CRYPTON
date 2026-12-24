@@ -589,3 +589,44 @@ fn guardian_orders(home: &Path) {
     let out = ok(run("ops", "ops-cred-123", &apply));
     assert!(out.contains("borrados: 1") && !temp.exists(), "{out}");
 }
+
+/// Windows cargaría las DLL que alguien dejara junto al programa.
+#[test]
+#[cfg(windows)]
+fn foreign_libraries_next_to_the_program_stop_it() {
+    let d = tempfile::tempdir().unwrap();
+    let exe = d.path().join("crypton.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_crypton"), &exe).unwrap();
+    let run = || Command::new(&exe).arg("info").output().unwrap();
+    assert!(run().status.success());
+    std::fs::write(d.path().join("cualquiera.dll"), "x").unwrap();
+    let o = run();
+    assert_eq!(o.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("cualquiera.dll"));
+    // Las que otras bibliotecas del sistema arrastran tampoco se cargan antes de
+    // comprobarlo: si lo hicieran, con un archivo que no es una DLL ni arrancaría.
+    for name in ["cryptbase.dll", "bcrypt.dll", "version.dll"] {
+        let stray = d.path().join(name);
+        std::fs::write(&stray, "x").unwrap();
+        assert_eq!(run().status.code(), Some(8), "{name}");
+        std::fs::remove_file(stray).unwrap();
+    }
+}
+
+/// Un documento desmesurado se rechaza sin leerlo entero.
+#[test]
+fn oversized_documents_are_refused() {
+    let d = tempfile::tempdir().unwrap();
+    ok(crypton(d.path(), &["init"], Some("una-credencial-larga")));
+    let big = d.path().join("enorme.json");
+    let f = std::fs::File::create(&big).unwrap();
+    f.set_len(65 * 1024 * 1024).unwrap();
+    let args = ["contact", "import-revocation", big.to_str().unwrap()];
+    let o = crypton(d.path(), &args, Some("una-credencial-larga"));
+    assert!(!o.status.success());
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("demasiado grande"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}

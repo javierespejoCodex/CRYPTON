@@ -611,11 +611,11 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             )))
         }
         Job::ImportContact { credential, path } => {
-            let r = c.import_received(&credential, &std::fs::read_to_string(&path)?)?;
+            let r = c.import_received(&credential, &crypton_api::read_document(&path)?)?;
             Ok(Outcome::ContactImported(r))
         }
         Job::ImportRevocation { path } => {
-            let id = c.import_revocation(&std::fs::read_to_string(&path)?)?;
+            let id = c.import_revocation(&crypton_api::read_document(&path)?)?;
             Ok(Outcome::Message(trf(
                 "Revocación aplicada: «{}» ({}) › {}",
                 &[
@@ -727,7 +727,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             Ok(Outcome::Message(trf("Lista de revocación guardada en {}. Distribúyela a las instalaciones que confían en esta autoridad.", &[&path.display()])))
         }
         Job::ImportRevocationList { path } => {
-            let r = c.import_revocation_list(&std::fs::read_to_string(&path)?)?;
+            let r = c.import_revocation_list(&crypton_api::read_document(&path)?)?;
             Ok(Outcome::Message(mail::list_applied(&r)))
         }
         Job::Mail { credential, action } => mail::run(c, &credential, action),

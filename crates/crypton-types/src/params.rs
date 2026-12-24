@@ -20,7 +20,7 @@ pub struct Argon2Params {
 
 impl Argon2Params {
     pub const MIN_M_COST_KIB: u32 = 8 * 1024;
-    pub const MAX_M_COST_KIB: u32 = 4 * 1024 * 1024;
+    pub const MAX_M_COST_KIB: u32 = 1024 * 1024;
     pub const MAX_T_COST: u32 = 64;
     pub const MAX_P_COST: u32 = 16;
 
@@ -161,11 +161,14 @@ mod tests {
 
     #[test]
     fn abusive_params_rejected() {
-        let p = Argon2Params {
-            m_cost_kib: u32::MAX,
+        let with = |m_cost_kib| Argon2Params {
+            m_cost_kib,
             t_cost: 1,
             p_cost: 1,
         };
-        assert!(p.validate().is_err());
+        assert!(with(u32::MAX).validate().is_err());
+        // Una copia de seguridad preparada no puede agotar la memoria.
+        assert!(with(1024 * 1024 + 1).validate().is_err());
+        assert!(with(1024 * 1024).validate().is_ok());
     }
 }

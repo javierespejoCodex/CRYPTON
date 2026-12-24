@@ -18,7 +18,7 @@ Todos los derechos reservados.
 
 2. Qué se permite
    El titular autoriza a cualquier persona, gratis y sin pedir permiso, a:
-     a) ver y leer el código fuente y la documentación en el repositorio
+     a) ver, leer y revisar el código fuente y la documentación en el repositorio
         oficial;
      b) descargar de la página oficial de publicaciones del repositorio los
         programas ya compilados y firmados por el titular, y ejecutarlos sin
@@ -40,7 +40,8 @@ Todos los derechos reservados.
         repositorio oficial;
      d) usar la Obra con fines comerciales, o para entrenar o evaluar
         sistemas de aprendizaje automático;
-     e) presentar la Obra como propia, o versiones alteradas como oficiales.
+     e) atribuirse la autoría de la Obra, presentarla como propia, quitar el
+        nombre del autor o presentar versiones alteradas como oficiales.
    Esto no limita lo que las condiciones de GitHub permiten a sus usuarios
    dentro de GitHub, ni los derechos que la ley reconoce sin autorización del
    titular.
@@ -74,10 +75,11 @@ Todos los derechos reservados.
    Quien usa la Obra lo hace por su cuenta y riesgo, y responde del uso que
    haga de ella y de cumplir la ley aplicable. Está prohibido usarla para
    fines ilícitos. En la máxima medida en que lo permita la ley, el titular no
-   responde de ningún daño derivado del uso de la Obra o de la imposibilidad
-   de usarla, como la pérdida de archivos, claves o credenciales, el acceso de
-   terceros a la información o la interrupción de una actividad. Nada de esto
-   excluye la responsabilidad que la ley no permite excluir.
+   responde de ningún daño, directo o indirecto, derivado del uso de la Obra o
+   de la imposibilidad de usarla, como la pérdida de archivos, claves o
+   credenciales, el acceso de terceros a la información o la interrupción de
+   una actividad. Nada de esto excluye la responsabilidad que la ley no
+   permite excluir.
 
 8. Aceptación y fin del permiso
    Descargar o ejecutar los programas supone aceptar estas condiciones; quien

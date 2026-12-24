@@ -568,7 +568,7 @@ impl CryptonApp {
             });
             theme::hint(
                 ui,
-                tr("No es un producto homologado ni certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro. Uso gratuito, sin garantías; el código tiene los derechos reservados (archivo LICENSE)."),
+                tr("No es un producto homologado ni certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro. Puedes usarlo gratis sin modificarlo, con fines no comerciales, y leer su código; no copiarlo, modificarlo, redistribuirlo ni atribuirte su autoría. Sin garantías: lo usas bajo tu responsabilidad (archivo LICENSE)."),
             );
         });
     }

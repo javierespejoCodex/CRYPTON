@@ -9,6 +9,17 @@ Primera versión preparada para que la use cualquiera, en Windows y en Linux. Ci
 - **Avisos de terceros** (`AVISOS-DE-TERCEROS.txt`) con las bibliotecas incluidas y sus licencias; se generan con
   `scripts/avisos-terceros.py` y acompañan al medio portable y al instalador.
 - **Un solo paquete para Windows y Linux** (x86-64), y guía para abrirlo en cada sistema: formato del USB, bloqueos del antivirus y permisos.
+- **Revisión de seguridad propia** (no sustituye a una externa):
+  - Un archivo ajeno junto a los programas del medio, como una DLL, ahora **bloquea**; antes solo avisaba, y Windows podía ejecutarlo. Los
+    programas buscan sus bibliotecas solo en el sistema y no arrancan si hay una DLL a su lado. Tampoco se instala ni actualiza así.
+  - Los programas publicados ya no llevan dentro las rutas del equipo donde se compilan, que incluían el nombre de usuario.
+  - Windows: Control Flow Guard activado, y ya no hace falta `VCRUNTIME140.dll`. Linux: sin volcados de memoria al fallar.
+  - Límite de tamaño para los documentos que se importan y el manifiesto; los temporales de la instalación no escriben a través de enlaces.
+  - Máximo de memoria al derivar la credencial: 1 GiB (antes 4), para que una copia manipulada no agote el equipo. La aplicación usa 64 MiB.
+  - GitHub Actions: permisos de solo lectura, acciones fijadas por su huella y secretos visibles solo al firmar.
+  - Controles automáticos: `scripts/comprobar-binarios.py` y `scripts/comprobar-repositorio.py`.
+- [SECURITY.md](SECURITY.md): cómo avisar de un fallo y comprobar una descarga. [Plan](docs/revision/clave-de-publicacion.md) por si se
+  pierde o se roba la clave de publicación.
 
 ## [1.1.0] — 2026-12-24
 

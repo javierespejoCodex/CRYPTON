@@ -10,12 +10,11 @@ pub=$(cargo run -q --release -p crypton-release -- pubkey "$key" | head -n 1)
 case "$pub" in
   *[!0-9a-f]* | "") echo "clave pública no válida: $pub" >&2; exit 1 ;;
 esac
-CRYPTON_RELEASE_PUBKEY="$pub" cargo build --release -p crypton-cli -p crypton-desktop
+programs=$(mktemp -d); trap 'rm -rf "$programs"' EXIT
+scripts/compilar-linux.sh "$pub" "$programs"
 
 plat="linux-$(uname -m)"
-# La carpeta de compilación puede no ser `target/` (target-dir de Cargo).
-bin=$(cargo metadata --no-deps --format-version 1 |
-  sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release
+bin="$programs"
 set -- run -q --release -p crypton-release -- package --out "$out" --key "$key" \
   --bin "$plat=$bin/crypton" --bin "$plat=$bin/crypton-desktop" \
   --doc docs/user-guide --doc LICENSE --doc AVISOS-DE-TERCEROS.txt

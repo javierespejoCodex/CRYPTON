@@ -312,15 +312,22 @@ fn portable_medium_end_to_end() {
         Some(CRED),
     ));
 
-    // ---- ST-05: archivo inesperado → aviso ----
-    fs::write(exe.with_file_name("ayuda.dll"), "x").unwrap();
+    // ---- ST-05: archivo inesperado → aviso; junto a los programas, bloqueo ----
+    fs::write(usb.join("autorun.inf"), "x").unwrap();
     let o = host.run(&exe, &["list"], None);
     assert!(o.status.success(), "{}", text(&o));
     assert!(
-        String::from_utf8_lossy(&o.stderr).contains("archivo inesperado"),
+        String::from_utf8_lossy(&o.stderr).contains("inesperado"),
         "{}",
         text(&o)
     );
+    fs::remove_file(usb.join("autorun.inf")).unwrap();
+    fs::write(exe.with_file_name("ayuda.dll"), "x").unwrap();
+    let err = fails(host.run(&exe, &["list"], None), 8);
+    assert!(err.contains("ayuda.dll"), "{err}");
+    // El diagnóstico sigue disponible y también lo dice.
+    let args = ["medium", "verify", "--pubkey", &pk];
+    assert!(fails(host.run(&exe, &args, None), 8).contains("ayuda.dll"));
     fs::remove_file(exe.with_file_name("ayuda.dll")).unwrap();
 
     // ---- ST-04: software alterado → no ejecuta; CU-12: reparación ----

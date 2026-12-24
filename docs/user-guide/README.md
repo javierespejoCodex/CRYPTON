@@ -463,6 +463,7 @@ Si no se abre:
 |---|---|---|
 | Windows: «no tiene acceso al dispositivo, ruta de acceso o archivo especificado» | El antivirus bloquea un programa poco conocido, sobre todo desde un USB | Comprueba el medio desde otra copia de confianza (`crypton medium verify --root <carpeta>`). Si está íntegro, añade **solo** `crypton-desktop.exe` y `crypton.exe` a la lista de confianza del antivirus. No lo desactives ni excluyas el USB entero |
 | Windows: aviso de editor desconocido | Los programas no llevan una firma de código reconocida por Windows | Comprueba el medio igual que en el caso anterior antes de continuar |
+| «hay bibliotecas que no son de CRYPTON junto al programa» o «archivo ajeno junto a los programas» | Alguien o algo ha añadido un archivo, quizá para ejecutarse con CRYPTON | No lo abras. Bórralo y comprueba el medio; si no sabes de dónde ha salido, vuelve a descargar el paquete en una carpeta nueva |
 | Linux: «Permiso denegado» | El USB está en FAT32 y Linux no deja ejecutar desde él, o al copiar se perdió el permiso | Usa exFAT. Si está en el disco: `chmod +x crypton crypton-desktop` |
 | Linux: ``version `GLIBC_…' not found`` | El sistema es más antiguo que el usado para compilar | Usa una versión más reciente de Linux |
 
@@ -479,7 +480,7 @@ Si no se abre:
   * firma del manifiesto;
   * resumen de cada archivo;
   * versión;
-  * archivos inesperados.
+  * archivos inesperados: avisa, y si están en `bin/` no abre tus claves. Bórralos sin abrirlos.
 * Si algo está alterado, no abre tus claves: la CLI sale con el código 8 y la app muestra qué
   falla y ofrece repararlo.
 

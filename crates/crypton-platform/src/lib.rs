@@ -46,6 +46,87 @@ pub fn layout_platform_dir() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+/// Límite para los documentos que se importan (identidades, revocaciones,
+/// copias de seguridad). La lista de revocación más larga admitida cabe.
+pub const MAX_DOCUMENT_LEN: u64 = 64 * 1024 * 1024;
+
+/// Lee un archivo que puede venir de otra persona: si pasa de `max` bytes se
+/// rechaza sin leerlo entero.
+pub fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path)?;
+    let mut data = Vec::new();
+    // Se cuenta lo leído: el tamaño declarado puede cambiar o no existir.
+    if f.metadata()?.len() <= max {
+        f.take(max + 1).read_to_end(&mut data)?;
+        if data.len() as u64 <= max {
+            return Ok(data);
+        }
+    }
+    Err(Error::Policy(format!(
+        "{} es demasiado grande (máximo {} KiB)",
+        path.display(),
+        max / 1024
+    )))
+}
+
+/// Un documento de texto, con el límite [`MAX_DOCUMENT_LEN`].
+pub fn read_document(path: &Path) -> Result<String> {
+    String::from_utf8(read_limited(path, MAX_DOCUMENT_LEN)?)
+        .map_err(|_| Error::InvalidDocument(format!("{} no es texto", path.display())))
+}
+
+/// Reduce lo que otros pueden leer de la memoria de este proceso. En Linux no
+/// deja volcados al fallar, ni que otro programa del mismo usuario se
+/// enganche a él. En Windows no hay equivalente sin `unsafe`: los volcados
+/// dependen de la configuración del equipo (modelo de amenazas).
+pub fn harden_process() {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{
+            set_dumpable_behavior, setrlimit, DumpableBehavior, Resource, Rlimit,
+        };
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        let _ = setrlimit(Resource::Core, none);
+        let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
+    }
+}
+
+/// Bibliotecas `.dll` que hay en `dir`. CRYPTON no trae ninguna: Windows
+/// cargaría las que alguien dejara junto al programa.
+pub fn libraries_in(dir: &Path) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_lowercase().ends_with(".dll"))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Falla si en Windows hay bibliotecas ajenas junto al programa. Hay que
+/// llamarla antes de abrir nada gráfico, que es lo que las cargaría.
+pub fn check_program_folder() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let found = match exe.parent() {
+        Some(dir) if cfg!(windows) => libraries_in(dir),
+        _ => vec![],
+    };
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(Error::SoftwareIntegrity(format!(
+        "hay bibliotecas que no son de CRYPTON junto al programa ({}): podrían ejecutarse dentro \
+         de él. No las abras; bórralas o mueve el programa a una carpeta propia",
+        found.join(", ")
+    )))
+}
+
 /// Segundos desde la época Unix (0 si el reloj del sistema es anterior).
 pub fn now_unix() -> u64 {
     SystemTime::now()
@@ -166,6 +247,30 @@ pub fn open_to_others(path: &Path) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn libraries_are_found_and_big_files_refused() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(libraries_in(d.path()).is_empty());
+        for n in ["VERSION.DLL", "a.dll", "crypton.exe"] {
+            std::fs::write(d.path().join(n), "12345").unwrap();
+        }
+        assert_eq!(libraries_in(d.path()), ["VERSION.DLL", "a.dll"]);
+        assert_eq!(read_limited(&d.path().join("a.dll"), 5).unwrap(), b"12345");
+        assert!(matches!(
+            read_limited(&d.path().join("a.dll"), 4),
+            Err(Error::Policy(_))
+        ));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_process_leaves_no_memory_dumps() {
+        use rustix::process::{dumpable_behavior, getrlimit, DumpableBehavior, Resource};
+        harden_process();
+        assert_eq!(dumpable_behavior().unwrap(), DumpableBehavior::NotDumpable);
+        assert_eq!(getrlimit(Resource::Core).current, Some(0));
+    }
 
     #[test]
     fn detect_and_clock() {

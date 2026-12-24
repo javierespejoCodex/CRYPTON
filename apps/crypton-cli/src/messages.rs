@@ -252,7 +252,7 @@ pub fn run(ctx: &Ctx, cmd: MessageCmd) -> Result<(), Error> {
         }
 
         MessageCmd::Notice { to, file } => {
-            let json = std::fs::read_to_string(&file)?;
+            let json = crypton_api::read_document(&file)?;
             let r = c.send_notice(&cred, to.me(), &to.contact, &json, &to.output, to.force)?;
             print_sent("Aviso", &r);
         }

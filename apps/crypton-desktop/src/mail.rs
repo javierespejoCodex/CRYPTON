@@ -185,7 +185,7 @@ pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome
         }
         Action::Notice { to, file } => {
             let (me, peer, over) = hex(&to);
-            let json = std::fs::read_to_string(file)?;
+            let json = crypton_api::read_document(&file)?;
             created(
                 c.send_notice(cred, Some(&me), &peer, &json, &to.output, over)?,
                 false,

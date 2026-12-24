@@ -101,11 +101,15 @@ pub mod guardian {
 }
 
 /// Rastros que el sistema operativo deja fuera del control de CRYPTON (R13).
+/// Lectura de documentos de otras personas, con un tamaño máximo.
+pub use crypton_platform::read_document;
+
 pub mod host {
     pub use crypton_platform::host_traces::{
         clean_gpu_cache, clean_mui_cache, gpu_cache_dir, mentions_crypton, GpuCacheClean,
         MuiCacheClean,
     };
+    pub use crypton_platform::{check_program_folder, harden_process};
 }
 
 /// Medio portable (etapa 2): integridad del software, instalación,

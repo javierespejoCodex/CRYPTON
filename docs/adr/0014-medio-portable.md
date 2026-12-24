@@ -47,7 +47,9 @@ mucho tres carpetas. En ese caso:
 
 Si algo falla, el programa no abre claves. Solo permite diagnosticar (`medium verify`, `info`) y
 reparar (código de salida 8). Los archivos que no figuran en el manifiesto se avisan, sin
-bloquear (ST-05).
+bloquear (ST-05), salvo dentro de `bin/`: Windows busca ahí las DLL antes que en el sistema, así que uno
+ajeno podría ejecutarse con el programa y **bloquea** (cambio de la 1.1.1; se toleran `Thumbs.db`,
+`desktop.ini`, `.DS_Store` y `._*`). `install` y `repair` tampoco siguen: no borran lo que no conocen.
 
 **Instalación, actualización y reparación (CU-12, CU-13, CU-14).** `medium install` acepta un
 paquete solo si cumple todo esto:

@@ -26,7 +26,7 @@ use std::str::FromStr;
 
 use crypton_crypto::ed25519::{self, Ed25519Secret};
 use crypton_crypto::hash::{self, Sha256Stream};
-use crypton_platform::PORTABLE_MARKER;
+use crypton_platform::{read_limited, PORTABLE_MARKER};
 use crypton_types::{Error, Result, Secret};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,8 @@ pub const SOFTWARE_DIRS: [&str; 2] = ["bin", "docs"];
 pub const DATA_DIRS: [&str; 4] = ["keystore", "identities", "containers", "recovery"];
 pub const RECOVERY_DIR: &str = "recovery";
 pub const MAX_MANIFEST_FILES: usize = 10_000;
+/// Marcador, manifiesto y firma: mucho más de lo que ocupan de verdad.
+const MAX_META_LEN: u64 = 8 * 1024 * 1024;
 
 const DOMAIN_MANIFEST: &[u8] = b"CRYPTON/v1/release-manifest";
 const DOMAIN_KEY_ID: &[u8] = b"CRYPTON/v1/release-key-id";
@@ -242,14 +244,13 @@ impl ReleaseKey {
                 "no es una clave de publicación de CRYPTON".into(),
             ));
         }
-        let mut bytes: [u8; 32] = lines
+        // Todas las copias intermedias se borran al soltarse.
+        let mut bytes = Secret::new([0u8; 32]);
+        lines
             .next()
-            .and_then(|h| hex::decode(h).ok())
-            .and_then(|v| v.try_into().ok())
+            .and_then(|h| hex::decode_to_slice(h, bytes.expose_mut()).ok())
             .ok_or_else(|| Error::InvalidDocument("clave de publicación no válida".into()))?;
-        let key = Ed25519Secret::from_bytes(&bytes);
-        bytes.iter_mut().for_each(|b| *b = 0);
-        Ok(Self(key))
+        Ok(Self(Ed25519Secret::from_bytes(bytes.expose())))
     }
 
     /// Firma un manifiesto. Devuelve el JSON exacto que se firma y la firma.
@@ -312,13 +313,14 @@ impl Marker {
 
 fn read_marker(root: &Path) -> Result<Marker> {
     let p = root.join(PORTABLE_MARKER);
-    let text = fs::read_to_string(&p).map_err(|_| {
-        Error::Policy(format!(
+    let text = read_limited(&p, MAX_META_LEN).map_err(|e| match e {
+        Error::Io(_) => Error::Policy(format!(
             "{} no es un medio CRYPTON (falta {PORTABLE_MARKER})",
             root.display()
-        ))
+        )),
+        e => e,
     })?;
-    let m: Marker = serde_json::from_str(&text)
+    let m: Marker = serde_json::from_slice(&text)
         .map_err(|e| Error::Corrupt(format!("{PORTABLE_MARKER}: {e}")))?;
     if m.format != MARKER_FORMAT {
         return Err(Error::Corrupt(format!(
@@ -329,13 +331,26 @@ fn read_marker(root: &Path) -> Result<Marker> {
     Ok(m)
 }
 
+/// Crea un temporal nuevo. Si había algo con ese nombre se quita antes, para no
+/// escribir a través de un enlace que otro hubiera preparado.
+fn create_temp(tmp: &Path) -> std::io::Result<fs::File> {
+    match fs::remove_file(tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp)
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = with_suffix(path, NEW_SUFFIX);
     {
-        let mut f = fs::File::create(&tmp)?;
+        let mut f = create_temp(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }
@@ -532,8 +547,11 @@ impl MediumReport {
 }
 
 fn read_manifest(root: &Path) -> std::result::Result<(Vec<u8>, Manifest), String> {
-    let bytes = fs::read(root.join(MANIFEST_DIR).join("manifest.json"))
-        .map_err(|_| "falta el manifiesto (manifest/manifest.json)".to_owned())?;
+    let bytes = read_limited(&root.join(MANIFEST_DIR).join("manifest.json"), MAX_META_LEN)
+        .map_err(|e| match e {
+            Error::Io(_) => "falta el manifiesto (manifest/manifest.json)".to_owned(),
+            e => e.to_string(),
+        })?;
     let m: Manifest =
         serde_json::from_slice(&bytes).map_err(|e| format!("manifiesto mal formado: {e}"))?;
     m.validate().map_err(|e| e.to_string())?;
@@ -559,7 +577,8 @@ fn check_signature(
     let Some(trusted) = trusted else {
         return SignatureCheck::NoTrustedKey;
     };
-    let sig = fs::read(root.join(MANIFEST_DIR).join("manifest.sig")).unwrap_or_default();
+    let sig = read_limited(&root.join(MANIFEST_DIR).join("manifest.sig"), MAX_META_LEN)
+        .unwrap_or_default();
     if verify_signature(manifest_json, &sig, trusted) {
         SignatureCheck::Verified {
             key_id: key_id(trusted),
@@ -567,6 +586,20 @@ fn check_signature(
     } else {
         SignatureCheck::Invalid
     }
+}
+
+/// Junto a los programas, un archivo ajeno puede acabar ejecutándose dentro de
+/// ellos: Windows busca ahí las DLL antes que en el sistema. Solo se toleran
+/// los que crean solos los exploradores de archivos.
+fn can_load(rel: &str) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel).to_lowercase();
+    let inert = matches!(name.as_str(), "thumbs.db" | "desktop.ini" | ".ds_store")
+        || name.starts_with("._");
+    rel.starts_with("bin/") && !inert
+}
+
+fn foreign_program(rel: &str) -> String {
+    format!("archivo ajeno junto a los programas: {rel} (podría ejecutarse con CRYPTON; bórralo)")
 }
 
 /// Comprueba un medio: firma del manifiesto con `trusted`, resumen de cada
@@ -634,7 +667,11 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
             ));
             issues.leftovers.push(rel);
         } else if !listed.contains(rel.as_str()) {
-            warnings.push(format!("archivo inesperado: {rel}"));
+            if can_load(&rel) {
+                problems.push(foreign_program(&rel));
+            } else {
+                warnings.push(format!("archivo inesperado: {rel}"));
+            }
             issues.unexpected.push(rel);
         }
     }
@@ -852,6 +889,23 @@ pub fn install(
         }
     }
 
+    // Lo que no puso CRYPTON no se borra: si puede ejecutarse, no se sigue.
+    let known: BTreeSet<String> = read_manifest(dst)
+        .map(|(_, m)| m.files)
+        .unwrap_or_default()
+        .into_iter()
+        .chain(manifest.files.iter().cloned())
+        .map(|f| f.path)
+        .collect();
+    if let Some(rel) = software_files(dst)?.into_iter().find(|rel| {
+        can_load(rel)
+            && !known.contains(rel)
+            && !rel.ends_with(NEW_SUFFIX)
+            && !rel.ends_with(OLD_SUFFIX)
+    }) {
+        return Err(rejected(foreign_program(&rel)));
+    }
+
     fs::create_dir_all(dst)?;
     cleanup_leftovers(dst)?;
 
@@ -864,14 +918,19 @@ pub fn install(
             if let Some(dir) = tmp.parent() {
                 fs::create_dir_all(dir)?;
             }
-            fs::copy(to_path(src, &f.path), &tmp)?;
+            let from = to_path(src, &f.path);
+            let mut out = create_temp(&tmp)?;
+            std::io::copy(&mut fs::File::open(&from)?, &mut out)?;
+            drop(out);
+            // El permiso de ejecución, en Linux.
+            fs::set_permissions(&tmp, fs::metadata(&from)?.permissions())?;
             staged.push((tmp.clone(), target));
             let (h, size) = file_sha256(&tmp)?;
             if h != f.sha256 || size != f.size {
                 return Err(rejected(format!("{} cambió durante la copia", f.path)));
             }
         }
-        let sig = fs::read(src.join(MANIFEST_DIR).join("manifest.sig"))?;
+        let sig = read_limited(&src.join(MANIFEST_DIR).join("manifest.sig"), MAX_META_LEN)?;
         for (name, bytes) in [
             ("manifest.json", src_json.as_slice()),
             ("manifest.sig", &sig),
@@ -881,7 +940,7 @@ pub fn install(
             if let Some(dir) = tmp.parent() {
                 fs::create_dir_all(dir)?;
             }
-            fs::write(&tmp, bytes)?;
+            create_temp(&tmp)?.write_all(bytes)?;
             staged.push((tmp, target));
         }
         Ok(())

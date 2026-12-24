@@ -120,7 +120,27 @@ fn report_start_failure(detail: &str) {
     }
 }
 
+/// Bibliotecas ajenas junto al programa: se sale sin crear la ventana, porque
+/// al iniciar los gráficos Windows las cargaría.
+fn refuse_foreign_libraries(why: &str) -> std::process::ExitCode {
+    let msg = format!("CRYPTON no se ha abierto.\n\n{why}.\n\nTus datos no se han tocado.");
+    eprintln!("{msg}");
+    #[cfg(windows)]
+    {
+        rfd::MessageDialog::new()
+            .set_title("CRYPTON")
+            .set_description(&msg)
+            .set_level(rfd::MessageLevel::Error)
+            .show();
+    }
+    std::process::ExitCode::from(8)
+}
+
 fn main() -> std::process::ExitCode {
+    crypton_api::host::harden_process();
+    if let Err(e) = crypton_api::host::check_program_folder() {
+        return refuse_foreign_libraries(&e.to_string());
+    }
     let Args {
         home,
         profile,

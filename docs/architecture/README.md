@@ -121,7 +121,7 @@ arranque ─▶ ¿CRYPTON.portable a ≤ 3 niveles? ──no──▶ instalaci�
                  │ sí
                  ▼
    verify: firma (clave incluida al compilar) · SHA-256 de cada archivo · versión ≥ mínima
-           · programa en curso listado · archivos inesperados (aviso)
+           · programa en curso listado · archivos inesperados (aviso; en bin/, bloqueo)
                  │ problema                         │ correcto
                  ▼                                  ▼
    solo `medium verify|repair` e `info` (8)    perfil portable, datos en keystore/ del medio

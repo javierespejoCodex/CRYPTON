@@ -6,6 +6,8 @@
 //!   queda un contenedor parcial ni un descifrado parcial (CU-01, CU-03).
 //! * El registro de eventos solo admite campos estructurados sin secretos (RF-09).
 
+pub use crypton_platform::read_document;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

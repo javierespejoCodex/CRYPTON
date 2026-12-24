@@ -106,7 +106,7 @@ impl KeyFile {
     }
 
     pub fn read(path: &Path) -> Result<Self> {
-        let text = Secret::new(std::fs::read_to_string(path).map_err(|e| {
+        let text = Secret::new(crypton_storage::read_document(path).map_err(|e| {
             Error::Policy(format!(
                 "no se puede leer el archivo de clave {}: {e}",
                 path.display()

@@ -187,26 +187,23 @@ fn issues_match_the_medium() {
     assert!(check(pkg.path(), &program, running).manifest_unreadable);
 }
 
-/// ST-05: archivos inesperados o configuración alterada se avisan.
+/// ST-05: fuera de `bin/`, los archivos inesperados se avisan.
 #[test]
 fn st05_unexpected_files_warn() {
     let key = ReleaseKey::generate();
     let pk = key.public_key();
     let pkg = package(&key, "1.0.0", "1.0.0");
-    fs::write(
-        pkg.path()
-            .join("bin")
-            .join("windows-x86_64")
-            .join("helper.dll"),
-        "x",
-    )
-    .unwrap();
+    let bin = pkg.path().join("bin").join("windows-x86_64");
+    // Lo que crean solos los exploradores de archivos.
+    for inert in ["Thumbs.db", "desktop.ini", ".DS_Store", "._crypton"] {
+        fs::write(bin.join(inert), "x").unwrap();
+    }
     fs::write(pkg.path().join("autorun.inf"), "x").unwrap();
     fs::write(pkg.path().join(MANIFEST_DIR).join("extra.json"), "x").unwrap();
     let r = verify_medium(pkg.path(), Some(&pk)).unwrap();
     assert!(r.is_trusted(), "los añadidos avisan, no bloquean: {r:?}");
     let w = r.warnings.join("\n");
-    assert!(w.contains("helper.dll") && w.contains("autorun.inf") && w.contains("extra.json"));
+    assert!(w.contains("Thumbs.db") && w.contains("autorun.inf") && w.contains("extra.json"));
 
     // Marcador manipulado (configuración): se rechaza como dañado.
     fs::write(pkg.path().join(PORTABLE_MARKER), "{\"format\":\"otro\"}").unwrap();
@@ -602,4 +599,80 @@ fn rename_gives_up() {
         let e = rename_dir(&from, &to).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
     }
+}
+
+/// Windows busca las DLL primero en la carpeta del programa: un archivo ajeno
+/// en `bin/` se ejecutaría dentro de CRYPTON, así que bloquea.
+#[test]
+fn st05_foreign_files_next_to_the_program_block() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    for name in ["ajena.dll", "AJENA.DLL", "ajena.cfg", "raro"] {
+        let pkg = package(&key, "1.0.0", "1.0.0");
+        let stray = exe(pkg.path()).with_file_name(name);
+        fs::write(&stray, "x").unwrap();
+        let r = verify_medium(pkg.path(), Some(&pk)).unwrap();
+        assert!(!r.is_intact(), "{name}: {r:?}");
+        assert!(r.problems.iter().any(|p| p.contains(name)), "{r:?}");
+        assert_eq!(r.issues.unexpected.len(), 1);
+        assert!(matches!(
+            startup_check_at(pkg.path(), &exe(pkg.path()), v("1.0.0"), Some(&pk)).unwrap(),
+            Startup::Blocked(_)
+        ));
+        // Tampoco se instala desde ahí.
+        let dst = TempDir::new().unwrap();
+        assert!(matches!(
+            install(pkg.path(), dst.path(), &pk, InstallMode::Update),
+            Err(Error::PackageRejected(_))
+        ));
+        fs::remove_file(&stray).unwrap();
+        assert!(verify_medium(pkg.path(), Some(&pk)).unwrap().is_trusted());
+    }
+}
+
+/// Actualizar no borra lo que no conoce: se niega antes de tocar nada.
+#[test]
+fn install_refuses_a_medium_with_foreign_programs() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let dst = TempDir::new().unwrap();
+    let old = package(&key, "1.0.0", "1.0.0");
+    install(old.path(), dst.path(), &pk, InstallMode::Update).unwrap();
+    fs::write(exe(dst.path()).with_file_name("ajena.dll"), "x").unwrap();
+    let before = snapshot(dst.path());
+    let new = package(&key, "1.1.0", "1.0.0");
+    match install(new.path(), dst.path(), &pk, InstallMode::Update) {
+        Err(Error::PackageRejected(m)) => assert!(m.contains("ajena.dll"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(snapshot(dst.path()), before, "el medio no cambia");
+}
+
+/// Un enlace preparado con el nombre del temporal no desvía la escritura.
+#[test]
+fn temporary_files_never_write_through_a_link() {
+    let d = TempDir::new().unwrap();
+    let victim = d.path().join("ajeno.txt");
+    fs::write(&victim, "intacto").unwrap();
+    let target = d.path().join("destino.txt");
+    fs::hard_link(&victim, with_suffix(&target, NEW_SUFFIX)).unwrap();
+    write_atomic(&target, b"nuevo").unwrap();
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "intacto");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "nuevo");
+}
+
+/// Un manifiesto desmesurado se rechaza sin leerlo entero.
+#[test]
+fn oversized_manifest_is_rejected() {
+    let key = ReleaseKey::generate();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .open(pkg.path().join(MANIFEST_PATH))
+        .unwrap();
+    f.set_len(64 * 1024 * 1024).unwrap();
+    drop(f);
+    let r = verify_medium(pkg.path(), Some(&key.public_key())).unwrap();
+    assert!(!r.is_intact());
+    assert!(r.problems[0].contains("demasiado grande"), "{r:?}");
 }
