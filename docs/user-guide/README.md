@@ -447,6 +447,27 @@ CRYPTON/
 
 Ejecuta `bin/<tu plataforma>/crypton` (o `crypton-desktop`) desde el medio. No hay nada que
 instalar.
+
+#### Abrirlo en cada sistema
+
+Copia la carpeta entera, sin añadir ni quitar nada: cualquier cambio en los programas hace que el medio deje de verificarse. En una
+memoria USB, usa el formato **exFAT**, que sirve para Windows y Linux. Cambiar el formato borra todo lo que haya en ella.
+
+* **Windows:** abre `bin\windows-x86_64\crypton-desktop.exe`.
+* **Linux:** abre una terminal en `bin/linux-x86_64` y ejecuta `./crypton-desktop`. Compilado en Linux Mint 22.3: en sistemas más
+  antiguos puede no abrirse.
+
+Si no se abre:
+
+| Qué aparece | Causa probable | Qué hacer |
+|---|---|---|
+| Windows: «no tiene acceso al dispositivo, ruta de acceso o archivo especificado» | El antivirus bloquea un programa poco conocido, sobre todo desde un USB | Comprueba el medio desde otra copia de confianza (`crypton medium verify --root <carpeta>`). Si está íntegro, añade **solo** `crypton-desktop.exe` y `crypton.exe` a la lista de confianza del antivirus. No lo desactives ni excluyas el USB entero |
+| Windows: aviso de editor desconocido | Los programas no llevan una firma de código reconocida por Windows | Comprueba el medio igual que en el caso anterior antes de continuar |
+| Linux: «Permiso denegado» | El USB está en FAT32 y Linux no deja ejecutar desde él, o al copiar se perdió el permiso | Usa exFAT. Si está en el disco: `chmod +x crypton crypton-desktop` |
+| Linux: ``version `GLIBC_…' not found`` | El sistema es más antiguo que el usado para compilar | Usa una versión más reciente de Linux |
+
+#### Qué guarda y qué no
+
 * El perfil es `portable` y los datos se guardan en `keystore/` del medio. CRYPTON no escribe
   nada en el equipo anfitrión: ni configuración, ni temporales, ni rutas.
 * El sistema operativo **sí registra que se ejecutó** (BAM, Prefetch y, con la aplicación de
@@ -518,7 +539,8 @@ cargo run -p crypton-release -- keygen -o D:\offline\release.key     # una vez; 
 ```
 
 El script compila con la clave pública incluida, arma `bin/windows-x86_64/` y `docs/`, y firma
-el manifiesto. En Linux: `scripts/package-portable.sh`.
+el manifiesto. En Linux: `scripts/package-portable.sh`. Si han cambiado las bibliotecas, ejecuta antes
+`python scripts/avisos-terceros.py`.
 
 Para un medio con varias plataformas, usa `crypton-release package` con un `--bin` por cada una.
 Para retirar versiones vulnerables, sube `--min-version`.

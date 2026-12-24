@@ -1,7 +1,7 @@
 # CRYPTON
 
 Plataforma criptográfica modular, portable y *offline-first*.
-**Versión 1.1.0 — segunda versión entregable: archivos cifrados, medio USB portable, mensajes en archivos y Guardian (etapas 1 a 4).**
+**Versión 1.1.1 — segunda versión entregable: archivos cifrados, medio USB portable, mensajes en archivos y Guardian (etapas 1 a 4).**
 Qué cambia y cómo actualizar: [CHANGELOG.md](CHANGELOG.md).
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no
@@ -17,6 +17,16 @@ proyecto hecho con ayuda de inteligencia artificial: la mayor parte del código 
 documentación se ha generado con IA bajo la dirección y la revisión del autor. No es un producto
 homologado ni certificado, ni tiene uso militar u oficial.
 Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAFT-CRYPTON-MT-001 v2.0).
+
+## Descargar
+
+Los programas para **Windows** y **Linux** (Intel/AMD de 64 bits) están en
+[Releases](https://github.com/javierespejoCodex/CRYPTON/releases), en un solo paquete que se puede llevar en un USB. Cómo abrirlo en
+cada sistema: [guía de uso](docs/user-guide/README.md#abrirlo-en-cada-sistema). Clave pública con la que se firman:
+
+```
+28fac1e87999c25ba4e4c8d161648594b58256d1224db729a0438b4174ce1d41
+```
 
 ## Qué hace esta versión
 
@@ -154,7 +164,7 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
 
 ## Licencia
 
-**Todos los derechos reservados.** Proyecto personal de aprendizaje de Javier Espejo Sánchez.
-No se concede ninguna licencia de uso, copia, modificación ni distribución sin autorización
-escrita del autor; se permiten las citas con fines docentes o de investigación indicando la
-fuente. Ver [LICENSE](LICENSE). Las bibliotecas de terceros conservan sus propias licencias.
+**Puedes ver el código y usar gratis los programas publicados**, sin modificarlos y con fines no comerciales. No se permite copiar,
+modificar ni redistribuir el código o los programas sin autorización escrita del autor: para compartir CRYPTON, enlaza este repositorio.
+Se ofrece «tal cual», sin garantías, y cada persona lo usa bajo su responsabilidad. Ver [LICENSE](LICENSE). Las bibliotecas de
+terceros conservan sus propias licencias ([avisos](AVISOS-DE-TERCEROS.txt)).

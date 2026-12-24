@@ -1,6 +1,6 @@
 ; Instalador de CRYPTON para Windows x86-64 (Inno Setup 6).
 ;
-;   iscc /DAppVersion=1.1.0 /DBinDir=..\..\target\release packaging\windows\crypton.iss
+;   iscc /DAppVersion=1.1.1 /DBinDir=..\..\target\release packaging\windows\crypton.iss
 ;
 ; Instala por usuario (sin administrador) la aplicación de escritorio y la CLI.
 ; Desinstalar NO borra el almacén de claves (%APPDATA%\CRYPTON): contiene tus
@@ -59,6 +59,7 @@ Source: "{#BinDir}\crypton-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\crypton.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\user-guide\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\AVISOS-DE-TERCEROS.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; HKA: por usuario o por equipo, según el tipo de instalación. El tipo propio

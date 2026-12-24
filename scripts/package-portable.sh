@@ -18,7 +18,7 @@ bin=$(cargo metadata --no-deps --format-version 1 |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release
 set -- run -q --release -p crypton-release -- package --out "$out" --key "$key" \
   --bin "$plat=$bin/crypton" --bin "$plat=$bin/crypton-desktop" \
-  --doc docs/user-guide --doc LICENSE
+  --doc docs/user-guide --doc LICENSE --doc AVISOS-DE-TERCEROS.txt
 if [ -n "$min" ]; then set -- "$@" --min-version "$min"; fi
 cargo "$@"
 

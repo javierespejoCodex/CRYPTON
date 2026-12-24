@@ -1,6 +1,6 @@
 # Estado general del proyecto frente a la memoria técnica
 
-Fecha: 2026-12-24 (actualizado con las decisiones del autor). Versión entregable: **1.1.0**. Referencia: memoria técnica
+Fecha: 2026-12-24 (actualizado con las decisiones del autor). Versión entregable: **1.1.1**. Referencia: memoria técnica
 BITCRAFT-CRYPTON-MT-001 v2.0 (cap. 1 «Objetivos generales», cap. 14 «Plan maestro», cap. 15
 «Criterios de aceptación» y cap. 17 «Qué se considera éxito de la fase inicial»).
 
@@ -32,7 +32,7 @@ decisión o revisión) · **No iniciado**.
 | 4 | CRYPTON Guardian | **Terminada; cierre provisional** ([etapa-4.md](etapa-4.md)). Diagnóstico por reglas, vigilancia, motor de políticas y reparación firmada. El asistente de IA se midió y se descartó. Falta la revisión externa |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
 
-**Dónde estamos:** al final de la etapa 4, la última sin hardware. La versión entregable es la 1.1.0, que incluye lo
+**Dónde estamos:** al final de la etapa 4, la última sin hardware. La versión entregable es la 1.1.1, que incluye lo
 añadido en las etapas 3 y 4. Lo siguiente es la **revisión externa** ([guía](../revision/guia-revisor.md)). La puerta G4
 no se puede cruzar todavía.
 

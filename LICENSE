@@ -1,5 +1,5 @@
-CRYPTON — Licencia de uso reservado (proyecto personal de aprendizaje)
-=====================================================================
+CRYPTON — Licencia de uso gratuito (proyecto personal de aprendizaje)
+====================================================================
 
 Copyright © 2026 Javier Espejo Sánchez — BITCRAFT Research Division.
 Todos los derechos reservados.
@@ -16,20 +16,36 @@ Todos los derechos reservados.
    herramientas de inteligencia artificial, bajo la dirección y la revisión
    del autor.
 
-2. Ausencia de licencia
-   No se concede a nadie distinto del titular ninguna licencia ni derecho
-   sobre la Obra, ni expreso ni implícito. En particular, sin autorización
-   previa y por escrito del titular, queda prohibido:
-     a) usar, ejecutar, copiar o reproducir la Obra, total o parcialmente;
-     b) modificarla, traducirla, adaptarla o crear obras derivadas;
-     c) distribuirla, publicarla, comunicarla públicamente, sublicenciarla o
-        ponerla a disposición de terceros por cualquier medio;
-     d) usarla con fines comerciales o para entrenar o evaluar sistemas de
-        aprendizaje automático.
-   Que la Obra sea visible o accesible en un repositorio no implica ninguna
-   autorización.
+2. Qué se permite
+   El titular autoriza a cualquier persona, gratis y sin pedir permiso, a:
+     a) ver y leer el código fuente y la documentación en el repositorio
+        oficial;
+     b) descargar de la página oficial de publicaciones del repositorio los
+        programas ya compilados y firmados por el titular, y ejecutarlos sin
+        modificarlos en sus propios equipos o memorias USB, con fines
+        personales, educativos o de evaluación, no comerciales;
+     c) hacer las copias de esos programas que necesite para su propio uso,
+        incluida una copia de seguridad.
+   Los archivos que cada persona crea con el programa son suyos: esta
+   licencia no da al titular ningún derecho sobre ellos.
 
-3. Citas
+3. Qué no se permite
+   Todos los demás derechos quedan reservados. Sin autorización previa y por
+   escrito del titular, queda prohibido:
+     a) copiar o reutilizar el código fuente, total o parcialmente, en otros
+        proyectos;
+     b) modificar, traducir o adaptar la Obra, o crear obras derivadas;
+     c) redistribuir el código o los programas, publicarlos en otros sitios,
+        venderlos o sublicenciarlos. Para compartir CRYPTON, enlaza su
+        repositorio oficial;
+     d) usar la Obra con fines comerciales, o para entrenar o evaluar
+        sistemas de aprendizaje automático;
+     e) presentar la Obra como propia, o versiones alteradas como oficiales.
+   Esto no limita lo que las condiciones de GitHub permiten a sus usuarios
+   dentro de GitHub, ni los derechos que la ley reconoce sin autorización del
+   titular.
+
+4. Citas
    Nada de lo anterior limita los derechos que la ley reconoce sin
    autorización del titular, como la cita y la reseña con fines docentes o de
    investigación (art. 32 del Texto Refundido de la Ley de Propiedad
@@ -38,21 +54,35 @@ Todos los derechos reservados.
 
      Espejo Sánchez, J. (2026). CRYPTON: plataforma criptográfica modular,
      portable y offline-first (proyecto personal de aprendizaje, versión
-     0.1.0).
+     1.1.1).
 
-4. Componentes de terceros
+5. Componentes de terceros
    La Obra usa bibliotecas de terceros que se rigen por sus propias licencias
-   (MIT, Apache-2.0, BSD y otras: ver Cargo.lock y deny.toml). Esta licencia no
-   las modifica. Cualquier distribución de binarios autorizada por el titular
-   debe incluir sus avisos de licencia.
+   (MIT, Apache-2.0, BSD y otras). Esta licencia no las modifica ni limita los
+   derechos que ellas conceden. Sus avisos están en AVISOS-DE-TERCEROS.txt,
+   que acompaña a los programas.
 
-5. Sin garantía
+6. Sin garantía
    La Obra es un prototipo de aprendizaje: no está homologada, certificada
    ni auditada, y no tiene ningún uso militar ni oficial. Se proporciona
-   «tal cual», sin garantía de ningún tipo, expresa ni implícita. En la medida
-   en que lo permita la ley, el titular no responde de ningún daño derivado de
-   su uso. No debe usarse para proteger información real ni clasificada.
+   gratis y «tal cual», sin garantía de ningún tipo, expresa ni implícita:
+   tampoco de que sea segura, funcione sin errores o sirva para un fin
+   concreto. No debe usarse para proteger información real ni clasificada.
+   El titular no se compromete a dar soporte ni actualizaciones.
 
-6. Contacto
+7. Responsabilidad
+   Quien usa la Obra lo hace por su cuenta y riesgo, y responde del uso que
+   haga de ella y de cumplir la ley aplicable. Está prohibido usarla para
+   fines ilícitos. En la máxima medida en que lo permita la ley, el titular no
+   responde de ningún daño derivado del uso de la Obra o de la imposibilidad
+   de usarla, como la pérdida de archivos, claves o credenciales, el acceso de
+   terceros a la información o la interrupción de una actividad. Nada de esto
+   excluye la responsabilidad que la ley no permite excluir.
+
+8. Aceptación y fin del permiso
+   Descargar o ejecutar los programas supone aceptar estas condiciones; quien
+   no las acepte no debe usarlos. El permiso termina si se incumplen.
+
+9. Contacto
    Las solicitudes de autorización se dirigen al titular a través de su
    perfil de GitHub.

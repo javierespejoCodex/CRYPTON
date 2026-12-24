@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.1] — 2026-12-24
+
+Primera versión preparada para que la use cualquiera, en Windows y en Linux. Cifrado, formatos y almacén no cambian.
+
+- **Licencia de uso gratuito**: se puede ver el código y usar los programas publicados sin modificarlos y con fines no comerciales. Copiar,
+  modificar o redistribuir sigue reservado. Sin garantías, bajo la responsabilidad de quien lo usa.
+- **Avisos de terceros** (`AVISOS-DE-TERCEROS.txt`) con las bibliotecas incluidas y sus licencias; se generan con
+  `scripts/avisos-terceros.py` y acompañan al medio portable y al instalador.
+- **Un solo paquete para Windows y Linux** (x86-64), y guía para abrirlo en cada sistema: formato del USB, bloqueos del antivirus y permisos.
+
 ## [1.1.0] — 2026-12-24
 
 Segunda versión entregable. Lo principal:

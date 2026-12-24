@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-crypto"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-format"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "crypton-crypto",
  "crypton-types",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-identity"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "crypton-crypto",
  "crypton-types",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-platform"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "crypton-types",
  "fs4",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-protocol"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "crypton-crypto",
  "crypton-identity",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-types"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hex",
  "serde",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-update"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "crypton-crypto",
  "crypton-platform",

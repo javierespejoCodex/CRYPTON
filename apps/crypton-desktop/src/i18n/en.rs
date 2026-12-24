@@ -966,8 +966,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("no declarada", "not declared"),
     ("Especificación", "Specification"),
     (
-        "No es un producto homologado ni certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro. Licencia de uso reservado (archivo LICENSE).",
-        "This is not an approved or certified product. Use it only on trusted computers: a compromised computer can capture the credential and the plaintext. Restricted-use licence (LICENSE file).",
+        "No es un producto homologado ni certificado. Úsalo solo en equipos de confianza: un equipo comprometido puede capturar la credencial y el contenido en claro. Uso gratuito, sin garantías; el código tiene los derechos reservados (archivo LICENSE).",
+        "This is not an approved or certified product. Use it only on trusted computers: a compromised computer can capture the credential and the plaintext. Free to use, with no warranty; all rights to the code are reserved (LICENSE file).",
     ),
     // ------------------------------------------------------- destinatarios
     (

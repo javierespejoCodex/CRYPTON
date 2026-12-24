@@ -41,7 +41,8 @@ $pkgArgs = @(
     '--bin', "windows-x86_64=$bin\crypton.exe",
     '--bin', "windows-x86_64=$bin\crypton-desktop.exe",
     '--doc', 'docs/user-guide',
-    '--doc', 'LICENSE'
+    '--doc', 'LICENSE',
+    '--doc', 'AVISOS-DE-TERCEROS.txt'
 )
 if ($MinVersion) { $pkgArgs += @('--min-version', $MinVersion) }
 cargo @pkgArgs
