@@ -75,6 +75,9 @@ def check_pe(d):
     if load != SYSTEM32_ONLY:
         yield "buscaría las DLL en su propia carpeta (falta /DEPENDENTLOADFLAG:0x800)"
 
+    if b"urn:schemas-microsoft-com:asm.v1" not in d:
+        yield "sin manifiesto propio: obedecería uno ajeno puesto a su lado"
+
     imports = directory(1)[0]
     pos = at(imports) if imports else None
     while pos is not None:

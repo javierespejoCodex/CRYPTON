@@ -109,6 +109,10 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
   el volcado a disco por el sistema (swap, hibernación). En Linux el proceso no deja volcados al
   fallar ni admite que otro programa del usuario se enganche a él; en Windows depende del equipo.
+* **Archivos que abres después.** CRYPTON no examina lo que descifra: quien te lo envía puede incluir un programa dañino. En Windows
+  conserva la marca de internet para que el sistema avise, pero en exFAT esa marca no existe.
+* **Capturas de pantalla.** En Windows, la sección *Mensajes* queda fuera de capturas y grabaciones normales; una cámara o un
+  programa con privilegios la ven igual. En Linux no hay equivalente.
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
 * **Ordenadores cuánticos.** Por defecto no hay protección: un contenedor copiado hoy podría
   descifrarse en el futuro. Con `--post-quantum` se usa la suite híbrida X-Wing (D-02, ADR-0017),

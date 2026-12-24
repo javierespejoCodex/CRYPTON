@@ -102,7 +102,7 @@ pub mod guardian {
 
 /// Rastros que el sistema operativo deja fuera del control de CRYPTON (R13).
 /// Lectura de documentos de otras personas, con un tamaño máximo.
-pub use crypton_platform::read_document;
+pub use crypton_platform::{is_from_internet, mark_from_internet, read_document};
 
 pub mod host {
     pub use crypton_platform::host_traces::{

@@ -136,6 +136,18 @@ fn refuse_foreign_libraries(why: &str) -> std::process::ExitCode {
     std::process::ExitCode::from(8)
 }
 
+/// Windows también busca bibliotecas en la carpeta actual, que al abrir un `.crp`
+/// con doble clic es la del archivo: la elige quien lo envía. Se cambia por la
+/// del sistema y devuelve la anterior.
+fn leave_current_dir() -> PathBuf {
+    let dir = std::env::current_dir().unwrap_or_default();
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let _ = std::env::set_current_dir(PathBuf::from(root).join("System32"));
+    }
+    dir
+}
+
 fn main() -> std::process::ExitCode {
     crypton_api::host::harden_process();
     if let Err(e) = crypton_api::host::check_program_folder() {
@@ -152,6 +164,8 @@ fn main() -> std::process::ExitCode {
             std::process::exit(1);
         }
     };
+    let home = std::path::absolute(&home).unwrap_or(home);
+    let start_dir = leave_current_dir();
     // Con una ventana ya abierta se le pasan los archivos, en lugar de abrir otra.
     let window = instance::claim(&home);
     if matches!(window, Claim::Taken) {
@@ -186,6 +200,7 @@ fn main() -> std::process::ExitCode {
                 let mut app = app::CryptonApp::new(home, profile, startup);
                 app.open_after_unlock(open);
                 app.keep_window(window);
+                app.start_in(start_dir);
                 Ok(Box::new(app))
             }),
         )

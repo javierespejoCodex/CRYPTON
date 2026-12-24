@@ -613,6 +613,66 @@ fn foreign_libraries_next_to_the_program_stop_it() {
     }
 }
 
+/// Un manifiesto o una carpeta `.local` ajenos harían que Windows cargara otras
+/// bibliotecas antes de que el programa pudiera comprobar nada.
+#[test]
+#[cfg(windows)]
+fn foreign_manifests_and_redirections_are_ignored() {
+    // Por separado: con un manifiesto, Windows ya no mira la carpeta `.local`.
+    for name in ["crypton.exe.manifest", "crypton.exe.local/bcrypt.dll"] {
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("crypton.exe");
+        std::fs::create_dir(d.path().join("crypton.exe.local")).unwrap();
+        std::fs::write(d.path().join(name), "esto no vale\r\n").unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_crypton"), &exe).unwrap();
+        let o = Command::new(&exe).arg("info").output();
+        let code = o.map(|o| o.status.code()).map_err(|e| e.to_string());
+        assert_eq!(code, Ok(Some(0)), "{name}");
+    }
+}
+
+/// Lo que llega de internet sigue marcado al descifrarlo: si no, Windows no
+/// avisaría al abrir un programa o un documento con macros. Solo pasa la zona,
+/// nunca la dirección de la que se descargó.
+#[test]
+#[cfg(windows)]
+fn decrypted_files_keep_the_internet_mark() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("ana");
+    let p = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+    let cred = Some("una-credencial-larga");
+    ok(crypton(&home, &["init"], cred));
+    ok(crypton(
+        &home,
+        &["identity", "create", "--name", "Ana"],
+        cred,
+    ));
+    std::fs::write(p("nota.txt"), "hola").unwrap();
+    ok(crypton(
+        &home,
+        &["encrypt", &p("nota.txt"), "--to", "Ana"],
+        cred,
+    ));
+    let mark = |n: &str| std::fs::read_to_string(p(&format!("{n}:Zone.Identifier")));
+    ok(crypton(
+        &home,
+        &["decrypt", &p("nota.txt.crp"), "-o", &p("a.txt")],
+        cred,
+    ));
+    assert!(mark("a.txt").is_err(), "lo local no se marca");
+
+    let zone = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://ejemplo.test/x\r\n";
+    std::fs::write(p("nota.txt.crp:Zone.Identifier"), zone).unwrap();
+    ok(crypton(
+        &home,
+        &["decrypt", &p("nota.txt.crp"), "-o", &p("b.txt")],
+        cred,
+    ));
+    let m = mark("b.txt").unwrap();
+    assert!(m.contains("ZoneId=3") && !m.contains("ejemplo"), "{m}");
+    assert_eq!(std::fs::read_to_string(p("b.txt")).unwrap(), "hola");
+}
+
 /// Un documento desmesurado se rechaza sin leerlo entero.
 #[test]
 fn oversized_documents_are_refused() {

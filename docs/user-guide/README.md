@@ -467,6 +467,10 @@ Si no se abre:
 | Linux: «Permiso denegado» | El USB está en FAT32 y Linux no deja ejecutar desde él, o al copiar se perdió el permiso | Usa exFAT. Si está en el disco: `chmod +x crypton crypton-desktop` |
 | Linux: ``version `GLIBC_…' not found`` | El sistema es más antiguo que el usado para compilar | Usa una versión más reciente de Linux |
 
+#### Si la ventana sale en negro en una captura
+
+Es a propósito: en *Mensajes*, Windows no incluye la ventana en capturas, grabaciones ni pantallas compartidas. En las demás secciones sí sale.
+
 #### Qué guarda y qué no
 
 * El perfil es `portable` y los datos se guardan en `keystore/` del medio. CRYPTON no escribe

@@ -133,11 +133,8 @@ fn run(cli: Cli) -> Result<()> {
             let key = ReleaseKey::generate();
             {
                 use std::io::Write;
-                let mut f = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&output)
-                    .map_err(|e| match e.kind() {
+                let mut f =
+                    crypton_update::new_private_file(&output).map_err(|e| match e.kind() {
                         std::io::ErrorKind::AlreadyExists => {
                             Error::OutputExists(output.display().to_string())
                         }

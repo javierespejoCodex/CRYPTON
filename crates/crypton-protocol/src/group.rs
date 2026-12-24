@@ -7,9 +7,9 @@ use crypton_crypto::hash::sha256;
 use crypton_crypto::rng;
 use crypton_types::Fingerprint;
 
-use crate::body::deceives;
 use crate::wire::Reader;
 use crate::{Attachment, ProtocolError, Result};
+use crypton_types::deceives;
 
 /// Miembros de un grupo, contando a quien escribe.
 pub const MAX_GROUP_MEMBERS: usize = 16;

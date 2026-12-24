@@ -1538,6 +1538,9 @@ impl Crypton {
             let warnings = self.revocation_check(
                 require_trusted_signature && Self::signature_depends_on_contact(&status),
             )?;
+            if crypton_platform::is_from_internet(input) {
+                out.mark_from_internet();
+            }
             let path = out.commit()?;
             Ok((path, summary, warnings))
         })();

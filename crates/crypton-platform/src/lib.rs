@@ -76,6 +76,46 @@ pub fn read_document(path: &Path) -> Result<String> {
         .map_err(|_| Error::InvalidDocument(format!("{} no es texto", path.display())))
 }
 
+/// Crea un archivo que solo puede leer su dueño; falla si ya existe. En Windows
+/// hereda los permisos de la carpeta.
+pub fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)
+}
+
+/// Dónde guarda Windows que un archivo viene de fuera del equipo.
+#[cfg(windows)]
+fn zone_of(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(":Zone.Identifier");
+    PathBuf::from(p)
+}
+
+/// ¿Marcó Windows `path` como llegado de internet o de un sitio restringido?
+pub fn is_from_internet(path: &Path) -> bool {
+    #[cfg(windows)]
+    if let Ok(b) = read_limited(&zone_of(path), 64 * 1024) {
+        return String::from_utf8_lossy(&b)
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("ZoneId="))
+            .any(|z| z.trim().parse::<u32>().is_ok_and(|z| z >= 3));
+    }
+    let _ = path;
+    false
+}
+
+/// Marca `path` como llegado de internet, para que Windows y Office avisen al
+/// abrirlo. Solo la zona, sin la dirección de origen. Donde el disco no lo
+/// admite (exFAT, Linux) no hace nada.
+pub fn mark_from_internet(path: &Path) {
+    #[cfg(windows)]
+    let _ = std::fs::write(zone_of(path), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    let _ = path;
+}
+
 /// Reduce lo que otros pueden leer de la memoria de este proceso. En Linux no
 /// deja volcados al fallar, ni que otro programa del mismo usuario se
 /// enganche a él. En Windows no hay equivalente sin `unsafe`: los volcados
@@ -261,6 +301,17 @@ mod tests {
             read_limited(&d.path().join("a.dll"), 4),
             Err(Error::Policy(_))
         ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn private_files_are_only_for_their_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("clave");
+        let f = new_private_file(&p).unwrap();
+        assert_eq!(f.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(new_private_file(&p).is_err());
     }
 
     #[test]

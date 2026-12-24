@@ -6,7 +6,7 @@
 //!   queda un contenedor parcial ni un descifrado parcial (CU-01, CU-03).
 //! * El registro de eventos solo admite campos estructurados sin secretos (RF-09).
 
-pub use crypton_platform::read_document;
+pub use crypton_platform::{new_private_file, read_document};
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -94,6 +94,11 @@ impl AtomicOutput {
 
     pub fn file(&mut self) -> &mut File {
         self.tmp.as_file_mut()
+    }
+
+    /// Marca el contenido como llegado de fuera del equipo.
+    pub fn mark_from_internet(&self) {
+        crypton_platform::mark_from_internet(self.tmp.path());
     }
 
     pub fn dest(&self) -> &Path {

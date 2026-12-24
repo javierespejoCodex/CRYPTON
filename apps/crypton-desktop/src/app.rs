@@ -356,6 +356,8 @@ pub struct CryptonApp {
     suggested: String,
     /// Aspecto aplicado (`true`: oscuro).
     theme_applied: Option<bool>,
+    /// La ventana no sale en las capturas de pantalla.
+    hidden_from_captures: bool,
 
     dialog: FileDialog,
     target: Option<Target>,
@@ -436,6 +438,7 @@ impl CryptonApp {
             prefs,
             suggested: String::new(),
             theme_applied: None,
+            hidden_from_captures: false,
             dialog: FileDialog::new()
                 .labels(file_dialog_labels(lang))
                 .id(egui::Id::unique("crypton-file-dialog")),
@@ -465,6 +468,21 @@ impl CryptonApp {
     /// Archivos que abrir en cuanto haya sesión.
     pub fn open_after_unlock(&mut self, paths: Vec<PathBuf>) {
         self.pending_open = paths;
+    }
+
+    /// Carpeta con la que se abren los diálogos de archivos.
+    pub fn start_in(&mut self, dir: PathBuf) {
+        self.dialog.config_mut().initial_directory = dir;
+    }
+
+    /// Con los mensajes a la vista, Windows no incluye la ventana en capturas,
+    /// grabaciones ni pantallas compartidas. En Linux no hay equivalente.
+    fn hide_from_captures(&mut self, ctx: &egui::Context) {
+        let hide = self.active() && self.section == Section::Messages;
+        if hide != self.hidden_from_captures {
+            self.hidden_from_captures = hide;
+            ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(hide));
+        }
     }
 
     pub fn keep_window(&mut self, window: Claim) {
@@ -1539,6 +1557,7 @@ impl eframe::App for CryptonApp {
         // El bloqueo por inactividad no puede depender de que se dibuje.
         self.lock_if_inactive(now_unix());
         self.watch_tick(ctx);
+        self.hide_from_captures(ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 

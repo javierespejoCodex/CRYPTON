@@ -133,6 +133,11 @@ fn a_conversation_only_with_files() {
     let id = id_of(&out);
     blas.msg(&["save-attachment", &id, "1", "-o", &p("copia.txt")]);
     assert_eq!(fs::read_to_string(p("copia.txt")).unwrap(), "adjunta");
+    // Lo eligió otra persona: Windows debe avisar al abrirlo.
+    #[cfg(windows)]
+    assert!(fs::read_to_string(p("copia.txt:Zone.Identifier"))
+        .unwrap()
+        .contains("ZoneId=3"));
     for bad in ["0", "2"] {
         assert_eq!(
             blas.code(&["save-attachment", &id, bad, "-o", &p("no.txt")]),

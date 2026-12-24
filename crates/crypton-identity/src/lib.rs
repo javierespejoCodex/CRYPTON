@@ -223,6 +223,20 @@ pub fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Para los nombres que entran ahora: además, sin caracteres invisibles o de
+/// dirección, con los que un contacto parecería otro. No se exige al leer lo ya
+/// guardado, que dejaría de abrirse.
+pub fn validate_new_name(name: &str) -> Result<()> {
+    validate_name(name)?;
+    if name.chars().any(crypton_types::deceives) {
+        return Err(Error::Policy(
+            "el nombre de la identidad lleva caracteres invisibles, que lo harían pasar por otro"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Documento público autofirmado que se intercambia para poder cifrar a una
 /// identidad. Su huella debe comprobarse por un canal independiente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,7 +255,7 @@ pub struct IdentityDocument {
 
 impl IdentityDocument {
     pub fn issue(keys: &dyn PrivateIdentity, name: &str, created_unix: u64) -> Result<Self> {
-        validate_name(name)?;
+        validate_new_name(name)?;
         let public = PublicIdentity {
             name: name.to_owned(),
             created_unix,
@@ -1141,6 +1155,11 @@ mod tests {
         assert!(validate_name("").is_err());
         assert!(validate_name(" x").is_err());
         assert!(validate_name("a\nb").is_err());
+        // Se leería «Ana», pero es otro nombre.
+        for trick in ["A\u{200b}na", "\u{202e}anA", "Ana\u{2066}", "Ana\u{feff}"] {
+            assert!(validate_new_name(trick).is_err(), "{trick:?}");
+        }
+        assert!(validate_new_name("Zoë Łuk 李").is_ok());
         assert!(validate_name(&"ñ".repeat(64)).is_ok());
         assert!(validate_name(&"x".repeat(65)).is_err());
     }

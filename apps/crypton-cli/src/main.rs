@@ -511,10 +511,10 @@ impl Ctx {
 
     fn credential(&self, prompt: &str) -> Result<Credential, Error> {
         if self.stdin_credential {
-            let mut line = String::new();
-            std::io::stdin().lock().read_line(&mut line)?;
-            let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
-            line.clear();
+            // Con sitio de sobra, para no dejar copias al crecer; se borra al soltarse.
+            let mut line = Credential::new(String::with_capacity(4096));
+            std::io::stdin().lock().read_line(line.expose_mut())?;
+            let trimmed = line.expose().trim_end_matches(['\r', '\n']).to_owned();
             return Ok(Credential::new(trimmed));
         }
         Ok(Credential::new(rpassword::prompt_password(prompt)?))

@@ -220,6 +220,7 @@ pub(super) fn damaged_medium(dir: &std::path::Path) -> (Startup, [u8; 32], std::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logic::Section;
     use crate::worker::Job;
     use crypton_api::{Credential, Profile};
     use std::path::Path;
@@ -247,6 +248,30 @@ mod tests {
         assert!(app.active());
         app.messages.clear();
         app
+    }
+
+    #[test]
+    fn messages_are_hidden_from_screen_captures_only_while_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        use egui::ViewportCommand::ContentProtected;
+        let mut app = open(dir.path(), Startup::NotPortable);
+        let mut sent = |section| {
+            app.section = section;
+            let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                app.hide_from_captures(ui.ctx());
+            });
+            // Aquí no hay tarjeta gráfica a la que enviarlas.
+            out.textures_delta.clear();
+            out.viewport_output
+                .values()
+                .flat_map(|v| v.commands.clone())
+                .filter(|c| matches!(c, ContentProtected(_)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent(Section::Home), []);
+        assert_eq!(sent(Section::Messages), [ContentProtected(true)]);
+        assert_eq!(sent(Section::Messages), [], "una sola vez");
+        assert_eq!(sent(Section::Home), [ContentProtected(false)]);
     }
 
     /// Una pasada real, con su hilo.

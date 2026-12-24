@@ -22,5 +22,12 @@ pub use secret::{Credential, Secret};
 /// Longitud mínima de la credencial local (política provisional, D-09).
 pub const MIN_CREDENTIAL_LEN: usize = 8;
 
+/// Caracteres de control y marcas invisibles o de dirección, que hacen que un
+/// nombre parezca otro: «foto\u{202e}gpj.exe».
+pub fn deceives(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{061c}')
+}
+
 /// Un día en segundos.
 pub const DAY_SECS: u64 = 24 * 60 * 60;

@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use crypton_crypto::{aead, hash, kdf, rng};
 use crypton_identity::{
-    validate_name, IdentityChange, IdentityDocument, IdentityKeys, KeyToken, PrivateIdentity,
+    validate_new_name, IdentityChange, IdentityDocument, IdentityKeys, KeyToken, PrivateIdentity,
     PublicIdentity, RevocationList, RevocationListEntry, RevocationReason, RevocationRecord,
     TrustState, CHANGE_FORMAT,
 };
@@ -118,16 +118,10 @@ impl KeyFile {
     /// Escribe el archivo; nunca sobrescribe uno existente.
     pub fn write_new(&self, path: &Path) -> Result<()> {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::AlreadyExists => {
-                    Error::OutputExists(path.display().to_string())
-                }
-                _ => Error::Io(e),
-            })?;
+        let mut f = crypton_storage::new_private_file(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => Error::OutputExists(path.display().to_string()),
+            _ => Error::Io(e),
+        })?;
         f.write_all(self.to_text().expose().as_bytes())?;
         f.sync_all()?;
         Ok(())
@@ -1292,7 +1286,7 @@ impl Keystore {
             }
             Some(serial) => {
                 let token = self.connected_token(serial)?;
-                validate_name(name)?;
+                validate_new_name(name)?;
                 let keys = token.generate()?;
                 if keys.xwing().is_none() {
                     // Las identidades v0 ya no se crean (ADR-0017).
@@ -1492,6 +1486,7 @@ impl Keystore {
     /// Importa la identidad pública de un tercero tras verificar su autofirma.
     pub fn add_contact(&mut self, document: IdentityDocument, now: u64) -> Result<PublicIdentity> {
         let public = document.verify()?;
+        validate_new_name(&public.name)?;
         let fp = public.fingerprint();
         if self.find_identity(&fp).is_ok() {
             return Err(Error::Policy(

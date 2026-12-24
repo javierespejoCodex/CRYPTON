@@ -8,7 +8,8 @@ Quien tenga la clave privada puede firmar programas que todos los medios CRYPTON
 * **Dos copias** en soportes distintos y, si se puede, en lugares distintos. El archivo no está cifrado: guarda cada copia en un soporte
   cifrado (BitLocker To Go, LUKS o VeraCrypt) con una contraseña que no esté junto a él.
 * Para comprobar una copia, su clave pública debe ser la del [README](../../README.md): `crypton-release pubkey <copia>`.
-* Se firma en un equipo propio y al día. Para compilar en Linux basta la clave pública (`scripts/compilar-linux.sh`).
+* Se firma en un equipo propio y al día. Para compilar basta la clave pública
+  (`scripts/compilar-windows.ps1`, `scripts/compilar-linux.sh`): la privada solo hace falta para firmar.
 
 ## Si se pierde
 

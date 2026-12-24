@@ -50,17 +50,10 @@ impl fmt::Debug for Attachment {
     }
 }
 
-/// Caracteres de control y marcas invisibles o de dirección, que hacen que un
-/// nombre parezca otro: «foto\u{202e}gpj.exe».
-pub(crate) fn deceives(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{061c}')
-}
-
 /// Un nombre que el otro elige acaba en este disco: sin rutas, sin nombres de
 /// dispositivo de Windows y sin caracteres que lo disfracen.
 fn check_name(name: &str) -> Result<()> {
-    let bad = |c: char| deceives(c) || r#"/\:*?"<>|"#.contains(c);
+    let bad = |c: char| crypton_types::deceives(c) || r#"/\:*?"<>|"#.contains(c);
     let stem = name.split('.').next().unwrap_or("").trim_end();
     let digit = |c: char| matches!(c, '1'..='9' | '¹' | '²' | '³');
     let upper = stem.to_uppercase();

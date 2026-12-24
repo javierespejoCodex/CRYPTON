@@ -872,6 +872,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 let _ = std::fs::remove_file(&to);
                 return Err(e.into());
             }
+            if crypton_api::is_from_internet(&from) {
+                crypton_api::mark_from_internet(&to);
+            }
             Ok(Outcome::Message(trf(
                 "Contenedor copiado a {}. Su contenido no se ha modificado.",
                 &[&to.display()],

@@ -14,4 +14,8 @@ fn main() {
     // después de `check_program_folder`.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:advapi32.dll");
     println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    // Con manifiesto propio, Windows no lee uno de fuera (`programa.exe.manifest`)
+    // ni la carpeta `programa.exe.local`, que permiten cambiar las bibliotecas.
+    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:level='asInvoker' uiAccess='false'");
 }

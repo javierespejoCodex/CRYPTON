@@ -17,6 +17,12 @@ Primera versión preparada para que la use cualquiera, en Windows y en Linux. Ci
   - Límite de tamaño para los documentos que se importan y el manifiesto; los temporales de la instalación no escriben a través de enlaces.
   - Máximo de memoria al derivar la credencial: 1 GiB (antes 4), para que una copia manipulada no agote el equipo. La aplicación usa 64 MiB.
   - GitHub Actions: permisos de solo lectura, acciones fijadas por su huella y secretos visibles solo al firmar.
+  - Windows ya no obedece un `crypton.exe.manifest` ni una carpeta `crypton.exe.local` ajenos, y el escritorio no trabaja en la carpeta del
+    `.crp` que se abre.
+  - **Marca de internet**: al descifrar un contenedor descargado, o guardar un adjunto, el archivo sigue marcado y Windows avisa al abrirlo.
+  - Se rechazan contactos nuevos con caracteres invisibles en el nombre, que los harían parecer otra persona.
+  - En *Mensajes*, la ventana no sale en capturas ni grabaciones de pantalla (Windows).
+  - La memoria de trabajo de Argon2id se borra; los archivos de clave se crean solo para su dueño (Linux); los desbordamientos detienen la operación.
   - Controles automáticos: `scripts/comprobar-binarios.py` y `scripts/comprobar-repositorio.py`.
 - [SECURITY.md](SECURITY.md): cómo avisar de un fallo y comprobar una descarga. [Plan](docs/revision/clave-de-publicacion.md) por si se
   pierde o se roba la clave de publicación.

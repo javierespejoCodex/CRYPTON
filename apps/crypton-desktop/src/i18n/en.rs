@@ -1287,6 +1287,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "the account name must have between 1 and {} characters: ASCII letters and digits, “.”, “_” or “-”",
     ),
     (
+        "el nombre de la identidad lleva caracteres invisibles, que lo harían pasar por otro",
+        "the identity name contains invisible characters, which would make it look like another one",
+    ),
+    (
         "el nombre de identidad debe tener entre 1 y {} caracteres, sin espacios en los extremos ni caracteres de control",
         "the identity name must have between 1 and {} characters, without leading or trailing spaces or control characters",
     ),

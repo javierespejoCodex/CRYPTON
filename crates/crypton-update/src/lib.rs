@@ -26,6 +26,7 @@ use std::str::FromStr;
 
 use crypton_crypto::ed25519::{self, Ed25519Secret};
 use crypton_crypto::hash::{self, Sha256Stream};
+pub use crypton_platform::new_private_file;
 use crypton_platform::{read_limited, PORTABLE_MARKER};
 use crypton_types::{Error, Result, Secret};
 use serde::{Deserialize, Serialize};

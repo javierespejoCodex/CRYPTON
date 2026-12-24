@@ -985,6 +985,8 @@ impl Crypton {
                 .ok_or_else(|| Error::Policy("ese mensaje no lleva ese adjunto".into()))?;
             let mut out = AtomicOutput::create(output, overwrite)?;
             out.file().write_all(a.data.expose())?;
+            // Lo ha elegido otra persona.
+            out.mark_from_internet();
             out.commit()
         });
         self.logged("message.save-attachment", r)
