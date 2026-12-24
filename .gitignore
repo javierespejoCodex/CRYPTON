@@ -3,3 +3,6 @@
 # Datos locales de pruebas manuales: nunca al repositorio
 crypton-data/
 *.backup.json
+# Claves de publicación y paquetes firmados: nunca al repositorio
+*.key
+/dist/

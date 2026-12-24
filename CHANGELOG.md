@@ -1,6 +1,18 @@
 # Changelog
 
-## [Sin publicar]
+## [1.1.0] — 2026-12-24
+
+Segunda versión entregable. Lo principal:
+
+- **Mensajes en archivos**, entre dos personas o en grupos, con claves de un solo uso.
+- **Guardian** explica los problemas, vigila con la sesión abierta y repara lo que se puede reparar.
+- **Contenedores que no dicen para quién son** (CRP 1.0) y protección post-cuántica opcional.
+- **Huellas en 16 palabras**, interfaz en inglés, modo oscuro e instalador para Windows.
+
+**Al actualizar desde la 1.0.0:** el almacén, los contactos y los archivos `.crp` de antes se siguen abriendo. Al revés no: la 1.0.0 no
+abre los contenedores nuevos ni un almacén con identidades nuevas. Actualiza todas las instalaciones y haz antes una copia de seguridad.
+
+Sigue sin ser un producto certificado y sin revisión externa.
 
 ### Añadido
 - **Huellas fáciles de comparar** (ADR-0018): 16 palabras para leer por teléfono y un QR con la huella
@@ -36,7 +48,6 @@
   hacerlo tras confirmar.
 - Si falla la copia de recuperación del medio, se repara con un paquete firmado de la misma versión:
   `crypton medium repair --from <paquete>`, o eligiendo su carpeta en la pantalla. Antes no se podía.
-- Corregido: los problemas al comprobar un medio salían en español con la interfaz en inglés.
 - **Guardian: motor de políticas.** Reparar el programa y borrar temporales pasan por un plan comprobado, que se
   confirma, caduca a los 5 minutos y vale una vez. La pantalla de software alterado ahora pide confirmación, un
   usuario normal no puede reparar con la sesión abierta y `crypton medium repair` no hace nada si el medio está
@@ -53,62 +64,6 @@
 - Guía del [modo de dos equipos](docs/user-guide/dos-equipos.md): escribir y leer en un equipo sin red.
 - Escritorio: **modo oscuro** (claro, oscuro o el del sistema), **tiempo de bloqueo** de 1, 2, 5, 10 o 15
   minutos y **primeros pasos** guiados en Inicio.
-
-### Corregido
-- **Guardar con dos ventanas abiertas** (Windows): si una leía el almacén justo cuando la otra guardaba, el guardado podía fallar con
-  «Acceso denegado». No se perdía nada, pero había que repetirlo. Ahora espera un instante y lo reintenta.
-- Escritorio: al terminar de cifrar, al aplicar una revocación y en las identidades sustituidas salía un cuadradito en
-  lugar de una flecha. Una prueba comprueba ahora que todos los textos se pueden dibujar.
-- **La CLI y la aplicación ya no se pisan los cambios del almacén.** Antes de guardar se comprueba, con
-  un turno exclusivo entre procesos, que nadie lo ha cambiado desde que se leyó; si es así no se
-  escribe nada y se pide repetir. La aplicación recoge sola los cambios hechos con la CLI.
-- Escritorio: **una sola ventana por carpeta de datos**. Con dos abiertas, guardar en una podía borrar
-  lo creado en la otra (incluida una identidad). La segunda pasa sus archivos a la primera y termina.
-- Escritorio: el bloqueo por inactividad también actúa con la ventana minimizada; antes esperaba a que
-  se volviera a mostrar.
-- Medición de rastros en Windows: el informe ya no confunde «cero entradas» de Prefetch o BAM con
-  «hace falta administrador», y detecta valores nuevos del registro en claves que ya existían
-  (MuiCache guarda la ruta de la aplicación de escritorio).
-- Escritorio: si la ventana no se puede abrir (equipo sin GPU), un mensaje explica la causa y
-  propone la CLI; sale con el código 3.
-- Comprobar una copia con una credencial equivocada ya no bloquea la sesión como «error seguro»:
-  solo un fallo de la credencial de la sesión la invalida.
-- Interfaz: ningún botón ni texto se sale de su panel. Las filas «etiqueta: valor» y las listas
-  (identidades, destinatarios, componentes de Guardian, cuentas y autoridades) se reparten en
-  varias líneas cuando no caben, en lugar de usar tablas de ancho fijo. Comprobado a 540, 700,
-  900 y 1200 px (540 px equivale a la ventana mínima con el texto «Muy grande»).
-- Accesibilidad: los campos de los diálogos de renovar y revocar tienen nombre accesible, y el verde de
-  estado alcanza el contraste 4,5.
-- Accesibilidad: los desplegables (cuenta, identidad, motivo de revocación…) tienen nombre
-  accesible, enlazado a su etiqueta.
-
-### Cambiado
-- **Escritura en trozos de 4 MiB** (256 KiB en el perfil minimal) en lugar de uno por bloque: en una memoria
-  USB lenta se espera que cifrar y descifrar vaya unas 3 veces más rápido. El formato no cambia.
-- **Listas de revocación: dos plazos** (D-11, ADR-0013). Se avisa a partir de 7 días y no se cifra a
-  contactos a partir de 30, en todos los perfiles. Sustituye a la antigüedad máxima y a la acción
-  «avisar o rechazar»: `crypton revocation policy` usa ahora `--warn-days` y `--block-days` en lugar
-  de `--max-age-days` y `--on-stale`. Descifrar lo propio nunca se bloquea, pero avisa.
-- **Identidades v1, con huella nueva** (ADR-0017). Las identidades nuevas añaden una clave X-Wing y su
-  huella cubre las tres claves. Las anteriores siguen funcionando y pasan a v1 al rotarlas; los
-  contactos deben importar el documento nuevo. **Una versión anterior no lee un almacén con
-  identidades v1.**
-- Rust mínimo para compilar: 1.89 (antes 1.80).
-- **Decisiones registradas:** límite para decidir el papel del token (D-03); HPKE como punto de
-  partida para la etapa 3 (D-05).
-- **Formato CRP 1.0** (ADR-0016, `docs/specs/crp-v1.0.md`), candidato hasta su revisión externa. Es
-  el que se escribe ahora; los contenedores 0.1 y 0.2 se siguen abriendo. **Una instalación anterior
-  no abre los contenedores nuevos: hay que actualizarla.**
-  - Los contenedores ya no dicen para quién son. *Contenedores*, *Descifrar* y `crypton inspect`
-    muestran solo el número máximo de destinatarios.
-  - Entradas y extensiones con tipo y longitud, para añadir novedades sin rehacer el formato.
-  - Tamaño mínimo de bloque de 4 KiB (1 KiB al leer 0.x).
-- Inicio: mosaicos de acceso (icono, título y descripción) a las secciones del rol; el panel
-  «Estado» parte los detalles en varias líneas.
-- Contenido centrado en pantallas anchas; en la cabecera, la integridad del software se resume
-  («Local», «Íntegro»…) con el detalle al pasar el ratón.
-
-### Añadido
 - **Abrir un `.crp` con doble clic** (instalador de Windows, opción marcada por defecto; no cambia la
   asociación si `.crp` ya es de otro programa y se retira al desinstalar). `crypton-desktop` admite
   archivos como argumentos: los selecciona tras iniciar sesión y no descifra nada por sí solo.
@@ -164,6 +119,63 @@
 - Prueba de capturas (`app::snapshots`, con `egui_kittest`, solo para desarrollo): genera
   imágenes de todas las pantallas a varios anchos para revisarlas. Necesita GPU, por lo que no
   corre en la integración continua.
+
+### Corregido
+- **Guardar con dos ventanas abiertas** (Windows): si una leía el almacén justo cuando la otra guardaba, el guardado podía fallar con
+  «Acceso denegado». No se perdía nada, pero había que repetirlo. Ahora espera un instante y lo reintenta.
+- Escritorio: al terminar de cifrar, al aplicar una revocación y en las identidades sustituidas salía un cuadradito en
+  lugar de una flecha. Una prueba comprueba ahora que todos los textos se pueden dibujar.
+- **La CLI y la aplicación ya no se pisan los cambios del almacén.** Antes de guardar se comprueba, con
+  un turno exclusivo entre procesos, que nadie lo ha cambiado desde que se leyó; si es así no se
+  escribe nada y se pide repetir. La aplicación recoge sola los cambios hechos con la CLI.
+- Escritorio: **una sola ventana por carpeta de datos**. Con dos abiertas, guardar en una podía borrar
+  lo creado en la otra (incluida una identidad). La segunda pasa sus archivos a la primera y termina.
+- Escritorio: el bloqueo por inactividad también actúa con la ventana minimizada; antes esperaba a que
+  se volviera a mostrar.
+- Medición de rastros en Windows: el informe ya no confunde «cero entradas» de Prefetch o BAM con
+  «hace falta administrador», y detecta valores nuevos del registro en claves que ya existían
+  (MuiCache guarda la ruta de la aplicación de escritorio).
+- Escritorio: si la ventana no se puede abrir (equipo sin GPU), un mensaje explica la causa y
+  propone la CLI; sale con el código 3.
+- Comprobar una copia con una credencial equivocada ya no bloquea la sesión como «error seguro»:
+  solo un fallo de la credencial de la sesión la invalida.
+- Interfaz: ningún botón ni texto se sale de su panel. Las filas «etiqueta: valor» y las listas
+  (identidades, destinatarios, componentes de Guardian, cuentas y autoridades) se reparten en
+  varias líneas cuando no caben, en lugar de usar tablas de ancho fijo. Comprobado a 540, 700,
+  900 y 1200 px (540 px equivale a la ventana mínima con el texto «Muy grande»).
+- Accesibilidad: los campos de los diálogos de renovar y revocar tienen nombre accesible, y el verde de
+  estado alcanza el contraste 4,5.
+- Accesibilidad: los desplegables (cuenta, identidad, motivo de revocación…) tienen nombre
+  accesible, enlazado a su etiqueta.
+- Los problemas al comprobar un medio salían en español con la interfaz en inglés.
+- **Calidad de las pruebas**: cobertura medida, una hora de *fuzzing* por objetivo y errores introducidos a propósito, de los que
+  se detecta el 98,9 % ([informe](docs/measurements/2026-12-23-cobertura-y-fuzzing.md)).
+
+### Cambiado
+- **Escritura en trozos de 4 MiB** (256 KiB en el perfil minimal) en lugar de uno por bloque: en una memoria
+  USB lenta se espera que cifrar y descifrar vaya unas 3 veces más rápido. El formato no cambia.
+- **Listas de revocación: dos plazos** (D-11, ADR-0013). Se avisa a partir de 7 días y no se cifra a
+  contactos a partir de 30, en todos los perfiles. Sustituye a la antigüedad máxima y a la acción
+  «avisar o rechazar»: `crypton revocation policy` usa ahora `--warn-days` y `--block-days` en lugar
+  de `--max-age-days` y `--on-stale`. Descifrar lo propio nunca se bloquea, pero avisa.
+- **Identidades v1, con huella nueva** (ADR-0017). Las identidades nuevas añaden una clave X-Wing y su
+  huella cubre las tres claves. Las anteriores siguen funcionando y pasan a v1 al rotarlas; los
+  contactos deben importar el documento nuevo. **Una versión anterior no lee un almacén con
+  identidades v1.**
+- Rust mínimo para compilar: 1.89 (antes 1.80).
+- **Decisiones registradas:** límite para decidir el papel del token (D-03); HPKE como punto de
+  partida para la etapa 3 (D-05).
+- **Formato CRP 1.0** (ADR-0016, `docs/specs/crp-v1.0.md`), candidato hasta su revisión externa. Es
+  el que se escribe ahora; los contenedores 0.1 y 0.2 se siguen abriendo. **Una instalación anterior
+  no abre los contenedores nuevos: hay que actualizarla.**
+  - Los contenedores ya no dicen para quién son. *Contenedores*, *Descifrar* y `crypton inspect`
+    muestran solo el número máximo de destinatarios.
+  - Entradas y extensiones con tipo y longitud, para añadir novedades sin rehacer el formato.
+  - Tamaño mínimo de bloque de 4 KiB (1 KiB al leer 0.x).
+- Inicio: mosaicos de acceso (icono, título y descripción) a las secciones del rol; el panel
+  «Estado» parte los detalles en varias líneas.
+- Contenido centrado en pantallas anchas; en la cabecera, la integridad del software se resume
+  («Local», «Íntegro»…) con el detalle al pasar el ratón.
 
 ## [1.0.0] — 2026-12-21
 

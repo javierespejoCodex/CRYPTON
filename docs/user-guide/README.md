@@ -1,6 +1,16 @@
-# Guía de uso de CRYPTON 0.1 (etapa 2)
+# Guía de uso de CRYPTON
 
-> Versión 1.0. No es un producto certificado: lee antes los [límites](../threat-model/README.md).
+> Versión 1.1. No es un producto certificado: lee antes los [límites](../threat-model/README.md).
+
+## 0. Si vienes de la versión 1.0.0
+
+1. Haz una copia de seguridad (`crypton backup`) y guárdala fuera del equipo.
+2. Actualiza **todas** tus instalaciones y avisa a tus contactos: la 1.0.0 no abre los contenedores que crea la 1.1.0.
+3. Abre CRYPTON con tu credencial de siempre. El almacén, los contactos y los archivos `.crp` que ya tenías siguen valiendo.
+
+**No se puede volver atrás** una vez creada o renovada una identidad: la 1.0.0 no lee ese almacén. Para eso sirve la copia del paso 1.
+Tu identidad actual sigue funcionando. Para usar mensajes o protección post-cuántica necesitas una nueva: renuévala
+([Cifrar](#4-cifrar) explica cómo) y envía el cambio a tus contactos.
 
 ## 1. Primer uso
 
