@@ -213,4 +213,90 @@ mod tests {
             vec![(b"abcd".to_vec(), false), (b"efgh".to_vec(), true)]
         );
     }
+
+    /// Lector que da, en orden, trozos y errores; después, fin de archivo.
+    struct Script(Vec<std::result::Result<&'static [u8], io::ErrorKind>>);
+
+    impl Read for Script {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            match self.0.remove(0) {
+                Ok(b) => {
+                    out[..b.len()].copy_from_slice(b);
+                    Ok(b.len())
+                }
+                Err(k) => Err(k.into()),
+            }
+        }
+    }
+
+    /// Una interrupción se reintenta; cualquier otro error llega a quien lee, y
+    /// nunca pasa por ser el final del archivo.
+    #[test]
+    fn interruptions_are_retried_and_errors_are_reported() {
+        use io::ErrorKind::{Interrupted, TimedOut};
+        let first = |script| {
+            ChunkReader::new(Script(script), 4)
+                .next_chunk()
+                .map(|(c, last)| (c.to_vec(), last))
+        };
+        // Al llenar el bloque y al mirar si hay más.
+        assert_eq!(
+            first(vec![
+                Err(Interrupted),
+                Ok(b"ab"),
+                Err(Interrupted),
+                Ok(b"cd"),
+                Err(Interrupted),
+                Ok(b"e"),
+            ])
+            .unwrap(),
+            (b"abcd".to_vec(), false)
+        );
+        for script in [
+            vec![Ok(&b"ab"[..]), Err(TimedOut)],
+            vec![Ok(&b"abcd"[..]), Err(TimedOut)],
+        ] {
+            assert_eq!(first(script).unwrap_err().kind(), TimedOut);
+        }
+
+        let tail = |script| {
+            let mut t = TailReader::new(Script(script), 2);
+            let mut out = [0; 8];
+            t.read(&mut out).map(|n| out[..n].to_vec())
+        };
+        assert_eq!(tail(vec![Err(Interrupted), Ok(b"abcd")]).unwrap(), b"ab");
+        assert_eq!(
+            tail(vec![Err(TimedOut), Ok(b"abcd")]).unwrap_err().kind(),
+            TimedOut
+        );
+    }
+
+    /// El resumen y la longitud son los de lo que se escribió de verdad, aunque
+    /// el destino acepte menos de lo que se le da.
+    #[test]
+    fn digest_covers_exactly_what_was_written() {
+        struct Slow<'a>(&'a mut Vec<u8>, &'a mut usize);
+        impl Write for Slow<'_> {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                let n = data.len().min(3);
+                self.0.extend_from_slice(&data[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                *self.1 += 1;
+                Ok(())
+            }
+        }
+        let (mut out, mut flushes) = (vec![], 0);
+        let mut w = DigestWriter::new(Slow(&mut out, &mut flushes));
+        w.write_all(b"hola ").unwrap();
+        w.flush().unwrap();
+        w.write_all(b"mundo").unwrap();
+        let (sha, len) = w.finish().unwrap();
+        assert_eq!((out.as_slice(), len, flushes), (&b"hola mundo"[..], 10, 2));
+        assert_eq!(sha, crypton_crypto::hash::sha256(b"hola mundo"));
+    }
 }

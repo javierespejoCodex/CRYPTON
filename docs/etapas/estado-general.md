@@ -19,7 +19,7 @@ decisión o revisión) · **No iniciado**.
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Cumplido** ([etapa-4.md](etapa-4.md)) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Nada más en esta etapa: el asistente de IA se midió y no mejora a las reglas ([informe](../measurements/2026-12-23-asistente.md)) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
 | 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 25 ADR, modelo formal de los mensajes, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003 y 0005) y declarar estable el 0016 |
-| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 328 pruebas, vectores, *fuzzing*; CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
+| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 406 pruebas, vectores, *fuzzing* ([calidad de las pruebas](../measurements/2026-12-23-cobertura-y-fuzzing.md)); CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
 
 ## 2. Etapas del plan maestro
 

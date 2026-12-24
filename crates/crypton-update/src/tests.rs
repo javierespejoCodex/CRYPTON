@@ -483,3 +483,123 @@ fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     out.sort();
     out
 }
+
+/// Firma `m` tal cual y lo deja en el paquete.
+fn resign(root: &Path, key: &ReleaseKey, m: &Manifest) {
+    let (json, sig) = key.sign(m).unwrap();
+    fs::write(root.join(MANIFEST_PATH), json).unwrap();
+    fs::write(
+        root.join(SIGNATURE_PATH),
+        serde_json::to_string(&sig).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_number_of_files_has_an_exact_limit() {
+    let key = ReleaseKey::generate();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let mut m = build_manifest(pkg.path(), v("1.0.0"), v("1.0.0"), 0).unwrap();
+    let file = |n: usize| ManifestFile {
+        path: format!("bin/{n:06}"),
+        sha256: "00".repeat(32),
+        size: 0,
+    };
+    m.files = (0..MAX_MANIFEST_FILES).map(file).collect();
+    m.validate().unwrap();
+    m.files.push(file(MAX_MANIFEST_FILES));
+    assert!(m.validate().is_err());
+}
+
+/// El tamaño y el resumen se exigen los dos.
+#[test]
+fn size_and_digest_must_both_match() {
+    let key = ReleaseKey::generate();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    let good = build_manifest(pkg.path(), v("1.0.0"), v("1.0.0"), 0).unwrap();
+    type Change = fn(&mut ManifestFile);
+    let changes: [Change; 2] = [|f| f.size += 1, |f| f.sha256 = "00".repeat(32)];
+    for change in changes {
+        let mut m = good.clone();
+        change(&mut m.files[0]);
+        resign(pkg.path(), &key, &m);
+        let r = verify_medium(pkg.path(), Some(&key.public_key())).unwrap();
+        assert!(!r.is_intact(), "{r:?}");
+        assert_eq!(r.issues.altered, [m.files[0].path.clone()]);
+    }
+    resign(pkg.path(), &key, &good);
+    let r = verify_medium(pkg.path(), Some(&key.public_key())).unwrap();
+    assert!(r.is_trusted(), "{r:?}");
+}
+
+#[test]
+fn large_files_are_hashed_whole() {
+    let d = TempDir::new().unwrap();
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let p = d.path().join("x");
+    fs::write(&p, &data).unwrap();
+    assert_eq!(
+        file_sha256(&p).unwrap(),
+        (hex::encode(hash::sha256(&data)), 200_000)
+    );
+}
+
+#[test]
+fn leftovers_never_enter_a_manifest() {
+    let key = ReleaseKey::generate();
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    for suffix in [NEW_SUFFIX, OLD_SUFFIX] {
+        fs::write(with_suffix(&exe(pkg.path()), suffix), "x").unwrap();
+    }
+    let m = build_manifest(pkg.path(), v("1.0.0"), v("1.0.0"), 0).unwrap();
+    assert_eq!(m.files.len(), 2, "{:?}", m.files);
+}
+
+#[test]
+fn public_keys_have_one_text_form_and_their_own_id() {
+    let (a, b) = (
+        ReleaseKey::generate().public_key(),
+        ReleaseKey::generate().public_key(),
+    );
+    let text = format!(" {}\n", hex::encode(a));
+    assert_eq!(parse_public_key(&text).unwrap(), a);
+    for bad in ["", "00", "zz", &"0".repeat(63), &"00".repeat(33)] {
+        assert!(parse_public_key(bad).is_err(), "{bad}");
+    }
+    let id = key_id(&a);
+    assert!(id.len() == 16 && hex::decode(&id).is_ok(), "{id}");
+    assert_eq!(id, key_id(&a));
+    assert_ne!(id, key_id(&b));
+    // Una compilación sin clave no debe creer que tiene una.
+    assert_eq!(
+        embedded_release_key(),
+        option_env!("CRYPTON_RELEASE_PUBKEY").map(|k| parse_public_key(k).unwrap())
+    );
+}
+
+#[test]
+fn same_dir_compares_the_real_folder() {
+    let d = TempDir::new().unwrap();
+    let (a, b) = (d.path().join("a"), d.path().join("b"));
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    assert!(same_dir(&a, &b.join("..").join("a")));
+    assert!(!same_dir(&a, &b));
+    assert!(!same_dir(&a, &d.path().join("no existe")));
+}
+
+/// Solo se insiste si el archivo está en uso, y no para siempre.
+#[test]
+fn rename_gives_up() {
+    let d = TempDir::new().unwrap();
+    let (from, to) = (d.path().join("a"), d.path().join("b"));
+    let e = rename_dir(&from, &to).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    if cfg!(windows) {
+        fs::create_dir(&from).unwrap();
+        fs::write(from.join("x"), "x").unwrap();
+        let _busy = fs::File::open(from.join("x")).unwrap();
+        let e = rename_dir(&from, &to).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}

@@ -113,7 +113,8 @@ No hace falta redescubrirlo, aunque sí opinar sobre su gravedad.
 * Los parámetros de Argon2id no se han medido en un equipo modesto.
 * En Linux, el recinto solo se ha probado en el CI (ST-36 y ST-37), no con un programa real.
 * Ni los mensajes ni el medio se han usado entre personas y equipos reales. Tampoco se ha probado con una memoria USB real.
-* No se ha medido la cobertura de las pruebas ni se ha hecho *fuzzing* prolongado.
+* El *fuzzing* más largo ha sido de una hora por objetivo, y los programas (`crypton-cli`, `crypton-desktop`) tienen menos cobertura que
+  los módulos ([informe](../measurements/2026-12-23-cobertura-y-fuzzing.md)).
 * Los ejecutables de Windows no llevan firma de código.
 * Los riesgos aceptados están en el [cierre de la etapa 4](../etapas/etapa-4.md).
 

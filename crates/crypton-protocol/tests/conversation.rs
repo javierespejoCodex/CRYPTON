@@ -358,6 +358,8 @@ fn rejected_content_does_not_spend_a_key() {
 fn expiry_applies_to_keys_and_messages() {
     let (a, b, mut ca, mut cb) = pair();
     let day = 24 * 3600;
+    assert_eq!(ca.messages_left(NOW + 90 * day - 1), TARGET_KEYS);
+    assert_eq!(ca.messages_left(NOW + 90 * day), 0);
     let file = send(&mut ca, &a, &b, Content::text("x"), NOW + 60 * day).unwrap();
     // Caduca con la clave que usa, no 90 días después de escribirlo.
     assert_eq!(
@@ -566,4 +568,69 @@ proptest! {
             }
         }
     }
+}
+
+/// El sobre dice con qué clave se abre: así se sabe de qué conversación es,
+/// también si el mensaje ya se abrió.
+#[test]
+fn an_envelope_finds_its_conversation() {
+    let (a, b, mut ca, mut cb) = pair();
+    let (_, _, _, other) = pair();
+    let next = ca.prepare(Content::text("hola"), NOW).unwrap();
+    let key = next.key.id();
+    assert!(cb.knows_key(&key));
+    assert!(!other.knows_key(&key) && !ca.knows_key(&key));
+    let file = send(&mut ca, &a, &b, Content::text("hola"), NOW).unwrap();
+    accepted(receive(&mut cb, &b, &file, NOW).unwrap());
+    assert!(cb.knows_key(&key));
+}
+
+/// Volver a dar una tarjeta ya gastada no reabre una conversación cerrada.
+#[test]
+fn a_spent_card_does_not_reopen_a_conversation() {
+    let (a, b) = (Person::new("Ana"), Person::new("Blas"));
+    let (mut ca, mut cb) = (a.channel(&b), b.channel(&a));
+    let card = ca.issue_card(&a.keys, NOW).unwrap();
+    cb.import_card(&card, &a.public, NOW).unwrap();
+    for _ in 1..TARGET_KEYS {
+        send(&mut cb, &b, &a, Content::text("x"), NOW).unwrap();
+    }
+    send(&mut cb, &b, &a, Content::Close, NOW).unwrap();
+    assert_eq!(cb.import_card(&card, &a.public, NOW), Ok(0));
+    assert_eq!(cb.state(), State::Closed);
+}
+
+/// Al llegar al máximo se retiran las claves más antiguas que no consta que
+/// tenga el otro, y ninguna más de las necesarias.
+#[test]
+fn new_cards_retire_only_the_oldest_undelivered_keys() {
+    let (a, b) = (Person::new("Ana"), Person::new("Blas"));
+    let mut ca = a.channel(&b);
+    let state = |c: &Channel| -> serde_json::Value {
+        serde_json::from_slice(c.to_secret_bytes().unwrap().expose()).unwrap()
+    };
+    let seeds = |v: &serde_json::Value| -> Vec<String> {
+        let keys = v["own_keys"].as_array().unwrap();
+        keys.iter()
+            .map(|k| k["seed"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for n in 1..=MAX_LIVE_KEYS / TARGET_KEYS {
+        ca.issue_card(&a.keys, NOW).unwrap();
+        assert_eq!(seeds(&state(&ca)).len(), n * TARGET_KEYS);
+    }
+    let mut v = state(&ca);
+    for i in 0..3 {
+        v["own_keys"][i]["delivered"] = true.into();
+    }
+    let before = seeds(&v);
+    let mut ca = Channel::from_secret_bytes(v.to_string().as_bytes()).unwrap();
+    ca.issue_card(&a.keys, NOW).unwrap();
+    let after = seeds(&state(&ca));
+    assert_eq!(after.len(), MAX_LIVE_KEYS);
+    assert_eq!(after[..3], before[..3]);
+    assert_eq!(
+        after[3..MAX_LIVE_KEYS - TARGET_KEYS],
+        before[3 + TARGET_KEYS..]
+    );
 }

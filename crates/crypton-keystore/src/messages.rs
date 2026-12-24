@@ -468,4 +468,97 @@ mod tests {
         std::fs::write(path(&b), b"CRPL").unwrap();
         assert_eq!(s.load_all().unwrap().1, 2);
     }
+
+    #[test]
+    fn damaged_files_are_reported_never_a_crash() {
+        let dir = tempdir().unwrap();
+        let s = store(dir.path());
+        assert_eq!(format!("{s:?}"), "MessageStore([REDACTED])");
+        let good = MessageStore::seal(&s.key, "f", b"x").unwrap();
+        assert_eq!(
+            MessageStore::unseal(&s.key, "f", &good).unwrap().expose(),
+            b"x"
+        );
+        for len in 0..good.len() {
+            let r = MessageStore::unseal(&s.key, "f", &good[..len]);
+            assert!(matches!(r, Err(Error::Corrupt(_))), "{len}");
+        }
+        // La marca del formato no va sellada: se comprueba aparte.
+        for i in 0..MAGIC.len() {
+            let mut b = good.clone();
+            b[i] ^= 1;
+            assert!(MessageStore::unseal(&s.key, "f", &b).is_err(), "{i}");
+        }
+        // Que no se pueda leer la carpeta no es que no haya conversaciones.
+        std::fs::write(&s.dir, b"no es una carpeta").unwrap();
+        assert!(matches!(s.load_all(), Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn piece_names_are_checked() {
+        let dir = tempdir().unwrap();
+        let s = store(dir.path());
+        let n = s.name_for(b"x");
+        let long = "a".repeat(65);
+        for bad in ["", "A", "a/b", "..", "a-b", "ñ", long.as_str()] {
+            let r = s.commit(&n, None, b"e", &[piece(bad, b"1")], &keep(&[bad]));
+            assert!(matches!(r, Err(Error::Crypto(_))), "{bad:?}");
+        }
+        // Nueva, pero no nombrada entre las que quedan; y al revés.
+        let r = s.commit(&n, None, b"e", &[piece("a", b"1")], &keep(&["b"]));
+        assert!(matches!(r, Err(Error::Crypto(_))));
+        let r = s.commit(&n, None, b"e", &[], &keep(&["b"]));
+        assert!(matches!(r, Err(Error::Crypto(_))));
+        assert!(s.load(&n).unwrap().is_none());
+        let longest = "9".repeat(64);
+        let r = s
+            .commit(&n, None, b"e", &[piece(&longest, b"1")], &keep(&[&longest]))
+            .unwrap();
+        assert_eq!(s.piece(&n, &longest, &r).unwrap().expose(), b"1");
+    }
+
+    /// Si el búfer creciera, quedaría en memoria una copia de las claves que
+    /// nadie borra.
+    #[test]
+    fn the_state_is_encoded_without_reallocating() {
+        let keys = ["a", "bcd", "efghi"]
+            .map(|id| (id.to_owned(), Secret::new([7; 32])))
+            .into();
+        let out = encode_state(&keys, b"estado");
+        assert_eq!(out.expose().len(), 4 + 3 + 9 + 3 * 32 + 6);
+        assert_eq!(out.expose().capacity(), out.expose().len());
+        let (back, state) = decode_state(out.expose()).unwrap();
+        assert_eq!((back.len(), state), (3, &b"estado"[..]));
+    }
+
+    #[test]
+    fn removing_a_file_retries_only_for_a_moment() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("x");
+        remove(&path).unwrap();
+        // Una carpeta no se puede borrar así: se acaba devolviendo el error.
+        std::fs::create_dir(&path).unwrap();
+        assert!(matches!(remove(&path), Err(Error::Io(_))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removing_a_file_waits_for_the_antivirus() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("x");
+        std::fs::write(&path, b"x").unwrap();
+        let busy = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(busy);
+        });
+        remove(&path).unwrap();
+        other.join().unwrap();
+        assert!(!path.exists());
+    }
 }

@@ -720,4 +720,54 @@ mod tests {
         h.block_size = 1023;
         assert!(read(&h.to_bytes()).is_err());
     }
+
+    /// Los máximos del formato son parte de la especificación: una cabecera que
+    /// los alcanza se lee, y una que los pasa por un byte, no.
+    #[test]
+    fn the_largest_header_is_accepted() {
+        assert_eq!((MAX_HEADER_LEN_V0, MAX_HEADER_LEN), (6292, 135_494));
+        let mut h = sample();
+        h.recipients = vec![
+            RecipientEntry::Unknown {
+                kind: 9,
+                data: vec![0; MAX_ENTRY_DATA],
+            };
+            MAX_RECIPIENTS
+        ];
+        h.extensions.push(Extension {
+            kind: 1,
+            value: vec![0; MAX_EXTENSIONS_LEN - TLV_LEN],
+        });
+        let bytes = h.to_bytes();
+        assert_eq!(bytes.len(), MAX_HEADER_LEN);
+        assert_eq!(read(&bytes).unwrap(), h);
+        assert!(!h.is_empty());
+        h.extensions[0].value.push(0);
+        assert!(read(&h.to_bytes()).is_err());
+    }
+
+    #[test]
+    fn the_number_of_recipients_is_checked_first() {
+        for n in [0u16, 65] {
+            let mut b = sample().to_bytes();
+            b[14..16].copy_from_slice(&n.to_be_bytes());
+            let e = read(&b).unwrap_err().to_string();
+            assert!(e.contains("número de destinatarios"), "{n}: {e}");
+        }
+    }
+
+    /// Un disco que falla no es un archivo mal formado.
+    #[test]
+    fn a_read_error_is_not_a_truncated_file() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disco"))
+            }
+        }
+        let r = Header::read_from(&mut Broken);
+        assert!(matches!(r, Err(Error::Io(_))), "{r:?}");
+        let r = read(&sample().to_bytes()[..40]);
+        assert!(matches!(r, Err(Error::Malformed(_))), "{r:?}");
+    }
 }

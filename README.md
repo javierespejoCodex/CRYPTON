@@ -48,8 +48,7 @@ Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAF
 | Segundo factor por archivo de clave guardado fuera del medio (alternativa A de D-03) | CU-07, SC-01 | RF-03, ST-01 |
 | Publicación firmada: clave de publicación, empaquetado y firma del manifiesto | — | RNF-16 |
 
-Pendiente para siguientes iteraciones: interfaz C ABI, campañas largas de *fuzzing* y medición de
-cobertura, token de autorización separado (alternativa B de D-03) y revisión externa ([guía para quien la haga](docs/revision/guia-revisor.md)).
+Pendiente para siguientes iteraciones: interfaz C ABI, token de autorización separado (alternativa B de D-03) y revisión externa ([guía para quien la haga](docs/revision/guia-revisor.md)).
 Etapas 5–8 según el plan maestro. Estado de objetivos y etapas frente a la memoria: [docs/etapas/estado-general.md](docs/etapas/estado-general.md); detalle de la etapa 2 y su puerta: [docs/etapas/etapa-2.md](docs/etapas/etapa-2.md).
 
 ## Compilar y probar
@@ -145,6 +144,8 @@ Las reglas de dependencia entre módulos se comprueban automáticamente
   paquetes rechazados y ausencia de rastros en el anfitrión (`apps/crypton-cli/tests/portable.rs`).
 * **Propiedades y fuzzing**: `proptest` sobre el formato y siete objetivos de `cargo-fuzz`
   ([fuzz/README.md](fuzz/README.md)).
+* **Calidad de las pruebas**: cobertura, errores introducidos a propósito y una hora de *fuzzing* por objetivo
+  ([informe](docs/measurements/2026-12-23-cobertura-y-fuzzing.md)).
 * **Mediciones**: `cargo run --release -p crypton-bench`
   ([informe](docs/measurements/2026-12-21-windows-x86_64.md)).
 * **Escritorio**: reglas de prevención de errores (destinatarios, bloqueo automático) y flujo

@@ -785,4 +785,243 @@ mod tests {
         assert!(s.has(1), "se da por recibido: no se aceptará");
         assert!(!s.has(399));
     }
+
+    fn fp(n: u8) -> Fingerprint {
+        Fingerprint::from_bytes([n; 32])
+    }
+
+    /// Dos canales que se conocen, sin contenedores: aquí se prueban las reglas.
+    fn channels() -> (Channel, Channel) {
+        let mut a = Channel::new(fp(1), fp(2)).unwrap();
+        let mut b = Channel::new(fp(2), fp(1)).unwrap();
+        let offered = a.new_keys(TARGET_KEYS, 0, 1000);
+        assert_eq!(b.add_peer_keys(offered, 0), TARGET_KEYS);
+        let offered = b.new_keys(TARGET_KEYS, 0, 1000);
+        assert_eq!(a.add_peer_keys(offered, 0), TARGET_KEYS);
+        (a, b)
+    }
+
+    fn write(c: &mut Channel, content: Content, now: u64) -> (KeyId, Secret<Vec<u8>>) {
+        let out = c.prepare(content, now).unwrap();
+        let (key, body) = (out.key.id(), out.body.clone());
+        c.record_sent(out, b"cifrado");
+        (key, body)
+    }
+
+    fn read(c: &mut Channel, sent: &(KeyId, Secret<Vec<u8>>), now: u64) -> Result<Received> {
+        let envelope = Envelope {
+            key: sent.0,
+            inner: b"cifrado",
+        };
+        let peer = c.peer();
+        c.accept(&envelope, Some(peer), sent.1.expose(), now)
+    }
+
+    /// Todo deja de valer en el segundo en que caduca, ni antes ni después.
+    #[test]
+    fn everything_is_deleted_the_second_it_expires() {
+        let (mut a, _) = channels();
+        let id = a.own_keys[0].key.id();
+        a.spent.insert(id, 1000);
+        a.opened.insert(
+            id,
+            Opened {
+                message: [0; 32],
+                expires: 1000,
+            },
+        );
+        a.pending.push(Pending {
+            id: [0; 32],
+            counter: 1,
+            created: 0,
+            expires: 1000,
+            batch: 0,
+        });
+        let count = |c: &Channel| {
+            [
+                c.own_keys.len(),
+                c.peer_keys.len(),
+                c.spent.len(),
+                c.opened.len(),
+                c.pending.len(),
+            ]
+        };
+        a.purge(999);
+        assert_eq!(count(&a), [TARGET_KEYS, TARGET_KEYS, 1, 1, 1]);
+        a.purge(1000);
+        assert_eq!(count(&a), [0; 5]);
+    }
+
+    #[test]
+    fn expired_keys_are_neither_kept_nor_used() {
+        let (mut a, mut b) = channels();
+        let key = |expires| ReceptionKey::generate(expires).offer();
+        assert_eq!(a.add_peer_keys(vec![key(50), key(51)], 50), 1);
+
+        let sent = write(&mut a, Content::text("hola"), 0);
+        assert_eq!(
+            read(&mut b.clone(), &sent, 1000).unwrap_err(),
+            ProtocolError::UnknownKey
+        );
+        read(&mut b, &sent, 999).unwrap();
+    }
+
+    #[test]
+    fn few_keys_are_offered_only_when_many_are_on_their_way() {
+        let (mut a, _) = channels();
+        for k in &mut a.own_keys[..4] {
+            k.delivered = true;
+        }
+        assert_eq!(a.keys_to_offer(), 4, "cuatro en camino: se completan");
+        a.new_keys(4, 1, 1000);
+        assert_eq!(a.keys_to_offer(), EXTRA_KEYS, "ocho en camino");
+    }
+
+    /// Solo se vuelve a confirmar el mismo mensaje, y solo si sigue abierta.
+    #[test]
+    fn only_the_same_message_is_acknowledged_again() {
+        let (mut a, mut b) = channels();
+        let sent = write(&mut a, Content::text("hola"), 0);
+        read(&mut b, &sent, 0).unwrap();
+        b.owed.clear();
+        let again = |c: &mut Channel, inner: &[u8]| {
+            let envelope = Envelope { key: sent.0, inner };
+            match c.lookup(&envelope, 0).unwrap() {
+                Lookup::AlreadyOpened { ack_again } => (ack_again, c.owed_acks()),
+                Lookup::Open(_) => panic!("la clave ya se borró"),
+            }
+        };
+        assert_eq!(again(&mut b, b"otro"), (false, 0));
+        assert_eq!(again(&mut b, b"cifrado"), (true, 1));
+        b.close();
+        assert_eq!(again(&mut b, b"cifrado"), (false, 0));
+    }
+
+    /// Usar una clave de una tarjeta no demuestra nada: pudo cogerla otro. Usar
+    /// una que viajó en un mensaje demuestra que llegó toda su entrega.
+    #[test]
+    fn using_an_offered_key_proves_its_delivery() {
+        let (mut a, mut b) = channels();
+        let first = write(&mut a, Content::text("uno"), 0);
+        let r = read(&mut b, &first, 0).unwrap();
+        assert!(!r.from_the_future, "escrito en este mismo segundo");
+        assert_eq!(b.state(), State::Started);
+        assert!(b.own_keys.iter().all(|k| !k.delivered));
+
+        // Blas contesta con claves nuevas, que caducan más tarde, y Ana usa una.
+        let reply = write(&mut b, Content::Ack, 0);
+        read(&mut a, &reply, 0).unwrap();
+        let offered = b.own_keys.iter().filter(|k| k.batch == 1).count();
+        assert!(offered > 1);
+        let second = write(&mut a, Content::text("dos"), 0);
+        read(&mut b, &second, 0).unwrap();
+        assert_eq!(b.state(), State::Established);
+        assert_eq!(
+            b.own_keys.iter().filter(|k| k.batch == 1).count(),
+            offered - 1
+        );
+        for k in &b.own_keys {
+            assert_eq!(k.delivered, k.batch == 1);
+        }
+    }
+
+    #[test]
+    fn missing_messages_are_counted() {
+        let (mut a, mut b) = channels();
+        let sent: Vec<_> = (1..=6)
+            .map(|n| write(&mut a, Content::text(format!("{n}")), 0))
+            .collect();
+        for (n, missing) in [(1, 0), (6, 4), (3, 3), (2, 2)] {
+            let r = read(&mut b, &sent[n - 1], 0).unwrap();
+            assert_eq!((r.counter, r.missing), (n as u64, missing));
+        }
+    }
+
+    /// Si la reserva se queda corta, al crecer deja en memoria una copia de las
+    /// claves que nadie borra.
+    #[test]
+    fn saving_reserves_enough_memory() {
+        const N: usize = 40;
+        let max = u64::MAX;
+        let measure = |c: &Channel| {
+            let bytes = c.to_secret_bytes().unwrap();
+            (bytes.expose().len(), bytes.expose().capacity())
+        };
+        let empty = Channel::new(fp(1), fp(2)).unwrap();
+        let (base_len, base) = measure(&empty);
+        assert_eq!(base, 8192 + 64 * 256);
+
+        // Los tramos más largos que se pueden escribir.
+        let mut c = empty.clone();
+        for id in 0..MAX_STREAMS {
+            c.streams.push(Stream {
+                id: [id as u8; 16],
+                highest: max,
+                gaps: vec![(max - 1, max - 1); MAX_GAPS],
+            });
+        }
+        let (len, capacity) = measure(&c);
+        assert!(len <= capacity && capacity == base);
+
+        type Fill = fn(&mut Channel, u8);
+        let kinds: [(&str, usize, Fill); 6] = [
+            ("propias", 512, |c, _| {
+                c.new_keys(1, u64::MAX, u64::MAX);
+            }),
+            ("del otro", 3072, |c, _| {
+                c.peer_keys.push(ReceptionKey::generate(u64::MAX).offer());
+            }),
+            ("gastadas", 512, |c, n| {
+                c.spent.insert(KeyId([n; 32]), u64::MAX);
+            }),
+            ("usadas", 512, |c, n| {
+                c.opened.insert(
+                    KeyId([n; 32]),
+                    Opened {
+                        message: [n; 32],
+                        expires: u64::MAX,
+                    },
+                );
+            }),
+            ("pendientes", 512, |c, n| {
+                c.pending.push(Pending {
+                    id: [n; 32],
+                    counter: u64::MAX,
+                    created: u64::MAX,
+                    expires: u64::MAX,
+                    batch: u64::MAX,
+                });
+            }),
+            ("acuses", 512, |c, n| c.owed.push([n; 32])),
+        ];
+        for (what, each, fill) in kinds {
+            let mut c = empty.clone();
+            for n in 0..N {
+                fill(&mut c, n as u8);
+            }
+            let (len, capacity) = measure(&c);
+            assert_eq!(capacity, base + N * each, "{what}");
+            assert!(len - base_len <= N * each, "{what}: {len}");
+        }
+    }
+
+    #[test]
+    fn saved_limits_are_exact() {
+        let load = |c: &Channel| Channel::from_secret_bytes(c.to_secret_bytes().unwrap().expose());
+        let mut full = Channel::new(fp(1), fp(2)).unwrap();
+        full.new_keys(MAX_LIVE_KEYS, 1, 1000);
+        full.peer_keys = full.own_keys.iter().map(|k| k.key.offer()).collect();
+        full.streams = vec![stream(); MAX_STREAMS];
+        load(&full).unwrap();
+
+        let mut c = full.clone();
+        c.new_keys(1, 1, 1000);
+        assert!(load(&c).is_err());
+        let mut c = full.clone();
+        c.peer_keys.push(full.peer_keys[0].clone());
+        assert!(load(&c).is_err());
+        let mut c = full.clone();
+        c.streams.push(stream());
+        assert!(load(&c).is_err());
+    }
 }

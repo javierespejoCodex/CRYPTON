@@ -23,7 +23,9 @@ analizadores de documentos reciben datos no confiables: son la superficie de ata
 | Propiedades (entradas generadas) | `proptest`, 256 casos por propiedad | `crypton-format/tests/properties.rs` | siempre |
 | Extremo a extremo y caja negra | `cargo test` | `crypton-core`, `crypton-cli`, `crypton-desktop` | siempre |
 | Arquitectura | `cargo metadata` | `crypton-testkit/tests/architecture.rs` | siempre |
-| Fuzzing guiado por cobertura | `cargo-fuzz` (libFuzzer + ASan) | `fuzz/` (4 objetivos) | CI: 2 min por objetivo en cada cambio; manual: sesiones largas antes de cada versión |
+| Fuzzing guiado por cobertura | `cargo-fuzz` (libFuzzer + ASan) | `fuzz/` (7 objetivos) | CI: 2 min por objetivo en cada cambio; manual: sesiones largas antes de cada versión |
+| Errores introducidos a propósito | `cargo-mutants` | módulos que manejan claves o leen datos ajenos | manual: antes de cada versión |
+| Cobertura | `cargo llvm-cov` | todo el *workspace* | manual: antes de cada versión |
 | Mediciones | `crypton-bench` | `tools/crypton-bench` | CI (artefacto informativo); informe en `docs/measurements` por plataforma |
 
 Propiedades que se comprueban:
@@ -39,7 +41,6 @@ Propiedades que se comprueban:
 * **Negativas:** el fuzzing necesita nightly y, en Windows, la DLL de AddressSanitizer de MSVC.
   Las sesiones en CI son cortas: hacen falta campañas largas periódicas.
 * **Trabajo derivado:**
-  * medición de cobertura (`cargo llvm-cov`);
   * fuzzing del almacén y de las copias, que requiere parámetros de Argon2id reducidos solo
     para pruebas;
   * informes de medición en Linux y ARM64.
@@ -55,4 +56,6 @@ Propiedades que se comprueban:
   | `identity_document` | 1,4 M |
   | `revocation_record` | 1,4 M |
 
+* Campaña larga (2026-12-23): 1 hora por cada uno de los 7 objetivos, **84,8 millones de ejecuciones**, sin fallos. Junto con la
+  cobertura y los errores introducidos a propósito: `docs/measurements/2026-12-23-cobertura-y-fuzzing.md`.
 * Informe de mediciones: `docs/measurements/2026-12-21-windows-x86_64.md`.

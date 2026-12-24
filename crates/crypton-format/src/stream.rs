@@ -762,4 +762,47 @@ mod tests {
         };
         assert!(unwrap_cek(&e, &key).unwrap().is_none());
     }
+
+    /// Con dos destinatarios, cada uno sale primero la mitad de las veces: el
+    /// orden no dice quién es el remitente.
+    #[test]
+    fn shuffling_two_entries_gives_both_orders() {
+        let kept = (0..200)
+            .filter(|_| {
+                let mut v = [1, 2];
+                shuffle(&mut v).unwrap();
+                v == [1, 2]
+            })
+            .count();
+        // Fuera de este margen, una vez de cada 10^13.
+        assert!((47..=153).contains(&kept), "{kept}");
+    }
+
+    #[test]
+    fn summaries_count_every_block() {
+        let sk = X25519Secret::generate();
+        let fp = Fingerprint::from_bytes([1; 32]);
+        let data = vec![7u8; 2 * MIN_BLOCK_SIZE as usize + 5];
+        let recipient = RecipientKey {
+            fingerprint: fp,
+            x25519_public: sk.public_key(),
+            xwing_public: None,
+        };
+        let opts = EncryptOptions {
+            block_size: MIN_BLOCK_SIZE,
+            ..Default::default()
+        };
+        let mut ct = vec![];
+        let e = encrypt(&data[..], &mut ct, &[recipient], &opts).unwrap();
+        assert_eq!((e.plaintext_len, e.blocks), (data.len() as u64, 3));
+        assert_eq!(e.container_len, ct.len() as u64);
+        assert_eq!(e.container_sha256, hash::sha256(&ct));
+        let key = DecryptionKey {
+            fingerprint: fp,
+            secret: &sk,
+            xwing: None,
+        };
+        let d = decrypt(&ct[..], &mut vec![], &[key]).unwrap();
+        assert_eq!((d.plaintext_len, d.blocks), (data.len() as u64, 3));
+    }
 }

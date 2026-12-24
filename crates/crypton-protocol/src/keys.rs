@@ -104,3 +104,23 @@ impl fmt::Debug for ReceptionKey {
         write!(f, "ReceptionKey({:?}, [REDACTED])", self.id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printing_a_key_shows_its_id_but_not_the_secret() {
+        let key = ReceptionKey::from_seed([0xab; 32], 77);
+        let id = format!("KeyId({})", hex::encode(&key.id().as_bytes()[..8]));
+        assert_eq!(format!("{:?}", key.id()), id);
+        assert_eq!(
+            format!("{:?}", key.offer()),
+            format!("OfferedKey({id}, caduca 77)")
+        );
+        assert_eq!(
+            format!("{key:?}"),
+            format!("ReceptionKey({id}, [REDACTED])")
+        );
+    }
+}

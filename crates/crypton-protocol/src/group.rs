@@ -153,3 +153,41 @@ pub fn check_group_name(name: &str) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members(n: usize) -> Vec<Fingerprint> {
+        (0..n)
+            .map(|i| Fingerprint::from_bytes([i as u8; 32]))
+            .collect()
+    }
+
+    fn parse(group: &GroupHeader) -> Result<GroupHeader> {
+        let mut b = vec![];
+        group.encode(&mut b);
+        GroupHeader::parse(&mut Reader::new(&b))
+    }
+
+    #[test]
+    fn the_largest_group_is_accepted() {
+        let name = "n".repeat(MAX_GROUP_NAME_LEN);
+        let mut group = GroupHeader::new([7; 16], &name, members(MAX_GROUP_MEMBERS)).unwrap();
+        assert_eq!(parse(&group).unwrap(), group);
+        assert_eq!(group.id(), &[7; 16]);
+
+        // Con más se rechaza antes de leer la lista.
+        group.members = members(MAX_GROUP_MEMBERS + 1);
+        assert_eq!(
+            parse(&group).unwrap_err(),
+            ProtocolError::Malformed("demasiados miembros")
+        );
+        assert!(check_group_name(&"n".repeat(MAX_GROUP_NAME_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn every_new_group_has_its_own_id() {
+        assert_ne!(new_group_id().unwrap(), new_group_id().unwrap());
+    }
+}

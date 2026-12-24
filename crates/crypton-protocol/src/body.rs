@@ -464,4 +464,120 @@ mod tests {
         }
         assert!(check_name(&"a".repeat(256)).is_err());
     }
+
+    #[test]
+    fn limits_are_exact() {
+        assert_eq!(MAX_BODY_LEN, 33_554_432);
+        for ok in ["COM12", "COMA", "LPT0", "LPT"] {
+            assert!(check_name(ok).is_ok(), "{ok}");
+        }
+        assert!(check_name(&"a".repeat(255)).is_ok());
+    }
+
+    #[test]
+    fn printing_an_attachment_shows_only_its_size() {
+        let a = Attachment::new("secreto.txt", b"contenido".to_vec()).unwrap();
+        assert_eq!(format!("{a:?}"), "Attachment(9 B)");
+    }
+
+    fn body(content: Content) -> Body {
+        Body {
+            stream: [1; 16],
+            counter: 1,
+            from: Fingerprint::from_bytes([2; 32]),
+            to: Fingerprint::from_bytes([3; 32]),
+            key: KeyId([4; 32]),
+            created: 1000,
+            expires: 2000,
+            acks: vec![],
+            new_keys: vec![],
+            content,
+        }
+    }
+
+    fn with_files(text: &str, files: Vec<Attachment>) -> Body {
+        body(Content::Text {
+            text: Secret::new(text.to_owned()),
+            attachments: files,
+            group: None,
+        })
+    }
+
+    fn file(len: usize) -> Attachment {
+        Attachment::new("x", vec![7; len]).unwrap()
+    }
+
+    /// Valores calculados a mano: si el relleno fuera más fino, el tamaño del
+    /// archivo diría más del mensaje.
+    #[test]
+    fn padding_has_the_documented_steps() {
+        for (len, padded) in [
+            (16_385, 17_408),
+            (17_409, 18_432),
+            (100_000, 100_352),
+            (1_000_000, 1_015_808),
+            (MAX_BODY_LEN - 1, MAX_BODY_LEN),
+        ] {
+            assert_eq!(padded_len(len), padded, "{len}");
+        }
+    }
+
+    /// Lo que está justo en el límite se escribe y se vuelve a leer; una unidad
+    /// más, no.
+    #[test]
+    fn full_messages_are_written_and_read() {
+        let mut acks = with_files("a", vec![]);
+        acks.acks = vec![[5; 32]; MAX_ACKS];
+        let text = with_files(&"a".repeat(MAX_TEXT_LEN), vec![]);
+        let files = with_files("", (0..MAX_ATTACHMENTS).map(|_| file(1)).collect());
+        let largest = with_files("", vec![file(MAX_BODY_LEN - 1000)]);
+        for b in [&acks, &text, &files, &largest] {
+            let raw = b.encode().unwrap();
+            let back = Body::parse(raw.expose()).unwrap();
+            assert!(back.encode().unwrap().expose() == raw.expose());
+        }
+        assert_eq!(largest.encode().unwrap().expose().len(), MAX_BODY_LEN);
+
+        acks.acks.push([5; 32]);
+        assert!(acks.encode().is_err());
+        for b in [
+            with_files(&"a".repeat(MAX_TEXT_LEN + 1), vec![]),
+            with_files("", (0..=MAX_ATTACHMENTS).map(|_| file(1)).collect()),
+            with_files("", vec![file(MAX_BODY_LEN)]),
+        ] {
+            assert!(matches!(b.encode(), Err(ProtocolError::Content(_))));
+        }
+    }
+
+    #[test]
+    fn notices_are_written_and_read() {
+        let raw = body(Content::Notice(file(5))).encode().unwrap();
+        match Body::parse(raw.expose()).unwrap().content {
+            Content::Notice(a) => assert_eq!((a.name(), a.data.expose().len()), ("x", 5)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn validity_has_exact_limits() {
+        const MAX: u64 = crate::MAX_VALIDITY_SECS;
+        check_validity(1000, 1000 + MAX, 1000).unwrap();
+        assert!(check_validity(1000, 1001 + MAX, 1000).is_err());
+        assert!(check_validity(1000, 999, 0).is_err());
+        assert_eq!(
+            check_validity(1000, 2000, 2000),
+            Err(ProtocolError::Expired)
+        );
+        check_validity(1000, 2000, 1999).unwrap();
+
+        // El cuerpo, y también las claves nuevas que lleva.
+        let public = crypton_crypto::xwing::XWingSecret::generate().public_key();
+        let mut b = body(Content::Ack);
+        b.check_validity(1500).unwrap();
+        assert_eq!(b.check_validity(2000), Err(ProtocolError::Expired));
+        for (expires, ok) in [(1000 + MAX, true), (1001 + MAX, false)] {
+            b.new_keys = vec![OfferedKey::new(&public, expires).unwrap()];
+            assert_eq!(b.check_validity(1500).is_ok(), ok, "{expires}");
+        }
+    }
 }
