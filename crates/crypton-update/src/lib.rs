@@ -232,10 +232,13 @@ impl ReleaseKey {
     }
 
     pub fn to_text(&self) -> Secret<String> {
-        Secret::new(format!(
-            "{RELEASE_KEY_FORMAT}\n{}\n",
-            hex::encode(self.0.to_bytes().expose())
-        ))
+        let hex = Secret::new(hex::encode(self.0.to_bytes().expose()));
+        // Con sitio para todo: al crecer dejaría copias sin borrar.
+        let mut out = Secret::new(String::with_capacity(RELEASE_KEY_FORMAT.len() + 66));
+        for part in [RELEASE_KEY_FORMAT, "\n", hex.expose(), "\n"] {
+            out.expose_mut().push_str(part);
+        }
+        out
     }
 
     pub fn from_text(text: &str) -> Result<Self> {

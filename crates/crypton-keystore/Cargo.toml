@@ -9,6 +9,7 @@ publish.workspace = true
 license-file.workspace = true
 
 [dependencies]
+crypton-hardening.workspace = true
 crypton-types.workspace = true
 crypton-crypto.workspace = true
 crypton-storage.workspace = true

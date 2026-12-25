@@ -26,7 +26,13 @@ pub const TEMP_SUFFIX: &str = ".tmp";
 /// Crea un directorio (y sus padres) restringido a su propietario
 /// (`crypton_platform::restrict_dir_to_owner`).
 pub fn ensure_private_dir(path: &Path) -> Result<()> {
+    let existed = path.is_dir();
     fs::create_dir_all(path)?;
+    // En Windows, los permisos de una carpeta que ya existía son cosa de quien la
+    // hizo: puede tener más cosas dentro.
+    if cfg!(windows) && existed {
+        return Ok(());
+    }
     crypton_platform::restrict_dir_to_owner(path)
 }
 

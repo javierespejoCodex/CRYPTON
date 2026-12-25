@@ -16,6 +16,11 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    // Pila sombra del procesador (Intel CET, AMD): impide desviar el programa
+    // cambiando a dónde vuelve una función. ARM64 usa otro mecanismo.
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        println!("cargo:rustc-link-arg-bins=/CETCOMPAT");
+    }
     // Con manifiesto propio, Windows no lee uno de fuera (`programa.exe.manifest`)
     // ni la carpeta `programa.exe.local`, que permiten cambiar las bibliotecas.
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");

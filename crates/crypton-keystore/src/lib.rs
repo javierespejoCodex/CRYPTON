@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crypton_crypto::{aead, hash, kdf, rng};
+use crypton_hardening::LockedBytes;
 use crypton_identity::{
     validate_new_name, IdentityChange, IdentityDocument, IdentityKeys, KeyToken, PrivateIdentity,
     PublicIdentity, RevocationList, RevocationListEntry, RevocationReason, RevocationRecord,
@@ -75,11 +76,17 @@ const FACTOR_KEY_FILE: &str = "keyfile";
 /// aleatorios en un archivo que se guarda **fuera** del medio portable.
 /// Sin él, la credencial sola no abre la cuenta; con el medio y el archivo,
 /// pero sin la credencial, tampoco.
-pub struct KeyFile(Secret<[u8; 32]>);
+///
+/// Dura toda la sesión: está en memoria que no se lleva al archivo de paginación.
+pub struct KeyFile(LockedBytes);
 
 impl KeyFile {
     pub fn generate() -> Result<Self> {
-        Ok(Self(Secret::new(rng::random_array::<32>()?)))
+        Ok(Self::from_bytes(Secret::new(rng::random_array::<32>()?)))
+    }
+
+    fn from_bytes(bytes: Secret<[u8; 32]>) -> Self {
+        Self(LockedBytes::copy_of(bytes.expose()))
     }
 
     pub fn from_text(text: &str) -> Result<Self> {
@@ -92,17 +99,20 @@ impl KeyFile {
             .and_then(|h| hex::decode(h).ok())
             .ok_or_else(|| Error::Policy("archivo de clave dañado".into()))?;
         let r = <[u8; 32]>::try_from(v.as_slice())
-            .map(|a| Self(Secret::new(a)))
+            .map(|a| Self::from_bytes(Secret::new(a)))
             .map_err(|_| Error::Policy("archivo de clave dañado".into()));
         v.zeroize();
         r
     }
 
     pub fn to_text(&self) -> Secret<String> {
-        Secret::new(format!(
-            "{KEY_FILE_FORMAT}\n{}\n",
-            hex::encode(self.0.expose())
-        ))
+        let hex = Secret::new(hex::encode(self.0.as_slice()));
+        // Con sitio para todo: al crecer dejaría copias sin borrar.
+        let mut out = Secret::new(String::with_capacity(KEY_FILE_FORMAT.len() + 66));
+        for part in [KEY_FILE_FORMAT, "\n", hex.expose(), "\n"] {
+            out.expose_mut().push_str(part);
+        }
+        out
     }
 
     pub fn read(path: &Path) -> Result<Self> {
@@ -130,7 +140,7 @@ impl KeyFile {
 
 impl Clone for KeyFile {
     fn clone(&self) -> Self {
-        Self(Secret::new(*self.0.expose()))
+        Self(LockedBytes::copy_of(self.0.as_slice()))
     }
 }
 
@@ -153,7 +163,7 @@ fn account_key(
     let key = kdf::argon2id(credential.as_bytes(), salt, params)?;
     Ok(match factor {
         None => key,
-        Some(f) => kdf::hkdf_sha256(key.expose(), f.0.expose(), KEY_FILE_INFO),
+        Some(f) => kdf::hkdf_sha256(key.expose(), f.0.as_slice(), KEY_FILE_INFO),
     })
 }
 

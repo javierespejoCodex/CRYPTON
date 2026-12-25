@@ -27,6 +27,7 @@ print_stdout = "warn"
 crypton-types = { path = "crates/crypton-types" }
 crypton-crypto = { path = "crates/crypton-crypto" }
 crypton-format = { path = "crates/crypton-format" }
+crypton-hardening = { path = "crates/crypton-hardening" }
 crypton-platform = { path = "crates/crypton-platform" }
 crypton-storage = { path = "crates/crypton-storage" }
 crypton-identity = { path = "crates/crypton-identity" }

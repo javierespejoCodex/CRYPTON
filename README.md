@@ -18,6 +18,9 @@ documentación se ha generado con IA bajo la dirección y la revisión del autor
 homologado ni certificado, ni tiene uso militar u oficial.
 Referencia: *CRYPTON — Memoria técnica y plan maestro de desarrollo* (BITCRAFT-CRYPTON-MT-001 v2.0).
 
+**¿Vienes a buscarle fallos?** Gracias: empieza por la [guía para quien lo revise](docs/revision/guia-revisor.md), que dice qué mirar primero y lo que ya
+se sabe que falla. Si encuentras algo aprovechable, avisa [en privado](SECURITY.md#avisar-de-un-fallo).
+
 ## Descargar
 
 Los programas para **Windows** y **Linux** (Intel/AMD de 64 bits) están en
@@ -107,6 +110,7 @@ crates/
   crypton-types      tipos, errores, secretos, perfiles (sin E/S)
   crypton-crypto     adaptadores de primitivas (única puerta a las bibliotecas criptográficas)
   crypton-format     contenedor CRP 1.0 (lee 0.1 y 0.2): cabecera, cifrado por bloques en streaming
+  crypton-hardening  protección del proceso y la memoria (único `unsafe`)
   crypton-platform   rutas por perfil, reloj, detección de plataforma
   crypton-storage    escritura atómica, temporales, JSON, registro de eventos
   crypton-identity   identidades, documentos firmados, huellas, revocación y listas de revocación

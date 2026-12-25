@@ -70,6 +70,15 @@ def check_pe(d):
     def directory(i):
         return struct.unpack_from("<II", d, opt + 112 + 8 * i)
 
+    # Entrada 20 del directorio de depuración, primer indicador (solo x86-64).
+    debug, size = directory(6)
+    entries = [struct.unpack_from("<12xIII", d, at(debug) + 28 * i) for i in range(size // 28)]
+    shadow = any(
+        kind == 20 and struct.unpack_from("<I", d, at(rva))[0] & 1 for kind, _, rva in entries
+    )
+    if struct.unpack_from("<H", d, pe + 4)[0] == 0x8664 and not shadow:
+        yield "falta la pila sombra del procesador (/CETCOMPAT)"
+
     config = directory(10)[0]
     load = struct.unpack_from("<H", d, at(config) + 78)[0] if config else 0
     if load != SYSTEM32_ONLY:

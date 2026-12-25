@@ -32,7 +32,8 @@ use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, BackupStatus, Credential, DecryptReport, DiagnosticReport,
     EncryptReport, Fingerprint, IdentitySummary, InspectReport, KeystoreHealth, PlatformInfo,
-    Profile, RevocationReason, RevocationStatus, Role, Session, SessionState, VerifyReport,
+    Profile, RevocationReason, RevocationStatus, Role, Session, SessionCredential, SessionState,
+    VerifyReport,
 };
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -284,7 +285,7 @@ pub struct CryptonApp {
     has_keystore: bool,
     profile: Option<Profile>,
     init_profile: Profile,
-    session: Session<Credential>,
+    session: Session<SessionCredential>,
     /// La última sesión terminó por un fallo de autorización (estado seguro).
     safe_error: bool,
     /// Motivo del último intento de inicio de sesión fallido.
@@ -685,7 +686,8 @@ impl CryptonApp {
     /// Credencial de la sesión activa, registrando actividad. `None` si la
     /// sesión ha expirado (la interfaz pasa a la pantalla de desbloqueo).
     fn session_credential(&mut self) -> Option<Credential> {
-        self.session.use_material(now_unix()).ok().cloned()
+        let c = self.session.use_material(now_unix()).ok()?;
+        Some(c.copy())
     }
 
     fn submit(&mut self, ctx: &egui::Context, job: Job) {
@@ -746,7 +748,8 @@ impl CryptonApp {
 
     /// Tras autenticarse, la sección inicial es Inicio.
     fn start_session(&mut self, credential: Credential, me: AccountSummary, now: u64) {
-        self.session.on_authenticated(credential, now);
+        self.session
+            .on_authenticated(SessionCredential::new(&credential), now);
         self.safe_error = false;
         self.login_error = None;
         self.me = Some(me);
@@ -791,7 +794,8 @@ impl CryptonApp {
             }
             Ok(Outcome::CredentialChanged(c)) => {
                 // La sesión sigue activa, ahora con la credencial nueva.
-                self.session.on_authenticated(c, now);
+                self.session
+                    .on_authenticated(SessionCredential::new(&c), now);
                 self.keys.clear();
                 self.push(
                     Level::Ok,

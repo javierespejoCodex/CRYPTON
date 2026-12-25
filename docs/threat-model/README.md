@@ -104,11 +104,14 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 * **Reloj del equipo.** La antigüedad se calcula con el reloj local: un reloj atrasado hace
   parecer reciente una lista vieja. Se rechazan listas fechadas más de un día en el futuro.
 * **Interfaz gráfica.** Mientras la sesión de escritorio está activa, la credencial se guarda en
-  memoria (en un `Secret`, borrado al bloquear). Además, el texto tecleado pasa por los búferes
+  memoria (en páginas bloqueadas, borradas al bloquear la sesión). Además, el texto tecleado pasa por los búferes
   de egui y del sistema de ventanas, que no se pueden borrar desde CRYPTON.
+* **Portapapeles.** En Windows, lo que copias desde CRYPTON no entra en el historial (Win+V) ni se sube a la nube, pero cualquier
+  programa abierto puede leerlo hasta que copies otra cosa. En Linux depende del escritorio: algunos guardan historial.
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
-  el volcado a disco por el sistema (swap, hibernación). En Linux el proceso no deja volcados al
-  fallar ni admite que otro programa del usuario se enganche a él; en Windows depende del equipo.
+  el volcado a disco de toda ella: solo la credencial de la sesión y el archivo de clave están fuera de la paginación. La hibernación la copia
+  entera; contra eso, cifra el disco (BitLocker, LUKS). Al fallar, el proceso no deja volcados, y otro programa del mismo usuario
+  no puede abrirlo para leerla ([ADR-0026](../adr/0026-modulo-con-unsafe-para-proteger-el-proceso.md)). Un administrador sí puede.
 * **Archivos que abres después.** CRYPTON no examina lo que descifra: quien te lo envía puede incluir un programa dañino. En Windows
   conserva la marca de internet para que el sistema avise, pero en exFAT esa marca no existe.
 * **Capturas de pantalla.** En Windows, la sección *Mensajes* queda fuera de capturas y grabaciones normales; una cámara o un
@@ -125,7 +128,7 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 |---|---|---|
 | Archivos de datos y configuración | Desde un medio, todo va a `keystore/` del medio. Una prueba comprueba que no se escribe nada en `APPDATA`, `LOCALAPPDATA`, `HOME`, `XDG_*` ni en el temporal del sistema | Que otro software (antivirus, sincronización) no copie el medio |
 | Archivos temporales | Junto al destino, con permisos restrictivos; se borran al fallar | Recuperación forense en medios con *wear-leveling* |
-| Memoria y volcados | `Secret` con borrado al soltarse; credencial solo durante la sesión | Paginación, hibernación y volcados del sistema |
+| Memoria y volcados | `Secret` con borrado al soltarse; credencial solo durante la sesión y fuera de la paginación; sin volcados al fallar | Paginación del resto de la memoria, hibernación y volcados de todo el sistema |
 | Historial y cachés | El registro propio no guarda rutas ni contenido. Medido: ni contenido, ni nombres de archivo, ni credencial fuera del medio ([medición](../measurements/2026-12-22-rastros-windows.md)) | Que el sistema registre la ejecución: caché de sombreadores de Direct3D y MuiCache (ruta del medio, solo con la aplicación de escritorio), Prefetch, BAM y Amcache. `crypton host clean-traces` borra las dos primeras, no el resto |
 | Entrada y pantalla | Credencial oculta; aviso en la documentación | *Keyloggers* y capturas de pantalla |
 | Registro de dispositivos | — | El sistema registra la conexión del USB |

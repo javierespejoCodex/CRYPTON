@@ -12,12 +12,9 @@ license-file.workspace = true
 workspace = true
 
 [dependencies]
+crypton-hardening.workspace = true
 crypton-types.workspace = true
 fs4.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# Sin volcados de memoria, sin `unsafe` propio.
-rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Registro de Windows sin `unsafe` propio (limpieza de MuiCache, R13).
@@ -25,3 +22,6 @@ windows-registry = "0.6"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix.workspace = true

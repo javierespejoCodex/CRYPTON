@@ -995,6 +995,7 @@ dependencies = [
 name = "crypton-auth"
 version = "1.1.1"
 dependencies = [
+ "crypton-hardening",
  "crypton-keystore",
  "crypton-types",
  "tempfile",
@@ -1066,6 +1067,7 @@ dependencies = [
 name = "crypton-desktop"
 version = "1.1.1"
 dependencies = [
+ "arboard",
  "crypton-api",
  "crypton-update",
  "eframe",
@@ -1098,6 +1100,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypton-hardening"
+version = "1.1.1"
+dependencies = [
+ "rustix 1.1.6",
+ "tempfile",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "crypton-identity"
 version = "1.1.1"
 dependencies = [
@@ -1114,6 +1126,7 @@ name = "crypton-keystore"
 version = "1.1.1"
 dependencies = [
  "crypton-crypto",
+ "crypton-hardening",
  "crypton-identity",
  "crypton-storage",
  "crypton-testkit",
@@ -1129,6 +1142,7 @@ dependencies = [
 name = "crypton-platform"
 version = "1.1.1"
 dependencies = [
+ "crypton-hardening",
  "crypton-types",
  "fs4",
  "rustix 1.1.6",

@@ -1,6 +1,7 @@
 //! Autenticación, autorización por rol y sesión (CU-07, CU-08, RF-03, RF-07;
 //! ADR-0013).
 
+use crypton_hardening::LockedBytes;
 use crypton_keystore::{Access, AuthState, Keystore};
 use crypton_types::{Credential, Error, Result, Role};
 
@@ -211,6 +212,21 @@ pub enum SessionState {
     Active { since: u64, last_activity: u64 },
     /// Bloqueo temporal por intentos fallidos.
     Blocked { until: u64 },
+}
+
+/// Credencial que se conserva mientras dura una sesión, en memoria que el sistema
+/// no lleva al archivo de paginación. Cada operación usa una copia breve.
+#[derive(Debug)]
+pub struct SessionCredential(LockedBytes);
+
+impl SessionCredential {
+    pub fn new(credential: &Credential) -> Self {
+        Self(LockedBytes::copy_of(credential.as_bytes()))
+    }
+
+    pub fn copy(&self) -> Credential {
+        Credential::new(String::from_utf8_lossy(self.0.as_slice()).into_owned())
+    }
 }
 
 /// Sesión genérica sobre el material desbloqueado `T` (en la aplicación,
@@ -484,5 +500,14 @@ mod tests {
         assert!(matches!(s.state(), SessionState::Blocked { .. }));
         s.tick(510);
         assert_eq!(s.state(), SessionState::Locked);
+    }
+
+    #[test]
+    fn the_session_credential_survives_the_locked_memory() {
+        let c = SessionCredential::new(&Credential::new("contraseña ñ 🔑".into()));
+        assert_eq!(c.copy().expose(), "contraseña ñ 🔑");
+        assert!(!format!("{c:?}").contains("contraseña"));
+        #[cfg(windows)]
+        assert!(c.0.is_locked());
     }
 }

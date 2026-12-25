@@ -33,7 +33,8 @@ Por orden de importancia: lo primero protege todo lo demás.
 | 5 | Mensajes y grupos | [Especificación](../specs/mensajes-v0.1.md), [modelo formal](../formal/README.md), [ADR-0020](../adr/0020-mensajes-con-claves-de-un-solo-uso.md) a [0022](../adr/0022-grupos-sin-estado-comun.md) | `crypton-protocol/src/`, `crypton-core/src/messages.rs`, `messages/groups.rs`, `crypton-keystore/src/messages.rs` | `crypton-protocol/tests/`, `crypton-core/tests/messages.rs`, `groups.rs`, `forged_messages.rs` |
 | 6 | Medio y actualización firmada | [Especificación](../specs/portable-v1.md), [ADR-0014](../adr/0014-medio-portable.md) | `crypton-update/src/lib.rs` | `crypton-update/src/tests.rs`, `apps/crypton-cli/tests/portable.rs` |
 | 7 | Guardian | [ADR-0024](../adr/0024-guardian-propone-y-un-motor-decide.md) | `crypton-guardian/src/policy.rs`, `crypton-api/src/lib.rs` | `crypton-guardian/src/policy/tests.rs`, `crypton-api/tests/guardian.rs` |
-| 8 | Recinto (no se distribuye) | [ADR-0025](../adr/0025-recinto-para-programas-ajenos.md) | `crypton-sandbox/src/` | `crypton-sandbox/tests/cage.rs` |
+| 8 | Protección del proceso y la memoria (único `unsafe`) | [ADR-0026](../adr/0026-modulo-con-unsafe-para-proteger-el-proceso.md) | `crypton-hardening/src/` | En los mismos archivos |
+| 9 | Recinto (no se distribuye) | [ADR-0025](../adr/0025-recinto-para-programas-ajenos.md) | `crypton-sandbox/src/` | `crypton-sandbox/tests/cage.rs` |
 
 Las rutas del código parten de `crates/`. **Con poco tiempo, basta con los puntos 1 a 3.** Las pantallas (`apps/`) no contienen criptografía; de ellas
 interesa que no den una falsa seguridad.
@@ -63,7 +64,7 @@ Afirmaciones fáciles de comprobar:
 
 | Afirmación | Cómo |
 |---|---|
-| El código propio no usa `unsafe` | `unsafe_code = "forbid"` en `Cargo.toml` |
+| Solo un módulo propio usa `unsafe` | `crypton-hardening`; los demás heredan `unsafe_code = "forbid"`, y lo vigila `crypton-testkit/tests/architecture.rs` |
 | El programa no abre conexiones | Buscar `std::net` en `crates` y `apps`: solo aparece en `crypton-sandbox`, que el programa no incluye. La biblioteca gráfica trae un módulo para abrir enlaces en el navegador; no se usa |
 | Guardian no puede llegar a las claves | `cargo tree -p crypton-guardian -e normal` y `crypton-testkit/tests/architecture.rs`. Sí enlaza con `crypton-crypto`, para comprobar firmas |
 | Solo un módulo usa las bibliotecas criptográficas | La misma prueba de arquitectura |
@@ -101,8 +102,11 @@ Afirmaciones fáciles de comprobar:
 **Recinto**
 17. ¿Qué podría hacer un programa hostil dentro de él? ¿Es aceptable depender de `win-custody`, que es muy reciente?
 
+**Proceso y memoria**
+18. ¿Es correcto cada bloque `unsafe` de `crypton-hardening`? ¿Falta alguna protección de Windows o Linux que compense?
+
 **General**
-18. ¿Hay algún supuesto de seguridad que no esté escrito?
+19. ¿Hay algún supuesto de seguridad que no esté escrito?
 
 ## 5. Lo que ya sabemos que está mal o falta
 
@@ -110,6 +114,8 @@ No hace falta redescubrirlo, aunque sí opinar sobre su gravedad.
 
 * CRP 1.0, la suite post-cuántica y las identidades son **candidatos** hasta esta revisión.
 * `argon2`, `hkdf`, `hmac`, `sha2`, `x-wing` y `ml-kem` no tienen auditoría publicada. Las de las demás son de 2019 y 2020.
+* El contador de intentos fallidos es solo una molestia: quien pueda escribir en la carpeta de datos lo borra, y quien la copie no lo tiene.
+* `keystore.json` y `contacts.json` dejan ver nombres de cuentas, identidades y contactos a quien pueda leer la carpeta. El contenedor deja ver su tamaño.
 * Los parámetros de Argon2id no se han medido en un equipo modesto.
 * En Linux, el recinto solo se ha probado en el CI (ST-36 y ST-37), no con un programa real.
 * Ni los mensajes ni el medio se han usado entre personas y equipos reales. Tampoco se ha probado con una memoria USB real.

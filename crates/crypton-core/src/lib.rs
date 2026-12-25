@@ -24,7 +24,7 @@ use crypton_keystore::{Access, Keystore, ReceivedIdentity, Unlocked};
 use crypton_storage::{AtomicOutput, BulkWriter, EventLog, Outcome};
 use serde::{Deserialize, Serialize};
 
-pub use crypton_auth::{Session, SessionState};
+pub use crypton_auth::{Session, SessionCredential, SessionState};
 pub use crypton_format::ContainerInfo;
 pub use crypton_identity::{RevocationReason, TrustState};
 pub use crypton_keystore::{

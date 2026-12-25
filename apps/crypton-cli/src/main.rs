@@ -367,6 +367,7 @@ fn main() -> ExitCode {
         eprintln!("error: {e}");
         return ExitCode::from(exit_code(&e));
     }
+    host::shield_memory();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

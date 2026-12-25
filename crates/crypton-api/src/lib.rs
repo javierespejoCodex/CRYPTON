@@ -16,8 +16,9 @@ pub use crypton_core::{
     KeystoreHealth, MessageDraft, MessageReceived, MessageReport, MessageView, NoticeApplied,
     PendingMessage, PlatformInfo, Profile, Progress, Result, RevocationFreshness,
     RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role, RotationReport,
-    Secret, Session, SessionState, SignatureStatus, StorageHealth, StoredMessage, Strength,
-    TrustState, VerifyReport, DAY_SECS, DEFAULT_ADMIN_ACCOUNT, MIN_CREDENTIAL_LEN,
+    Secret, Session, SessionCredential, SessionState, SignatureStatus, StorageHealth,
+    StoredMessage, Strength, TrustState, VerifyReport, DAY_SECS, DEFAULT_ADMIN_ACCOUNT,
+    MIN_CREDENTIAL_LEN,
 };
 
 /// Guardian (ADR-0024): diagnóstico por reglas, sin acceso a claves.
@@ -109,7 +110,7 @@ pub mod host {
         clean_gpu_cache, clean_mui_cache, gpu_cache_dir, mentions_crypton, GpuCacheClean,
         MuiCacheClean,
     };
-    pub use crypton_platform::{check_program_folder, harden_process};
+    pub use crypton_platform::{check_program_folder, harden_process, shield_memory};
 }
 
 /// Medio portable (etapa 2): integridad del software, instalación,

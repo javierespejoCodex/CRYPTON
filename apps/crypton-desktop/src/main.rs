@@ -10,6 +10,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(any(windows, test))]
+mod clipboard;
 mod groups;
 mod i18n;
 mod instance;
@@ -153,6 +155,7 @@ fn main() -> std::process::ExitCode {
     if let Err(e) = crypton_api::host::check_program_folder() {
         return refuse_foreign_libraries(&e.to_string());
     }
+    crypton_api::host::shield_memory();
     let Args {
         home,
         profile,
@@ -197,6 +200,9 @@ fn main() -> std::process::ExitCode {
             "CRYPTON",
             options,
             Box::new(move |_cc| {
+                #[cfg(windows)]
+                _cc.egui_ctx
+                    .add_plugin(clipboard::PrivateClipboard(clipboard::copy_private));
                 let mut app = app::CryptonApp::new(home, profile, startup);
                 app.open_after_unlock(open);
                 app.keep_window(window);

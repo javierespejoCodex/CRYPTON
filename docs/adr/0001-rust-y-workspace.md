@@ -22,3 +22,5 @@ también en desarrollo para que Argon2id no ralentice las pruebas.
 
 ## Verificación
 CI ejecuta `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` en cada cambio.
+
+> **2026-12-25:** `unsafe` se permite solo en `crypton-hardening` ([ADR-0026](0026-modulo-con-unsafe-para-proteger-el-proceso.md)).

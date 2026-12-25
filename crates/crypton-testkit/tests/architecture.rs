@@ -10,9 +10,14 @@ use std::process::Command;
 fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
     BTreeMap::from([
         ("crypton-types", &[][..]),
+        // Llamadas al sistema con `unsafe` (ADR-0026): no conoce nada del producto.
+        ("crypton-hardening", &[][..]),
         ("crypton-crypto", &["crypton-types"][..]),
         ("crypton-format", &["crypton-types", "crypton-crypto"][..]),
-        ("crypton-platform", &["crypton-types"][..]),
+        (
+            "crypton-platform",
+            &["crypton-types", "crypton-hardening"][..],
+        ),
         (
             "crypton-storage",
             &["crypton-types", "crypton-platform"][..],
@@ -22,6 +27,7 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
             "crypton-keystore",
             &[
                 "crypton-types",
+                "crypton-hardening",
                 "crypton-crypto",
                 "crypton-storage",
                 "crypton-identity",
@@ -29,7 +35,12 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
         ),
         (
             "crypton-auth",
-            &["crypton-types", "crypton-crypto", "crypton-keystore"][..],
+            &[
+                "crypton-types",
+                "crypton-hardening",
+                "crypton-crypto",
+                "crypton-keystore",
+            ][..],
         ),
         (
             "crypton-core",
@@ -239,4 +250,32 @@ fn only_one_module_uses_crypto_libraries() {
         }
     }
     assert!(found >= 8, "la prueba ya no encuentra las bibliotecas");
+}
+
+/// `unsafe` solo en `crypton-hardening` (ADR-0026): los demás heredan la regla
+/// que lo prohíbe, y nada la relaja.
+#[test]
+fn only_one_module_may_use_unsafe() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(workspace.contains("unsafe_code = \"forbid\""));
+    let mut found = 0;
+    for group in ["crates", "apps", "tools"] {
+        for dir in std::fs::read_dir(root.join(group)).unwrap() {
+            let dir = dir.unwrap();
+            let Ok(manifest) = std::fs::read_to_string(dir.path().join("Cargo.toml")) else {
+                continue;
+            };
+            let manifest = manifest.replace('\r', "");
+            let inherits = manifest.contains("[lints]\nworkspace = true");
+            assert_eq!(
+                inherits,
+                dir.file_name() != "crypton-hardening",
+                "{:?}",
+                dir.file_name()
+            );
+            found += 1;
+        }
+    }
+    assert!(found >= 18, "la prueba ya no encuentra los módulos");
 }

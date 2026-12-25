@@ -34,12 +34,13 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-types | — |
 | crypton-crypto | types |
 | crypton-format | types, crypto |
-| crypton-platform | types |
+| crypton-hardening | — llamadas al sistema con `unsafe`; el único módulo que lo usa (ADR-0026) |
+| crypton-platform | types, hardening |
 | crypton-storage | types, platform |
 | crypton-identity | types, crypto |
 | crypton-protocol | types, crypto, identity — no conoce CRP, el disco ni la red (ADR-0020) |
-| crypton-keystore | types, crypto, storage, identity |
-| crypton-auth | types, crypto, keystore |
+| crypton-keystore | types, hardening, crypto, storage, identity |
+| crypton-auth | types, hardening, crypto, keystore |
 | crypton-core | types, format, keystore, auth, identity, storage, protocol, **platform** (ver ADR-0002) |
 | crypton-api | core, guardian, platform, update (expone `portable::*` y `guardian::*`, ADR-0014 y ADR-0024) |
 | crypton-update | types, crypto, platform |

@@ -22,6 +22,11 @@ Primera versión preparada para que la use cualquiera, en Windows y en Linux. Ci
   - **Marca de internet**: al descifrar un contenedor descargado, o guardar un adjunto, el archivo sigue marcado y Windows avisa al abrirlo.
   - Se rechazan contactos nuevos con caracteres invisibles en el nombre, que los harían parecer otra persona.
   - La memoria de trabajo de Argon2id se borra; los archivos de clave se crean solo para su dueño (Linux); los desbordamientos detienen la operación.
+  - Windows ([ADR-0026](docs/adr/0026-modulo-con-unsafe-para-proteger-el-proceso.md)): al fallar no deja copia de la memoria, otros programas del
+    usuario no pueden leerla ni meter código, y se activa la pila sombra del procesador (Intel CET, AMD). El único código `unsafe` está en `crypton-hardening`.
+  - La credencial de la sesión y el archivo de clave no pasan al archivo de paginación.
+  - Lo que se copia no queda en el historial del portapapeles de Windows ni sube a la nube.
+  - Una carpeta de datos nueva fuera de las del usuario se cierra a los demás usuarios de Windows, y Guardian avisa si una está abierta.
   - Controles automáticos: `scripts/comprobar-binarios.py` y `scripts/comprobar-repositorio.py`.
 - [SECURITY.md](SECURITY.md): cómo avisar de un fallo y comprobar una descarga. [Plan](docs/revision/clave-de-publicacion.md) por si se
   pierde o se roba la clave de publicación.

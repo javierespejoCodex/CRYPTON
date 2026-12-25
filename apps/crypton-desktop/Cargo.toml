@@ -22,6 +22,8 @@ qrcodegen = "1.8"
 # Mensaje de error nativo si la ventana no se puede abrir (sin GPU).
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
+# La misma biblioteca del portapapeles que usa egui, para copiar sin dejar historial.
+arboard = { version = "3.7", default-features = false }
 
 [dev-dependencies]
 crypton-update.workspace = true

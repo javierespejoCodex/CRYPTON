@@ -116,24 +116,7 @@ pub fn mark_from_internet(path: &Path) {
     let _ = path;
 }
 
-/// Reduce lo que otros pueden leer de la memoria de este proceso. En Linux no
-/// deja volcados al fallar, ni que otro programa del mismo usuario se
-/// enganche a él. En Windows no hay equivalente sin `unsafe`: los volcados
-/// dependen de la configuración del equipo (modelo de amenazas).
-pub fn harden_process() {
-    #[cfg(target_os = "linux")]
-    {
-        use rustix::process::{
-            set_dumpable_behavior, setrlimit, DumpableBehavior, Resource, Rlimit,
-        };
-        let none = Rlimit {
-            current: Some(0),
-            maximum: Some(0),
-        };
-        let _ = setrlimit(Resource::Core, none);
-        let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
-    }
-}
+pub use crypton_hardening::{harden_process, shield_memory};
 
 /// Bibliotecas `.dll` que hay en `dir`. CRYPTON no trae ninguna: Windows
 /// cargaría las que alguien dejara junto al programa.
@@ -242,10 +225,7 @@ fn os_data_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
 }
 
-/// Restringe un directorio existente a su propietario.
-///
-/// En Unix aplica permisos 0700. En Windows no cambia nada: las carpetas de
-/// datos de usuario heredan ya una ACL limitada al propietario.
+/// Restringe un directorio existente a su propietario (permisos 0700).
 #[cfg(unix)]
 pub fn restrict_dir_to_owner(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -253,12 +233,15 @@ pub fn restrict_dir_to_owner(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Restringe un directorio existente a su propietario.
+/// Restringe a su propietario un directorio recién creado.
 ///
-/// En Unix aplica permisos 0700. En Windows no cambia nada: las carpetas de
-/// datos de usuario heredan ya una ACL limitada al propietario.
+/// Las carpetas del usuario en Windows ya lo están; las de otro sitio (`C:\datos`)
+/// heredan permisos para todos. De mejor esfuerzo: un disco sin permisos (exFAT)
+/// no debe impedir usarlo, y Guardian avisa si queda abierto.
 #[cfg(not(unix))]
 pub fn restrict_dir_to_owner(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    let _ = crypton_hardening::restrict_new_dir(path);
     let _ = path;
     Ok(())
 }
@@ -276,11 +259,15 @@ pub fn open_to_others(path: &Path) -> Option<bool> {
     Some(mode & 0o077 != 0)
 }
 
-/// ¿Pueden otros usuarios del equipo entrar en `path`? En Windows no se
-/// comprueba: leer la ACL exige llamadas `unsafe`.
-#[cfg(not(unix))]
+/// ¿Pueden otros usuarios del equipo entrar en `path`? `None` si no se sabe o si
+/// el disco es extraíble.
+#[cfg(windows)]
 pub fn open_to_others(path: &Path) -> Option<bool> {
-    let _ = path;
+    crypton_hardening::open_to_others(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn open_to_others(_: &Path) -> Option<bool> {
     None
 }
 
