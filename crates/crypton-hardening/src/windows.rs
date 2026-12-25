@@ -218,10 +218,15 @@ fn check(ok: i32) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, LUID};
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_DEBUG_NAME,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    };
     use windows_sys::Win32::System::Threading::{
-        GetProcessMitigationPolicy, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_DUP_HANDLE,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ, PROCESS_VM_WRITE,
+        GetProcessMitigationPolicy, OpenProcess, OpenProcessToken, PROCESS_CREATE_THREAD,
+        PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
+        PROCESS_VM_WRITE,
     };
 
     const CHILD: &str = "CRYPTON_HARDENING_CHILD";
@@ -248,6 +253,31 @@ mod tests {
         // SAFETY: `h` se acaba de abrir y no se usa después.
         unsafe { CloseHandle(h) };
         true
+    }
+
+    /// Renuncia al permiso de depuración, con el que un administrador abre
+    /// cualquier proceso: se mide lo que puede hacer un programa normal.
+    fn act_as_a_normal_program() {
+        let mut token = null_mut();
+        // SAFETY: devuelve un valor fijo que no hay que cerrar.
+        let me = unsafe { GetCurrentProcess() };
+        // SAFETY: variable propia que vive toda la llamada.
+        check(unsafe { OpenProcessToken(me, TOKEN_ADJUST_PRIVILEGES, &mut token) }).unwrap();
+        let mut debug = LUID::default();
+        // SAFETY: nombre constante acabado en cero y variable propia.
+        check(unsafe { LookupPrivilegeValueW(null_mut(), SE_DEBUG_NAME, &mut debug) }).unwrap();
+        let off = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: debug,
+                Attributes: 0,
+            }],
+        };
+        // SAFETY: lista propia de un elemento; el estado anterior no se pide.
+        // También acierta si el proceso no tenía ese permiso.
+        check(unsafe { AdjustTokenPrivileges(token, 0, &off, 0, null_mut(), null_mut()) }).unwrap();
+        // SAFETY: `token` se abrió aquí y no se usa después.
+        unsafe { CloseHandle(token) };
     }
 
     #[test]
@@ -289,6 +319,7 @@ mod tests {
                 return;
             }
         }
+        act_as_a_normal_program();
         let name = "windows::tests::another_program_cannot_read_a_shielded_process";
         for (role, exposed) in [("plain", true), ("shielded", false)] {
             let mut c = child(name, role)
