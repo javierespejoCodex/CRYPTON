@@ -59,6 +59,6 @@ sí lo consigue.
 | Sistema | Estado |
 |---|---|
 | Windows 11 x86-64 | **Pasan.** Comprobado además a mano: sin salida a internet ni DNS, y sin ver ninguna unidad de disco. Usado con `llama.cpp` en 94 ejecuciones |
-| Linux x86-64 y ARM64 | **Pasan** en el CI (núcleo 7.0, ejecución [51367681250](https://github.com/javierespejoCodex/CRYPTON/actions/runs/51367681250)). No se ha usado con un programa real, como en Windows |
+| Linux x86-64 y ARM64 | **Pasan** en el CI (núcleo 7.0, ejecución 51367681250). No se ha usado con un programa real, como en Windows |
 
 > **2026-12-25:** `unsafe` se permite solo en `crypton-hardening` ([ADR-0026](0026-modulo-con-unsafe-para-proteger-el-proceso.md)).

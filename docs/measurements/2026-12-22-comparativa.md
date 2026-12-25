@@ -2,7 +2,7 @@
 
 Resumen de [Windows x86-64](2026-12-21-windows-x86_64.md) (equipo real: Core i5-4590 de 2014),
 [Linux x86-64](2026-12-22-linux-x86_64.md) y [Linux ARM64](2026-12-22-linux-aarch64.md)
-(ejecutores de GitHub, ejecución [50938023184](https://github.com/javierespejoCodex/crypton/actions/runs/50938023184)).
+(ejecutores de GitHub, ejecución 50938023184).
 
 ## Argon2id (D-09)
 

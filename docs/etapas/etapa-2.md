@@ -9,7 +9,7 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 | Requisito | Implementación | Evidencia |
 |---|---|---|
 | RNF-15 sin instalación permanente; componentes en el medio | Detección de `CRYPTON.portable`; perfil portable y datos en `keystore/` del medio | `portable.rs`: uso desde el medio sin `--home` ni `--profile`; nada en `APPDATA`, `HOME`, `XDG_*` ni temporal |
-| Ejecución en Windows y Linux (RNF-06) | `bin/<so>-<arquitectura>/`; scripts de empaquetado `.ps1` y `.sh` | Trabajo `portable` del CI en Windows x86-64, Linux x86-64 y Linux ARM64: arma, firma y verifica el medio con la clave incluida (ejecución 50879943770, commit `8580484`, todo en verde) |
+| Ejecución en Windows y Linux (RNF-06) | `bin/<so>-<arquitectura>/`; scripts de empaquetado `.ps1` y `.sh` | Trabajo `portable` del CI en Windows x86-64, Linux x86-64 y Linux ARM64: arma, firma y verifica el medio con la clave incluida (ejecución 50879943770, commit `0414066`, todo en verde) |
 | Operación offline | Ninguna operación usa la red; actualización y reparación desde archivos | Todas las pruebas, sin red |
 | Credenciales independientes; claves protegidas (SC-01, R01) | Cuentas con Argon2id; archivo de clave opcional fuera del medio (D-03 A) | ST-01 (robo simulado, con y sin segundo factor), ST-02, ST-03 |
 | Diagnóstico de integridad (RF-11, SC-02) | Manifiesto firmado comprobado al arrancar; bloqueo si falla | ST-04, ST-05 (`crypton-update` y `portable.rs`) |
@@ -24,7 +24,7 @@ autenticación, keystore, exportación e importación, diagnóstico de integrida
 | Condición | Estado |
 |---|---|
 | Identidad y autenticación revisadas | **Sin cumplir, aplazada por el autor** al final de la etapa 4 (2026-12-22; solicitud ya preparada: [documento](../revision/identidad-autenticacion.md)). Implementadas y documentadas (ADR-0007, 0011, 0013, 0014 y 0015); la revisión no la puede hacer quien las escribió |
-| Interoperabilidad del formato probada | **Cumplida entre plataformas.** Los vectores CRP 0.1 y 0.2 fijos pasan en Windows x86-64, Linux x86-64 y Linux ARM64 (CI, commit `8580484`); Windows ARM64 compila. CRP 1.0 añade su propio vector fijo (ADR-0016) y es candidato hasta su revisión |
+| Interoperabilidad del formato probada | **Cumplida entre plataformas.** Los vectores CRP 0.1 y 0.2 fijos pasan en Windows x86-64, Linux x86-64 y Linux ARM64 (CI, commit `0414066`); Windows ARM64 compila. CRP 1.0 añade su propio vector fijo (ADR-0016) y es candidato hasta su revisión |
 | Límites del anfitrión documentados | **Cumplida.** Modelo de amenazas, § «Límites del anfitrión» y guía § 11 |
 
 Decisiones del autor (2026-12-22):
