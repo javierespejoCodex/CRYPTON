@@ -116,6 +116,7 @@ No hace falta redescubrirlo, aunque sí opinar sobre su gravedad.
 * `argon2`, `hkdf`, `hmac`, `sha2`, `x-wing` y `ml-kem` no tienen auditoría publicada. Las de las demás son de 2019 y 2020.
 * El contador de intentos fallidos es solo una molestia: quien pueda escribir en la carpeta de datos lo borra, y quien la copie no lo tiene.
 * `keystore.json` y `contacts.json` dejan ver nombres de cuentas, identidades y contactos a quien pueda leer la carpeta. El contenedor deja ver su tamaño.
+* Un corte de golpe al descifrar deja un temporal sin cifrar en la carpeta de destino: se avisa después, no se evita.
 * Los parámetros de Argon2id no se han medido en un equipo modesto.
 * En Linux, el recinto solo se ha probado en el CI (ST-36 y ST-37), no con un programa real.
 * Ni los mensajes ni el medio se han usado entre personas y equipos reales. Tampoco se ha probado con una memoria USB real.
@@ -132,7 +133,7 @@ hardware (etapas 5 a 8).
 **En privado al autor** si el fallo se puede aprovechar: el repositorio es público y una incidencia la vería cualquiera. Por cada uno:
 
 * Tema, archivo o apartado.
-* Gravedad: crítica, alta, media, baja u observación.
+* Gravedad, según la [escala](../threat-model/README.md#gravedad-de-un-fallo), y la garantía que rompe (G1 a G9).
 * Qué ocurre, cómo reproducirlo y por qué importa.
 * Propuesta, si la hay.
 

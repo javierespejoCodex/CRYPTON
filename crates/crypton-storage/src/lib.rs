@@ -3,7 +3,8 @@
 //! * Las salidas se escriben primero en un temporal del mismo directorio, con
 //!   permisos restrictivos, y solo se publican (renombrado atómico) si toda la
 //!   operación terminó bien. Si no, el temporal se borra al destruirse: nunca
-//!   queda un contenedor parcial ni un descifrado parcial (CU-01, CU-03).
+//!   queda un contenedor parcial ni un descifrado parcial (CU-01, CU-03). Si el
+//!   proceso se corta de golpe no hay quien lo borre: [`abandoned_temps`].
 //! * El registro de eventos solo admite campos estructurados sin secretos (RF-09).
 
 pub use crypton_platform::{new_private_file, read_document};
@@ -91,6 +92,9 @@ impl AtomicOutput {
             .prefix(TEMP_PREFIX)
             .suffix(TEMP_SUFFIX)
             .tempfile_in(&dir)?;
+        // Dice que se está usando: sin bloqueo, es un resto. Hay sistemas de
+        // archivos que no lo admiten, y no impide trabajar.
+        let _ = tmp.as_file().try_lock();
         Ok(Self {
             tmp,
             dest: dest.to_path_buf(),
@@ -114,6 +118,9 @@ impl AtomicOutput {
     /// Sincroniza y publica el archivo de forma atómica.
     pub fn commit(self) -> Result<PathBuf> {
         self.tmp.as_file().sync_all()?;
+        // Antes de publicarlo: en Windows, quien lo abriera en ese instante
+        // chocaría con el bloqueo.
+        let _ = self.tmp.as_file().unlock();
         let dest = self.dest;
         let (mut tmp, mut n) = (self.tmp, 0);
         let res = loop {
@@ -361,16 +368,55 @@ const STALE_TEMP_SECS: u64 = 10 * 60;
 /// Temporales de `dir` que ninguna operación en curso está escribiendo.
 pub fn stale_temps(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut v = leftover_temps(dir)?;
-    v.retain(|p| {
-        fs::symlink_metadata(p).is_ok_and(|m| {
-            m.is_file()
-                && m.modified()
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age.as_secs() >= STALE_TEMP_SECS)
-        })
-    });
+    v.retain(|p| is_stale(p));
     Ok(v)
+}
+
+fn is_stale(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| {
+        m.is_file()
+            && m.modified()
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() >= STALE_TEMP_SECS)
+    })
+}
+
+/// Abre y bloquea `p` si es un temporal que ya no usa nadie.
+fn claim_abandoned(p: &Path) -> Option<File> {
+    // Sin seguir enlaces: solo se toca lo que hay en esta carpeta.
+    if !fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let f = File::open(p).ok()?;
+    match f.try_lock() {
+        Ok(()) => Some(f),
+        Err(fs::TryLockError::WouldBlock) => None,
+        // Sin bloqueos en este sistema de archivos: se decide por la edad.
+        Err(fs::TryLockError::Error(_)) => is_stale(p).then_some(f),
+    }
+}
+
+/// Temporales que dejó junto a su salida una operación cortada de golpe. Los de
+/// un descifrado llevan datos **sin cifrar**.
+pub fn abandoned_temps(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut v = leftover_temps(dir)?;
+    v.retain(|p| claim_abandoned(p).is_some());
+    Ok(v)
+}
+
+/// Borra lo que encuentra [`abandoned_temps`] y devuelve cuántos eran. Es un
+/// borrado normal: no impide una recuperación forense.
+pub fn remove_abandoned_temps(dir: &Path) -> Result<usize> {
+    let mut n = 0;
+    for p in leftover_temps(dir)? {
+        // Bloqueado hasta borrarlo: nadie lo retoma entretanto.
+        if let Some(_held) = claim_abandoned(&p) {
+            fs::remove_file(&p)?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Borra los restos de operaciones interrumpidas en la carpeta de datos.
@@ -405,6 +451,28 @@ mod tests {
         assert_eq!(stale_temps(dir.path()).unwrap(), std::slice::from_ref(&old));
         assert_eq!(clean_stale_temps(dir.path()).unwrap(), 1);
         assert!(!old.exists() && fresh.exists() && other.exists() && lookalike.exists());
+    }
+
+    #[test]
+    fn a_temp_in_use_is_not_abandoned() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = dir.path().join(".crypton-a.tmp");
+        fs::write(&left, "a medias").unwrap();
+        fs::create_dir(dir.path().join(".crypton-carpeta.tmp")).unwrap();
+        let dest = dir.path().join("salida");
+        let mut out = AtomicOutput::create(&dest, false).unwrap();
+        out.file().write_all(b"hola").unwrap();
+        assert_eq!(leftover_temps(dir.path()).unwrap().len(), 3);
+        assert_eq!(
+            abandoned_temps(dir.path()).unwrap(),
+            std::slice::from_ref(&left)
+        );
+        assert_eq!(remove_abandoned_temps(dir.path()).unwrap(), 1);
+        assert!(!left.exists());
+        // La operación en marcha termina como si nada.
+        out.commit().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"hola");
+        assert_eq!(remove_abandoned_temps(dir.path()).unwrap(), 0);
     }
 
     /// Cada avería del registro, provocada a propósito, se detecta.

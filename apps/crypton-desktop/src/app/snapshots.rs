@@ -520,6 +520,8 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
             ..Default::default()
         };
     });
+    // Un resto de otro descifrado, cortado de golpe.
+    std::fs::write(dir.path().join(".crypton-Ab12Cd.tmp"), "a medias").unwrap();
     // Uno se abre y el otro falla: un archivo que no es un contenedor.
     let items = vec![
         (ct.clone(), dir.path().join(format!("{lang:?}-{width}.txt"))),

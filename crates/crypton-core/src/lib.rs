@@ -246,6 +246,20 @@ pub fn clean_leftovers(home: &Path) -> Result<usize> {
     Ok(n)
 }
 
+/// Carpeta en la que se escribe `output`.
+pub fn output_folder(output: &Path) -> &Path {
+    match output.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
+}
+
+/// Borra de `folder` lo que dejaron descifrados y cifrados cortados de golpe
+/// (`DecryptReport::unfinished`).
+pub fn remove_unfinished(folder: &Path) -> Result<usize> {
+    crypton_storage::remove_abandoned_temps(folder)
+}
+
 /// Diagnóstico del almacén (RF-11, CU-11). No usa ni muestra secretos.
 #[derive(Debug, Clone)]
 pub struct DiagnosticReport {
@@ -356,6 +370,9 @@ pub struct EncryptReport {
 #[derive(Debug, Clone)]
 pub struct DecryptReport {
     pub output: PathBuf,
+    /// Restos de otras operaciones cortadas de golpe en la carpeta de `output`.
+    /// Pueden llevar datos sin cifrar.
+    pub unfinished: usize,
     pub recipient: IdentitySummary,
     pub signature: SignatureStatus,
     pub plaintext_len: u64,
@@ -1556,6 +1573,8 @@ impl Crypton {
                     )),
                 );
                 Ok(DecryptReport {
+                    unfinished: crypton_storage::abandoned_temps(output_folder(&path))
+                        .map_or(0, |v| v.len()),
                     output: path,
                     recipient: self.resolve(&s.recipient.to_hex())?,
                     signature: self.signature_status(s.signer),

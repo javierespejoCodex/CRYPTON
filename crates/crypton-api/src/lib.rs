@@ -106,6 +106,7 @@ pub mod guardian {
 pub use crypton_platform::{is_from_internet, mark_from_internet, read_document};
 
 pub mod host {
+    pub use crypton_core::{output_folder, remove_unfinished};
     pub use crypton_platform::host_traces::{
         clean_gpu_cache, clean_mui_cache, gpu_cache_dir, mentions_crypton, GpuCacheClean,
         MuiCacheClean,

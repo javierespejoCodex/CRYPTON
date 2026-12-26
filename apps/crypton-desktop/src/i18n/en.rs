@@ -369,6 +369,16 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Not opened (nothing was written)",
     ),
     ("Archivos descifrados", "Decrypted files"),
+    (
+        "Restos de operaciones interrumpidas en esta carpeta: {}. Pueden llevar datos sin cifrar.",
+        "Leftovers of interrupted operations in this folder: {}. They may contain unencrypted data.",
+    ),
+    ("Borrar los restos", "Delete the leftovers"),
+    ("Borrando restos…", "Deleting leftovers…"),
+    (
+        "Restos de operaciones interrumpidas borrados: {}.",
+        "Leftovers of interrupted operations deleted: {}.",
+    ),
     ("Descifrar otros contenedores", "Decrypt other containers"),
     ("No hay contenedores en lo elegido.", "There are no containers in the selection."),
     ("No se encuentra el archivo: {}", "File not found: {}"),

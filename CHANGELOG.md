@@ -27,6 +27,9 @@ Primera versión preparada para que la use cualquiera, en Windows y en Linux. Ci
   - La credencial de la sesión y el archivo de clave no pasan al archivo de paginación.
   - Lo que se copia no queda en el historial del portapapeles de Windows ni sube a la nube.
   - Una carpeta de datos nueva fuera de las del usuario se cierra a los demás usuarios de Windows, y Guardian avisa si una está abierta.
+  - Un descifrado cortado de golpe (apagón, cierre forzado) puede dejar un resto **sin cifrar** en la carpeta de destino. Ahora se avisa al
+    volver a descifrar en ella y se puede borrar: botón en la aplicación y `crypton host clean-leftovers`.
+  - [Modelo de amenazas](docs/threat-model/README.md) con garantías numeradas, supuestos, sistemas de archivos y escala de gravedad.
   - Controles automáticos: `scripts/comprobar-binarios.py` y `scripts/comprobar-repositorio.py`.
 - [SECURITY.md](SECURITY.md): cómo avisar de un fallo y comprobar una descarga. [Plan](docs/revision/clave-de-publicacion.md) por si se
   pierde o se roba la clave de publicación.

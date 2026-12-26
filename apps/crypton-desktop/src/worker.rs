@@ -39,6 +39,10 @@ pub enum Job {
         /// Archivo de clave (segundo factor), si la cuenta lo exige.
         key_file: Option<PathBuf>,
     },
+    /// Borra de una carpeta los restos de operaciones cortadas de golpe.
+    RemoveUnfinished {
+        folder: PathBuf,
+    },
     /// Crea (`Some`, ruta nueva) o retira (`None`) el archivo de clave de la
     /// cuenta en uso.
     SetKeyFile {
@@ -237,6 +241,7 @@ impl Job {
             Job::Verify { .. } => tr("Verificando…"),
             Job::Inspect { .. } => tr("Leyendo metadatos…"),
             Job::CopyFile { .. } => tr("Copiando el contenedor…"),
+            Job::RemoveUnfinished { .. } => tr("Borrando restos…"),
             Job::Backup { .. } => tr("Guardando la copia de seguridad…"),
             Job::ChangeCredential { .. } => tr("Cambiando la credencial…"),
             Job::SetKeyFile { .. } => tr("Cambiando el archivo de clave…"),
@@ -278,6 +283,8 @@ pub enum Outcome {
     EncryptedMany(BatchReport),
     Decrypted(DecryptReport),
     DecryptedMany(DecryptBatch),
+    /// Carpeta limpiada y restos que había.
+    UnfinishedRemoved(PathBuf, usize),
     Verified(VerifyReport),
     Inspected(InspectReport),
     Mail(Box<MailDone>),
@@ -506,7 +513,10 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         .ok_or_else(|| Error::KeystoreNotFound("(sin almacén abierto)".into()))?;
     // La CLI puede haber cambiado identidades, contactos o revocaciones. Leer
     // metadatos o copiar un contenedor no usa el almacén.
-    if !matches!(job, Job::Inspect { .. } | Job::CopyFile { .. }) {
+    if !matches!(
+        job,
+        Job::Inspect { .. } | Job::CopyFile { .. } | Job::RemoveUnfinished { .. }
+    ) {
         c.refresh()?;
     }
     match job {
@@ -856,6 +866,10 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             c.verify_file(&credential, &input).map(Outcome::Verified)
         }
         Job::Inspect { input } => Crypton::inspect_file(&input, Some(c)).map(Outcome::Inspected),
+        Job::RemoveUnfinished { folder } => {
+            let n = crypton_api::host::remove_unfinished(&folder)?;
+            Ok(Outcome::UnfinishedRemoved(folder, n))
+        }
         Job::CopyFile { from, to } => {
             // Solo se copian contenedores CRP con estructura válida.
             Crypton::inspect_file(&from, Some(c))?;
@@ -1022,6 +1036,8 @@ mod tests {
         }
 
         let out = dir.path().join("nota.out");
+        let left = dir.path().join(".crypton-Ab12Cd.tmp");
+        std::fs::write(&left, "a medio descifrar").unwrap();
         let d = run_job(
             &mut w,
             Job::Decrypt {
@@ -1031,8 +1047,13 @@ mod tests {
                 overwrite: false,
             },
         );
-        assert!(matches!(d.result, Ok(Outcome::Decrypted(_))));
+        assert!(matches!(d.result, Ok(Outcome::Decrypted(r)) if r.unfinished == 1));
         assert_eq!(std::fs::read(out).unwrap(), b"contenido");
+        assert!(left.exists(), "avisa, pero no borra por su cuenta");
+        let folder = dir.path().to_path_buf();
+        let d = run_job(&mut w, Job::RemoveUnfinished { folder });
+        assert!(matches!(d.result, Ok(Outcome::UnfinishedRemoved(_, 1))));
+        assert!(!left.exists());
 
         // Un almacén existente se abre al arrancar.
         let (w2, err) = Worker::new(&home);

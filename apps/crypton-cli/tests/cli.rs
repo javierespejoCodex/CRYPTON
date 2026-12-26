@@ -673,6 +673,60 @@ fn decrypted_files_keep_the_internet_mark() {
     assert_eq!(std::fs::read_to_string(p("b.txt")).unwrap(), "hola");
 }
 
+/// Si el programa se cierra de golpe al descifrar, queda un temporal sin cifrar
+/// junto a la salida: se avisa la vez siguiente y se puede borrar.
+#[test]
+fn unfinished_decryptions_are_reported_and_cleaned() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("ana");
+    let dir = d.path().join("salida");
+    std::fs::create_dir(&dir).unwrap();
+    let p = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+    let cred = Some("una-credencial-larga");
+    ok(crypton(&home, &["init"], cred));
+    ok(crypton(
+        &home,
+        &["identity", "create", "--name", "Ana"],
+        cred,
+    ));
+    std::fs::write(p("nota.txt"), "hola").unwrap();
+    ok(crypton(
+        &home,
+        &["encrypt", &p("nota.txt"), "--to", "Ana"],
+        cred,
+    ));
+    let decrypt = |to: &str| {
+        let to = dir.join(to).to_string_lossy().into_owned();
+        ok(crypton(
+            &home,
+            &["decrypt", &p("nota.txt.crp"), "-o", &to],
+            cred,
+        ))
+    };
+    assert!(!decrypt("a.txt").contains("clean-leftovers"));
+
+    let left = dir.join(".crypton-Ab12Cd.tmp");
+    std::fs::write(&left, "a medio descifrar").unwrap();
+    // Otra operación en marcha: tiene su temporal bloqueado.
+    let busy = dir.join(".crypton-Ef34Gh.tmp");
+    let running = std::fs::File::create(&busy).unwrap();
+    running.lock().unwrap();
+    let other = dir.join("mio.tmp");
+    std::fs::write(&other, "x").unwrap();
+
+    let out = decrypt("b.txt");
+    assert!(out.contains("sin cifrar: 1"), "{out}");
+    assert!(out.contains("clean-leftovers"), "{out}");
+    assert!(left.exists(), "avisa, pero no borra por su cuenta");
+
+    let folder = dir.to_string_lossy().into_owned();
+    let out = ok(crypton(&home, &["host", "clean-leftovers", &folder], None));
+    assert!(out.contains("borrados: 1"), "{out}");
+    assert!(!left.exists() && busy.exists() && other.exists());
+    assert!(dir.join("a.txt").exists() && dir.join("b.txt").exists());
+    assert!(!decrypt("c.txt").contains("clean-leftovers"));
+}
+
 /// Un documento desmesurado se rechaza sin leerlo entero.
 #[test]
 fn oversized_documents_are_refused() {

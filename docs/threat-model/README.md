@@ -2,6 +2,35 @@
 
 Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta versión.
 
+## Garantías
+
+Lo que CRYPTON promete mientras se cumplan los [supuestos](#supuestos). Si una falla, es un fallo de seguridad; al avisar, cita su número.
+
+| | Garantía |
+|---|---|
+| **G1** | Sin la clave de un destinatario no se lee el contenido de un contenedor |
+| **G2** | Un contenedor alterado, cortado o alargado se rechaza, y el archivo de salida no aparece hasta haberlo verificado entero |
+| **G3** | Una firma que se muestra como válida la hizo la identidad que se indica |
+| **G4** | Quien copia la carpeta de datos sin la credencial no obtiene claves privadas ni mensajes; solo puede probar credenciales |
+| **G5** | Nunca se cifra hacia una identidad que consta como revocada |
+| **G6** | Un mensaje recibido, cerrado y no conservado no se recupera robando después las claves |
+| **G7** | No se instala software que no esté firmado por la clave de publicación, ni uno más antiguo que el del medio |
+| **G8** | Cifrar, descifrar y guardar un adjunto no sobrescriben un archivo existente sin pedirlo. Exportar documentos públicos y guardar copias de seguridad sí sustituyen el que haya |
+| **G9** | Ni las claves, ni la credencial ni el contenido aparecen en el registro de eventos o en los mensajes de error |
+
+## Supuestos
+
+Si uno no se cumple, las garantías que dependen de él dejan de valer.
+
+* **El equipo no está controlado por un atacante**, y el programa que se ejecuta es el auténtico.
+* **El generador de números al azar del sistema** es bueno, y las primitivas (X25519, Ed25519, ChaCha20-Poly1305, Argon2id…) resisten.
+* **Las bibliotecas de terceros y el compilador** hacen lo que dicen. Sus versiones están fijadas y se comprueban los avisos publicados, pero
+  varias no tienen auditoría ([lista](../revision/guia-revisor.md)).
+* **La credencial es larga** y no se comparte; el archivo de clave no viaja con el medio.
+* **Las huellas se comparan** con su titular por otro canal.
+* **Nadie más escribe en la carpeta de salida** mientras se cifra o descifra: no uses una compartida.
+* **La clave de publicación** sigue fuera de línea y en manos del autor.
+
 ## Qué protege
 
 | Amenaza | Protección | Prueba |
@@ -21,6 +50,7 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
 | Contacto revocado del que no llegó la revocación (R08, ST-14) | Listas de revocación fechadas y firmadas por una autoridad, con secuencia anti-*rollback*; aviso a partir de 7 días y bloqueo de cifrar a contactos o exigir su firma a partir de 30 (configurable, D-11) | ST-14, IT |
 | Manipulación del contenedor | Cabecera con HMAC; bloques AEAD con índice y marca de último bloque en el nonce | ST-06…ST-09 |
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
+| Restos sin cifrar tras un corte de golpe | Al volver a descifrar en esa carpeta se avisa y se ofrece borrarlos; también con `crypton host clean-leftovers` | IT |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
@@ -45,6 +75,14 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   credenciales sin el contador de intentos; solo le frena el coste de Argon2id. Usa credenciales
   largas o activa el archivo de clave, que hace inútil este ataque mientras el archivo no se
   copie con el medio. Un token independiente (alternativa B de D-03) queda para las etapas 5–7; el almacén ya lo admite (ADR-0019).
+* **Contador de intentos.** Solo frena a quien prueba desde la aplicación: quien pueda escribir en la carpeta de datos lo borra.
+* **Nombres en el almacén.** `keystore.json` y `contacts.json` dejan ver los nombres de cuentas, identidades y contactos a quien lea la
+  carpeta. No pongas en ellos nada que quieras ocultar.
+* **Cortes de golpe al descifrar.** Si el equipo se apaga o el proceso se cierra a la fuerza, en la carpeta de destino queda un temporal
+  (`.crypton-*.tmp`) con lo descifrado hasta entonces, **sin cifrar**. CRYPTON avisa la próxima vez que descifres *en esa misma carpeta*, no
+  antes: no guarda dónde estabas trabajando. Borrarlo no impide una recuperación forense. Para lo delicado, descifra en un disco cifrado.
+* **Contenedores antiguos.** Un `.crp` válido se puede volver a entregar más tarde, y CRYPTON no sabe si es el último. Si importa, pon la fecha
+  o la versión dentro del contenido. Los mensajes sí llevan contador.
 * **Un USB no es una raíz de confianza (cap. 11).** Un programa alterado puede saltarse su propia
   comprobación de integridad: esta detecta daños y alteraciones torpes, no a un atacante que
   reescriba el binario. Frente a él, verifica el medio desde una copia de confianza
@@ -122,16 +160,39 @@ Resumen operativo del modelo de la memoria técnica (cap. 8–9) aplicado a esta
   **experimental**: borrador del IETF y biblioteca sin auditar. Las firmas, incluida la que enlaza
   una identidad rotada con su sucesora, siguen siendo clásicas.
 
+## Sistemas de archivos
+
+El cifrado no depende de dónde se guarde el archivo; lo que hay alrededor, sí.
+
+| Sistema | Qué cambia |
+|---|---|
+| NTFS (Windows), ext4 (Linux) | Es donde se prueba: permisos, publicación atómica y bloqueos |
+| exFAT, FAT32 (habituales en un USB) | No hay permisos: cualquiera con acceso al medio lee la carpeta de datos (sellada). No se conserva la marca de internet. Un apagón al escribir puede dañar el sistema de archivos: haz copias. FAT32 no admite archivos de 4 GiB o más |
+| Carpetas de red y sincronizadas | Sin probar. Un servicio de sincronización puede subir el archivo descifrado, o un temporal, mientras se escribe |
+
 ## Límites del anfitrión (puerta G2 → 3)
 
 | Rastro posible en el anfitrión | Qué hace CRYPTON | Qué no se puede garantizar |
 |---|---|---|
 | Archivos de datos y configuración | Desde un medio, todo va a `keystore/` del medio. Una prueba comprueba que no se escribe nada en `APPDATA`, `LOCALAPPDATA`, `HOME`, `XDG_*` ni en el temporal del sistema | Que otro software (antivirus, sincronización) no copie el medio |
-| Archivos temporales | Junto al destino, con permisos restrictivos; se borran al fallar | Recuperación forense en medios con *wear-leveling* |
+| Archivos temporales | Junto al destino, con permisos restrictivos; se borran al fallar. Tras un corte de golpe quedan, y se avisa | Un apagón o cierre forzado; recuperación forense en medios con *wear-leveling* |
 | Memoria y volcados | `Secret` con borrado al soltarse; credencial solo durante la sesión y fuera de la paginación; sin volcados al fallar | Paginación del resto de la memoria, hibernación y volcados de todo el sistema |
 | Historial y cachés | El registro propio no guarda rutas ni contenido. Medido: ni contenido, ni nombres de archivo, ni credencial fuera del medio ([medición](../measurements/2026-12-22-rastros-windows.md)) | Que el sistema registre la ejecución: caché de sombreadores de Direct3D y MuiCache (ruta del medio, solo con la aplicación de escritorio), Prefetch, BAM y Amcache. `crypton host clean-traces` borra las dos primeras, no el resto |
 | Entrada y pantalla | Credencial oculta; aviso en la documentación | *Keyloggers* y capturas de pantalla |
 | Registro de dispositivos | — | El sistema registra la conexión del USB |
+
+## Gravedad de un fallo
+
+Se valora lo que se puede demostrar en condiciones realistas, no lo peor imaginable. Si para aprovecharlo hay que romper un supuesto, no es un
+fallo de seguridad, aunque puede ser una mejora.
+
+| Gravedad | Cuándo | ¿Se publica con él? |
+|---|---|---|
+| **Crítica** | Leer contenido o claves, o ejecutar código, con solo entregar un archivo | No |
+| **Alta** | Romper una garantía en el uso normal, sin controlar el equipo | No |
+| **Media** | Romper una garantía con una condición más: un corte, otra persona en el equipo, un paso poco habitual | No, salvo que quede escrito aquí y avisado al usarlo |
+| **Baja** | Efecto pequeño y recuperable | Sí, documentado |
+| **Observación** | Documentación, pruebas o endurecimiento, sin garantía rota | Sí |
 
 ## Riesgos de la memoria
 

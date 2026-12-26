@@ -289,6 +289,12 @@ enum HostCmd {
     /// Ejecútalo con la aplicación de escritorio cerrada.
     #[command(alias = "clean-gpu-cache")]
     CleanTraces,
+    /// Borra de una carpeta los temporales de CRYPTON (`.crypton-*.tmp`) que dejó una
+    /// operación cortada de golpe. Los de un descifrado llevan datos sin cifrar.
+    CleanLeftovers {
+        #[arg(value_name = "CARPETA")]
+        folder: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -779,6 +785,14 @@ fn run(cli: Cli) -> Result<(), Error> {
             );
             print_signature(&r.signature);
             print_warnings(&r.warnings);
+            if r.unfinished > 0 {
+                println!(
+                    "Aviso: ⚠ restos de operaciones interrumpidas en esa carpeta, que pueden llevar datos \
+                     sin cifrar: {}. Para borrarlos: crypton host clean-leftovers \"{}\"",
+                    r.unfinished,
+                    crypton_api::host::output_folder(&r.output).display()
+                );
+            }
         }
 
         Cmd::Verify {
@@ -1018,6 +1032,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             )?;
             println!("Almacén restaurado en {}", c.home().display());
             print_identities(&c.identities());
+        }
+
+        Cmd::Host(HostCmd::CleanLeftovers { folder }) => {
+            let n = crypton_api::host::remove_unfinished(&folder)?;
+            println!("Restos de operaciones interrumpidas borrados: {n}.");
         }
 
         Cmd::Host(HostCmd::CleanTraces) => {

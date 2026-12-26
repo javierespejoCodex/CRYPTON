@@ -4,9 +4,10 @@
 //! destino → descifrar → resultado. El núcleo solo escribe el archivo en
 //! claro si todo verifica; si algo falla no queda ningún archivo.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
+use crypton_api::{host::output_folder, DecryptReport};
 use eframe::egui::{self, RichText};
 
 use super::{
@@ -338,6 +339,7 @@ impl CryptonApp {
                 }
             });
         }
+        self.unfinished_notice(ui, &b.reports);
         ui.add_space(4.0);
         if ui
             .add(theme::primary(tr("Descifrar otros contenedores")))
@@ -460,12 +462,42 @@ impl CryptonApp {
                 theme::notice(ui, Level::Warn, tr_dyn(w));
             }
         });
+        self.unfinished_notice(ui, std::slice::from_ref(&r));
         ui.add_space(4.0);
         if ui
             .add(theme::primary(tr("Descifrar otro contenedor")))
             .clicked()
         {
             self.dec = DecryptForm::default();
+        }
+    }
+
+    /// Restos de operaciones cortadas de golpe en las carpetas de destino: los
+    /// de un descifrado llevan datos sin cifrar.
+    fn unfinished_notice(&mut self, ui: &mut egui::Ui, reports: &[DecryptReport]) {
+        // En un lote, vale lo último que se vio en cada carpeta.
+        let folders: BTreeMap<&Path, usize> = reports
+            .iter()
+            .map(|r| (output_folder(&r.output), r.unfinished))
+            .collect();
+        for (folder, n) in folders.into_iter().filter(|(_, n)| *n > 0) {
+            ui.add_space(3.0);
+            theme::notice(
+                ui,
+                Level::Warn,
+                trf(
+                    "Restos de operaciones interrumpidas en esta carpeta: {}. Pueden llevar datos sin cifrar.",
+                    &[&n],
+                ),
+            );
+            theme::path_label(ui, folder);
+            if ui
+                .add_enabled(self.idle(), egui::Button::new(tr("Borrar los restos")))
+                .clicked()
+            {
+                let folder = folder.to_path_buf();
+                self.submit_from(ui.ctx(), Section::Decrypt, Job::RemoveUnfinished { folder });
+            }
         }
     }
 }

@@ -28,6 +28,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crypton_api::host::output_folder;
 use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, BackupStatus, Credential, DecryptReport, DiagnosticReport,
@@ -909,6 +910,18 @@ impl CryptonApp {
                 self.dec.result = Some(r);
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
+            }
+            Ok(Outcome::UnfinishedRemoved(folder, n)) => {
+                let batch = self.dec.batch.iter_mut().flat_map(|b| &mut b.reports);
+                for r in self.dec.result.iter_mut().chain(batch) {
+                    if output_folder(&r.output) == folder {
+                        r.unfinished = 0;
+                    }
+                }
+                self.push(
+                    Level::Ok,
+                    trf("Restos de operaciones interrumpidas borrados: {}.", &[&n]),
+                );
             }
             Ok(Outcome::DecryptedMany(b)) => {
                 self.push(

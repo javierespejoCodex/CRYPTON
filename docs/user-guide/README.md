@@ -142,6 +142,14 @@ crypton decrypt informe.pdf.crp   # escribe informe.pdf solo si todo verifica
 Si el contenedor está alterado o truncado, el descifrado falla y **no** queda ningún archivo
 parcial.
 
+Si el equipo se apaga o CRYPTON se cierra a la fuerza **mientras descifra**, sí puede quedar un resto
+**sin cifrar** en la carpeta de destino (`.crypton-….tmp`). La próxima vez que descifres en ella, CRYPTON avisa y la
+aplicación ofrece borrarlo. En la terminal:
+
+```powershell
+crypton host clean-leftovers C:\carpeta
+```
+
 `verify` y `decrypt` muestran la **autoría**:
 
 * `✔ firmado por Ana`: firma válida de un contacto activo (o de una identidad tuya);
