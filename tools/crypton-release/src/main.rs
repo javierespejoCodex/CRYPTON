@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use crypton_platform::{check_program_folder, harden_process, shield_memory};
 use crypton_types::{Error, Result, Secret};
 use crypton_update::{key_id, write_release, ReleaseKey, Version};
 
@@ -72,7 +73,11 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    // Lee la clave de publicación: las mismas protecciones que el producto, y antes
+    // de tocar ningún archivo.
+    harden_process();
+    let ready = check_program_folder().map(|()| shield_memory());
+    match ready.and_then(|()| run(Cli::parse())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

@@ -34,11 +34,11 @@ try {
     ) -join [char]0x1f
     cargo build --release --locked -p crypton-cli -p crypton-desktop -p crypton-release
     if ($LASTEXITCODE -ne 0) { throw 'la compilación falló' }
-    $programs = 'crypton.exe', 'crypton-desktop.exe' | ForEach-Object { Join-Path $target "release\$_" }
+    $programs = 'crypton.exe', 'crypton-desktop.exe', 'crypton-release.exe' | ForEach-Object { Join-Path $target "release\$_" }
     python scripts/comprobar-binarios.py @programs
     if ($LASTEXITCODE -ne 0) { throw 'los programas no superan la revisión: no se entregan' }
     $null = New-Item -ItemType Directory -Force $Out
-    Copy-Item ($programs + (Join-Path $target 'release\crypton-release.exe')) $Out -Force
+    Copy-Item $programs $Out -Force
     Get-ChildItem $Out -Filter *.exe | ForEach-Object {
         "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
     } | Tee-Object (Join-Path $Out 'SHA256SUMS.txt')

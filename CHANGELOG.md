@@ -12,6 +12,7 @@ Cifrado, formatos y almacén no cambian.
 - **Capturas de pantalla:** Windows deja fuera toda la aplicación, no solo *Mensajes*. Se puede permitir en Configuración, salvo donde hay
   textos privados.
 - **Exportar** identidades, certificados, cambios y listas ya no puede dejar un archivo a medias ni perder el anterior si algo falla.
+- **La herramienta que firma las versiones** tiene las mismas protecciones de Windows que los programas, y se comprueba al compilar.
 - Página de [ayuda sin conexión](ayuda/README.md) y revisión semanal de avisos de seguridad en las dependencias.
 - `zbus` 5.19.1 en Linux (RUSTSEC-2026-0724).
 

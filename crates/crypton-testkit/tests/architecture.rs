@@ -68,7 +68,10 @@ fn rules() -> BTreeMap<&'static str, &'static [&'static str]> {
         ),
         // Herramienta de publicación: firma manifiestos (no forma parte del
         // producto que se distribuye).
-        ("crypton-release", &["crypton-types", "crypton-update"][..]),
+        (
+            "crypton-release",
+            &["crypton-types", "crypton-update", "crypton-platform"][..],
+        ),
         // Lleva el token simulado (ADR-0019), que no protege nada: ningún módulo
         // del producto puede depender de él (solo como dependencia de desarrollo).
         (

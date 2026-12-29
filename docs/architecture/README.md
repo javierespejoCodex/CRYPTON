@@ -48,7 +48,7 @@ Comprobadas en cada ejecución de pruebas por `crates/crypton-testkit/tests/arch
 | crypton-guardian | types, update (se le permite platform) — **nunca** keystore, auth ni core. Repara solo con un `Plan` que crea su motor de políticas; `crypton-api` no expone otra vía (ADR-0024) |
 | crypton-sandbox | — ejecuta programas ajenos en un recinto y no conoce nada del producto. No lo usa ningún programa distribuido (ADR-0025) |
 | crypton-assistant-bench (herramienta) | guardian, sandbox — mide el asistente; no se distribuye |
-| crypton-release (herramienta) | types, update — firma manifiestos; no se distribuye |
+| crypton-release (herramienta) | types, update, platform — firma manifiestos; no se distribuye |
 
 ## Aplicación de escritorio
 
