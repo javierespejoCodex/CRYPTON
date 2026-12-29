@@ -510,7 +510,7 @@ crypton --key-file E:\otro-usb\ana.key credential key-file remove
   Recupera el acceso con otra cuenta de administrador o con una copia de seguridad anterior
   (ver el [manual de recuperación](recuperacion.md)).
 * CRYPTON se niega a crearlo dentro del medio.
-* En la app de escritorio, se crea en *Claves y copias* y se elige al desbloquear.
+* En la app de escritorio, se crea en *Configuración › Archivo de clave* y se elige al desbloquear.
 
 ### Comprobar, actualizar y reparar el software
 

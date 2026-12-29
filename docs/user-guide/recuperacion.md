@@ -32,7 +32,7 @@ Decisión de diseño: [ADR-0011](../adr/0011-ciclo-de-vida-y-recuperacion.md).
 
    Guarda la copia en un lugar distinto de la credencial.
 
-En la app de escritorio: *Identidades → Certificado…* y *Claves y copias → Guardar copia… /
+En la app de escritorio: *Identidades → Certificado…* y *Configuración → Guardar copia… /
 Comprobar copia…*.
 
 ## 2. Mantenimiento

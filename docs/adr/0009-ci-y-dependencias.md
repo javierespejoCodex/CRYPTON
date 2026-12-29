@@ -21,6 +21,7 @@ control continuo. Hasta ahora `ci.yml` y `deny.toml` citaban este ADR, que no ex
   * `cargo-deny` (avisos de seguridad, licencias, versiones retiradas, orígenes);
   * fuzzing breve y mediciones informativas (ADR-0010).
 * Cualquier etapa fallida bloquea la fusión, salvo las mediciones.
+* Cada lunes, `avisos.yml` busca avisos de seguridad nuevos en las dependencias aunque no haya cambios.
 * **Dependencias:**
   * licencias permisivas en la lista de `deny.toml`; las excepciones se hacen por paquete y
     llevan una justificación;

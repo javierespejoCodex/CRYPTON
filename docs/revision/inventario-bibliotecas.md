@@ -61,7 +61,7 @@ anteriores a las que usa CRYPTON.
 * **Aislamiento:** todas se usan solo desde `crates/crypton-crypto`. Sustituir una no afecta al
   resto.
 * **Comprobación:** vectores de prueba oficiales por primitiva (`known_answers.rs`) y
-  `cargo deny` en cada cambio del CI.
+  `cargo deny` en cada cambio y cada semana (`avisos.yml`).
 
 ## 5. Mantenimiento
 
