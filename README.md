@@ -31,6 +31,8 @@ cada sistema: [guía de uso](docs/user-guide/README.md#abrirlo-en-cada-sistema).
 28fac1e87999c25ba4e4c8d161648594b58256d1224db729a0438b4174ce1d41
 ```
 
+¿Dudas al usarlo? La [página de ayuda](ayuda/README.md) funciona sin conexión.
+
 Antes de usarlos, [comprueba la descarga](SECURITY.md#comprobar-una-descarga). Ahí se explica también cómo avisar de un fallo de seguridad.
 
 ## Qué hace esta versión

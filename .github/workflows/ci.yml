@@ -31,6 +31,8 @@ jobs:
       - run: cargo fmt --all --check
       - name: Secretos, datos personales y acciones sin fijar
         run: python3 scripts/comprobar-repositorio.py
+      - name: Página de ayuda
+        run: node ayuda/construir.cjs --comprobar && node ayuda/probar.cjs
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:

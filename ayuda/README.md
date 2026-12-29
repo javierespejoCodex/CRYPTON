@@ -1,0 +1,24 @@
+# Ayuda de CRYPTON
+
+`Ayuda de CRYPTON.html` responde a las dudas más comunes. Es un solo archivo: se descarga, se abre con doble clic y funciona sin conexión. No usa IA,
+no guarda lo que se escribe y el navegador le impide conectarse a nada.
+
+> **Va al lado de la carpeta CRYPTON, nunca dentro de `bin/`:** un archivo ajeno junto a los programas bloquea el medio. La página no va firmada:
+> si te llega por otro sitio, compárala con la de este repositorio.
+
+| Archivo | Qué es |
+|---|---|
+| `fichas.md` | Los textos. `claves` y `frases` solo sirven para buscar; `ver` enlaza a otras fichas |
+| `buscar.js` | El buscador |
+| `pagina.js`, `plantilla.html` | La página y la lista de temas |
+| `preguntas.json` | Preguntas de ejemplo y la ficha que debe salir |
+
+Al cambiar algo:
+
+```powershell
+node ayuda/construir.cjs   # vuelve a crear la página
+node ayuda/probar.cjs      # fichas, enlaces, nombres de la aplicación y buscador
+```
+
+El CI repite las dos comprobaciones. Si se cambia el nombre de un botón que cita una ficha, la prueba falla. Las preguntas las ha escrito el propio
+proyecto: demuestran que el buscador no empeora, no que entienda cualquier duda.
