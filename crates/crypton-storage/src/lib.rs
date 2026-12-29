@@ -144,6 +144,14 @@ impl AtomicOutput {
     }
 }
 
+/// Escribe un archivo entero de una vez: si algo falla, el que hubiera sigue
+/// como estaba y no queda ninguno a medias.
+pub fn write_whole(path: &Path, data: impl AsRef<[u8]>, overwrite: bool) -> Result<()> {
+    let mut out = AtomicOutput::create(path, overwrite)?;
+    out.file().write_all(data.as_ref())?;
+    out.commit().map(drop)
+}
+
 /// Agrupa la salida en escrituras grandes. Una memoria USB lenta rinde varias
 /// veces más con trozos de megabytes que con los de un bloque CRP
 /// (`docs/measurements/2026-12-22-usb.md`).

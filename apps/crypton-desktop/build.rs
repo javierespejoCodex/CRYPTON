@@ -10,9 +10,14 @@ fn main() {
     // Las bibliotecas enlazadas se buscan solo en la carpeta del sistema
     // (`LOAD_LIBRARY_SEARCH_SYSTEM32`).
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
-    // Estas arrastran otras a las que eso no alcanza (CRYPTBASE, GLU32): se cargan
+    // Estas arrastran otras a las que eso no alcanza (CRYPTBASE, GLU32…): se cargan
     // al usarlas, después de `check_program_folder`.
-    for dll in ["advapi32.dll", "opengl32.dll"] {
+    for dll in [
+        "advapi32.dll",
+        "opengl32.dll",
+        "powrprof.dll",
+        "wtsapi32.dll",
+    ] {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");

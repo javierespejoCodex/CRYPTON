@@ -51,6 +51,7 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 | Manipulación del contenedor | Cabecera con HMAC; bloques AEAD con índice y marca de último bloque en el nonce | ST-06…ST-09 |
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
 | Restos sin cifrar tras un corte de golpe | Al volver a descifrar en esa carpeta se avisa y se ofrece borrarlos; también con `crypton host clean-leftovers` | IT |
+| Equipo desatendido con la sesión abierta | Se bloquea por inactividad, con Windows, al suspender y al retirar los datos | `app/away.rs` |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
@@ -152,8 +153,12 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
   no puede abrirlo para leerla ([ADR-0026](../adr/0026-modulo-con-unsafe-para-proteger-el-proceso.md)). Un administrador sí puede.
 * **Archivos que abres después.** CRYPTON no examina lo que descifra: quien te lo envía puede incluir un programa dañino. En Windows
   conserva la marca de internet para que el sistema avise, pero en exFAT esa marca no existe.
-* **Capturas de pantalla.** En Windows, la sección *Mensajes* queda fuera de capturas y grabaciones normales; una cámara o un
-  programa con privilegios la ven igual. En Linux no hay equivalente.
+* **Bloqueo con Windows.** El estado de Windows se mira una vez por segundo, y la suspensión la avisa el sistema antes de dormir. Si la ventana
+  no responde a tiempo, el equipo se suspende igual y se bloquea al volver. Una operación en marcha conserva sus claves hasta terminar.
+* **Notas y textos abiertos.** No pasan por el disco, pero sí por la memoria de la interfaz, que guarda copias que no se pueden borrar y puede
+  acabar en la paginación o la hibernación.
+* **Capturas de pantalla.** En Windows, la ventana queda fuera de capturas y grabaciones normales (se puede permitir, salvo en *Mensajes*, las
+  notas y los textos abiertos); una cámara o un programa con privilegios la ven igual. En Linux no hay equivalente.
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
 * **Ordenadores cuánticos.** Por defecto no hay protección: un contenedor copiado hoy podría
   descifrarse en el futuro. Con `--post-quantum` se usa la suite híbrida X-Wing (D-02, ADR-0017),

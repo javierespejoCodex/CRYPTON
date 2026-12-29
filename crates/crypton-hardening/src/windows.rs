@@ -4,6 +4,7 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 
 use windows_sys::core::PWSTR;
 use windows_sys::Win32::Foundation::LocalFree;
@@ -22,10 +23,19 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
 use windows_sys::Win32::System::ErrorReporting::{
     WerSetFlags, WER_FAULT_REPORTING_FLAG_NOHEAP, WER_FAULT_REPORTING_NO_UI,
 };
+use windows_sys::Win32::System::Power::{
+    PowerRegisterSuspendResumeNotification, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS,
+};
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSActive, WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+    WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, ProcessChildProcessPolicy, ProcessExtensionPointDisablePolicy,
     ProcessImageLoadPolicy, SetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
 };
+
+use windows_sys::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMSUSPEND};
 
 /// `DRIVE_FIXED`: ni extraíble, ni de red, ni en memoria.
 const DRIVE_FIXED: u32 = 3;
@@ -71,6 +81,82 @@ pub fn shield_memory() {
     let me = unsafe { GetCurrentProcess() };
     // SAFETY: `rules` es un descriptor válido que vive toda la llamada.
     unsafe { SetKernelObjectSecurity(me, DACL_SECURITY_INFORMATION, rules.0) };
+}
+
+/// Estado de la sesión y si está bloqueada, según Windows.
+fn session_state() -> Option<(i32, i32)> {
+    let (mut data, mut len) = (null_mut(), 0);
+    // SAFETY: los dos punteros son a variables vivas; el primero es la sesión propia.
+    let ok = unsafe {
+        WTSQuerySessionInformationW(
+            null_mut(),
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut data,
+            &mut len,
+        )
+    };
+    if ok == 0 || data.is_null() {
+        return None;
+    }
+    let state = (len as usize >= size_of::<WTSINFOEXW>())
+        // SAFETY: Windows ha escrito ahí esa estructura entera; `unaligned` no supone nada
+        // de su dirección.
+        .then(|| unsafe { data.cast::<WTSINFOEXW>().read_unaligned() })
+        .filter(|info| info.Level == 1)
+        .map(|info| {
+            // SAFETY: con nivel 1, la unión contiene este campo (es el único que hay).
+            let level = unsafe { info.Data.WTSInfoExLevel1 };
+            (level.SessionState, level.SessionFlags)
+        });
+    // SAFETY: lo reservó la llamada anterior y ya no se usa.
+    unsafe { WTSFreeMemory(data.cast()) };
+    state
+}
+
+pub fn desktop_locked() -> bool {
+    session_state().is_some_and(|(state, flags)| locked(state, flags))
+}
+
+/// Bloqueada, o desconectada: al cambiar de usuario o cerrar un escritorio remoto.
+fn locked(state: i32, flags: i32) -> bool {
+    state != WTSActive || flags == WTS_SESSIONSTATE_LOCK as i32
+}
+
+static BEFORE_SUSPEND: OnceLock<fn()> = OnceLock::new();
+
+unsafe extern "system" fn power_event(
+    _: *const core::ffi::c_void,
+    event: u32,
+    _: *const core::ffi::c_void,
+) -> u32 {
+    if event == PBT_APMSUSPEND {
+        if let Some(f) = BEFORE_SUSPEND.get() {
+            f();
+        }
+    }
+    0
+}
+
+pub fn on_suspend(f: fn()) -> bool {
+    if BEFORE_SUSPEND.set(f).is_err() {
+        return false;
+    }
+    let mut to = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+        Callback: Some(power_event),
+        Context: null_mut(),
+    };
+    let mut handle = null_mut();
+    // SAFETY: `to` y `handle` viven toda la llamada; la función registrada no usa su
+    // contexto y vive lo que el programa.
+    let error = unsafe {
+        PowerRegisterSuspendResumeNotification(
+            DEVICE_NOTIFY_CALLBACK,
+            (&raw mut to).cast(),
+            &mut handle,
+        )
+    };
+    error == 0
 }
 
 pub fn open_to_others(path: &Path) -> Option<bool> {
@@ -374,6 +460,36 @@ mod tests {
         std::fs::write(dir.join("dentro/archivo"), b"x").unwrap();
         assert_eq!(open_to_others(&dir.join("dentro")), Some(elevated));
         assert_eq!(std::fs::read(dir.join("dentro/archivo")).unwrap(), b"x");
+    }
+
+    /// Lo que dice Windows de verdad: en un equipo de pruebas, la sesión puede
+    /// estar desconectada, así que no se exige que esté abierta.
+    #[test]
+    fn windows_says_whether_the_session_is_locked() {
+        let (state, flags) = session_state().expect("Windows no lo dice");
+        assert!((0..=9).contains(&state), "{state}");
+        assert!([-1, 0, 1].contains(&flags), "{flags}");
+        assert!(!locked(WTSActive, 1), "abierta");
+        assert!(!locked(WTSActive, -1), "no se sabe");
+        assert!(locked(WTSActive, 0), "bloqueada");
+        assert!(locked(4, 1), "desconectada");
+    }
+
+    #[test]
+    fn only_the_suspension_calls_back() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static CALLS: AtomicU32 = AtomicU32::new(0);
+        fn count() {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+        assert!(on_suspend(count), "Windows no lo admite");
+        assert!(!on_suspend(count), "una sola vez");
+        // 18 y 7: el equipo vuelve. 10: cambia la batería.
+        for event in [18, 7, 10, PBT_APMSUSPEND] {
+            // SAFETY: no usa los punteros.
+            unsafe { power_event(null_mut(), event, null_mut()) };
+        }
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
     }
 
     #[test]

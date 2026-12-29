@@ -8,17 +8,17 @@
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use crypton_core::{
-    check_credential, default_home, now_unix, storage_health, suggest_passphrase, AccountSummary,
-    AuthoritySummary, BackupStatus, BackupSummary, ContactImport, ContainerInfo, ConversationState,
-    ConversationSummary, Conversations, Credential, Crypton, DecryptReport, DiagnosticReport,
-    EncryptChoices, EncryptReport, Error, Fingerprint, GroupEdit, GroupInfo, GroupMember,
-    GroupPerson, GroupReport, GroupStatus, GroupSummary, IdentitySummary, InspectReport, KeyFile,
-    KeystoreHealth, MessageDraft, MessageReceived, MessageReport, MessageView, NoticeApplied,
-    PendingMessage, PlatformInfo, Profile, Progress, Result, RevocationFreshness,
-    RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role, RotationReport,
-    Secret, Session, SessionCredential, SessionState, SignatureStatus, StorageHealth,
-    StoredMessage, Strength, TrustState, VerifyReport, DAY_SECS, DEFAULT_ADMIN_ACCOUNT,
-    MIN_CREDENTIAL_LEN,
+    check_credential, default_home, now_unix, storage_health, suggest_passphrase, write_whole,
+    AccountSummary, AuthoritySummary, BackupStatus, BackupSummary, ContactImport, ContainerInfo,
+    ConversationState, ConversationSummary, Conversations, Credential, Crypton, DecryptReport,
+    DiagnosticReport, EncryptChoices, EncryptReport, Error, Fingerprint, GroupEdit, GroupInfo,
+    GroupMember, GroupPerson, GroupReport, GroupStatus, GroupSummary, IdentitySummary,
+    InspectReport, KeyFile, KeystoreHealth, MessageDraft, MessageReceived, MessageReport,
+    MessageView, NoticeApplied, PendingMessage, PlatformInfo, Profile, Progress, Result,
+    RevocationFreshness, RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role,
+    RotationReport, Secret, Session, SessionCredential, SessionState, SignatureStatus,
+    StorageHealth, StoredMessage, Strength, TextReport, TrustState, VerifyReport, DAY_SECS,
+    DEFAULT_ADMIN_ACCOUNT, MAX_TEXT_LEN, MIN_CREDENTIAL_LEN,
 };
 
 /// Guardian (ADR-0024): diagnóstico por reglas, sin acceso a claves.
@@ -111,7 +111,9 @@ pub mod host {
         clean_gpu_cache, clean_mui_cache, gpu_cache_dir, mentions_crypton, GpuCacheClean,
         MuiCacheClean,
     };
-    pub use crypton_platform::{check_program_folder, harden_process, shield_memory};
+    pub use crypton_platform::{
+        check_program_folder, desktop_locked, harden_process, on_suspend, shield_memory,
+    };
 }
 
 /// Medio portable (etapa 2): integridad del software, instalación,

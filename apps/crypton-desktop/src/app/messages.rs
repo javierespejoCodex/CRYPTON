@@ -144,20 +144,38 @@ pub(super) fn editor_id() -> egui::Id {
 }
 
 impl CryptonApp {
-    /// En cada fotograma, también fuera de esta sección: el editor guarda en la
-    /// memoria de la interfaz lo escrito, para poder deshacer.
-    pub(super) fn mail_housekeeping(&mut self, ctx: &egui::Context) {
+    /// Borra lo que los editores guardan para poder deshacer. No necesita que la
+    /// ventana se dibuje: puede estar minimizada.
+    pub(super) fn wipe_editors(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.mail.wipe_editor) {
             ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(editor_id()));
         }
-        let private = self.active() && self.section == Section::Messages;
-        if !private {
+        if std::mem::take(&mut self.wipe_note) {
+            let id = super::encrypt::note_id();
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
+        }
+    }
+
+    /// En cada fotograma, también fuera de esta sección: el editor guarda en la
+    /// memoria de la interfaz lo escrito, para poder deshacer.
+    pub(super) fn mail_housekeeping(&mut self, ctx: &egui::Context) {
+        self.wipe_editors(ctx);
+        if self.section != Section::Decrypt {
+            self.close_text();
+        }
+        let messages = self.active() && self.section == Section::Messages;
+        if !messages {
             // Al volver se pide otra vez: la CLI puede haber recibido mensajes.
             self.mail.stale = true;
             self.mail.reread = true;
         }
         // Windows no incluye la ventana en capturas, grabaciones ni pantallas
-        // compartidas. En Linux no hay equivalente.
+        // compartidas. En Linux no hay equivalente. Se puede permitir, salvo donde
+        // hay textos privados.
+        let private = !self.prefs.allow_captures
+            || messages
+            || self.dec.text.is_some()
+            || (self.section == Section::Encrypt && self.enc.note.is_some());
         if private != self.capture_blocked {
             self.capture_blocked = private;
             ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(private));

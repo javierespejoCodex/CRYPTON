@@ -24,6 +24,23 @@ frases: descifrar | abrir | crp | con qué se abre esto | me ha llegado un archi
 3. Elige dónde guardarlo y pulsa *Autorizar y descifrar*.
 Solo funciona si el archivo se cifró para ti. Si es un mensaje, se abre en **Mensajes** › *Abrir archivo recibido…*.
 
+# Leer un texto sin guardarlo
+claves: sin guardar, sin dejar rastro, solo leer, solo ver, sin descargar, texto, nota
+frases: leer sin guardar | ver el texto sin crear un archivo | que no quede copia en el ordenador
+1. En **Descifrar**, elige el `.crp` y pulsa *Verificar autenticidad*.
+2. Pulsa *Leer sin guardar*.
+Sirve para textos de hasta 256 KiB, como una nota o un `.txt`; no para PDF, Word ni fotos. No se guarda en el disco, no se puede copiar y desaparece al cerrarlo, al cambiar de sección o al bloquearse la sesión.
+ver: Cifrar una nota | El archivo descifrado
+
+# Cifrar una nota
+claves: nota, notas, apuntar, bloc, apuntes
+frases: una nota secreta | apuntar algo secreto | escribir un texto y cifrarlo | guardar una nota privada
+1. En **Cifrar**, pulsa *Escribir una nota…* y escribe.
+2. Elige los destinatarios. Si es para ti, márcate tú.
+3. Pulsa *Elegir dónde guardarla…* y después *Autorizar y cifrar*.
+El texto no se guarda en el disco antes de cifrarlo. Si la sesión se bloquea antes, se pierde.
+ver: Leer un texto sin guardarlo | Cifrar solo para mí
+
 # Un .crp que no es para mí
 claves: no es para mí, no puedo abrir, identidad no autorizada, ajeno, de otra persona, romper
 frases: ninguna identidad local activa puede abrir este contenedor | identidad no autorizada | abrir el archivo de otro
@@ -162,12 +179,12 @@ frases: linux | no arranca en ubuntu | no se ejecuta en linux
 # La captura de pantalla sale negra
 claves: captura, negra, negro, pantallazo, grabar pantalla
 frases: no puedo hacer pantallazo | se ve negro al compartir pantalla
-Es a propósito. En Windows, la sección **Mensajes** no aparece en capturas, grabaciones ni pantallas compartidas, para proteger lo que lees. En las demás secciones sí sale.
+Es a propósito. En Windows, CRYPTON no aparece en capturas, grabaciones ni pantallas compartidas. Si lo necesitas, desmarca *Ocultar CRYPTON en las capturas de pantalla* en **Configuración**. Los mensajes, las notas y los textos abiertos se ocultan siempre.
 
 # Bloqueo automático de la sesión
 claves: me echa, me saca, sesión abierta, más rato, sesión, bloqueo, vuelve a pedir la contraseña, pide otra vez, entrar de nuevo, bloquear, inactividad, tiempo, minutos, se cierra sola
 frases: me echa del programa | se cierra la sesión sola | me pide entrar otra vez | que no se bloquee
-La sesión se bloquea sola tras 5 minutos sin actividad. En **Configuración** › *Bloquear sin actividad tras* puedes elegir 1, 2, 5, 10 o 15 minutos; no se puede quitar. Para bloquearla al momento, pulsa **Ctrl+L**.
+La sesión se bloquea sola tras 5 minutos sin actividad. En **Configuración** › *Bloquear sin actividad tras* puedes elegir 1, 2, 5, 10 o 15 minutos; no se puede quitar. También se bloquea al retirar el USB y, en Windows, al bloquear o suspender el equipo. Para bloquearla al momento, pulsa **Ctrl+L**.
 
 # Se cortó la luz mientras descifraba
 claves: de golpe, en mitad, a medias, se colgó, se apagó, luz, apagón, apagado, cortado, interrumpido, resto, tmp, se cerró

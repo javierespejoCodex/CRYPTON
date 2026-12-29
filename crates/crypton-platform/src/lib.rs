@@ -116,7 +116,7 @@ pub fn mark_from_internet(path: &Path) {
     let _ = path;
 }
 
-pub use crypton_hardening::{harden_process, shield_memory};
+pub use crypton_hardening::{desktop_locked, harden_process, on_suspend, shield_memory};
 
 /// Bibliotecas `.dll` que hay en `dir`. CRYPTON no trae ninguna: Windows
 /// cargaría las que alguien dejara junto al programa.

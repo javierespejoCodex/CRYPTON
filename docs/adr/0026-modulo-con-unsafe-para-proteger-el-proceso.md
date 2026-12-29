@@ -30,6 +30,10 @@ Windows solo ofrece esas protecciones con llamadas que Rust considera `unsafe`.
 6. **Carpeta de datos nueva** en un disco fijo: si hereda permisos para otros usuarios, se cierra. Si ya existía, no se toca y Guardian avisa.
 7. Todo es de mejor esfuerzo: si el sistema no lo admite, CRYPTON funciona igual que antes.
 
+> **2026-12-29, ampliación:** el módulo también pregunta a Windows si la sesión está bloqueada o desconectada y le pide un aviso antes de
+> suspender el equipo. Son cuatro llamadas más, sin claves de por medio. Se pregunta una vez por segundo en lugar de crear una ventana oculta
+> que reciba avisos, porque necesita mucho menos `unsafe`. Sus bibliotecas (`wtsapi32`, `powrprof`) se cargan después de comprobar la carpeta.
+
 ## Consecuencias
 * La afirmación «sin `unsafe`» pasa a ser «`unsafe` en un solo módulo pequeño». Hay que revisarlo a mano.
 * **No detiene** a un administrador, a un programa que ya estuviera dentro ni a uno que registre el teclado.

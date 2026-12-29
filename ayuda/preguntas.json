@@ -140,5 +140,8 @@
   {"pregunta": "nos espían la red de casa", "ficha": ["Funciona sin internet", "Mensajes muy delicados: dos equipos", "Mi ordenador puede estar infectado"]},
   {"pregunta": "cambie la contraseña y la copia vieja que", "ficha": ["Alguien ha visto mi contraseña", "Hacer una copia de seguridad", "Restaurar una copia de seguridad"]},
   {"pregunta": "quiero ver el partido", "ficha": null},
-  {"pregunta": "traduce hola al francés", "ficha": null}
+  {"pregunta": "traduce hola al francés", "ficha": null},
+  {"pregunta": "quiero escribir algo y cifrarlo sin crear un archivo antes", "ficha": "Cifrar una nota"},
+  {"pregunta": "puedo ver lo que pone sin que se guarde en el ordenador", "ficha": "Leer un texto sin guardarlo"},
+  {"pregunta": "se bloquea cuando suspendo el portátil", "ficha": "Bloqueo automático de la sesión"}
 ]

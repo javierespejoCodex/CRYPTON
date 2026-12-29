@@ -131,6 +131,11 @@ La identidad antigua sigue abriendo lo que ya recibió.
 > almacén que las contenga. Los contenedores nuevos usan CRP 1.0 y una versión
 > anterior de CRYPTON no los abre. Los que ya tenías (CRP 0.1 y 0.2) se siguen abriendo.
 
+### Notas
+
+En la aplicación, *Cifrar › Escribir una nota…* cifra un texto (hasta 256 KiB) sin guardarlo antes en el disco. El resultado es un
+`.crp` normal: quien lo reciba lo abre como cualquier otro, y al descifrarlo a un archivo obtiene un `.txt`.
+
 ## 5. Inspeccionar, verificar y descifrar
 
 ```powershell
@@ -159,6 +164,9 @@ crypton host clean-leftovers C:\carpeta
 
 Con `--require-signature`, solo se acepta un contenedor firmado por una identidad conocida y
 activa. Si no lo está, `decrypt` no escribe nada.
+
+En la aplicación, tras verificar un contenedor pequeño puedes pulsar *Leer sin guardar*: si es un texto, se muestra sin escribir en el
+disco una copia sin cifrar. Desaparece al cerrarlo, al cambiar de sección o al bloquearse la sesión, y no se puede copiar.
 
 ## 6. Revocar una identidad
 
@@ -253,7 +261,7 @@ Antes de empezar, cada uno importa la identidad del otro y comprueba su huella (
 4. El texto recibido está oculto hasta que pulsas *Mostrar el texto*. *Cerrar y borrar* lo elimina; *Conservar* lo guarda sellado.
 
 No hay botón de copiar ni borradores: lo escrito se pierde al bloquearse la sesión. En Windows, esta sección no aparece en
-las capturas de pantalla; en Linux no se puede evitar.
+las capturas de pantalla, aunque las permitas en Configuración; en Linux no se puede evitar.
 
 **Con la CLI:**
 
@@ -430,8 +438,9 @@ Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, 
 un diálogo de confirmación y **Tab** recorre los controles.
 
 La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**
-(en Configuración: 1, 2, 5, 10 o 15). Al bloquearse
-se descartan la credencial y los resultados mostrados.
+(en Configuración: 1, 2, 5, 10 o 15). También al quitar el USB o la carpeta de datos y, en Windows, al bloquear el
+equipo (Win+L), cambiar de usuario o suspenderlo. Al bloquearse se descartan la credencial, los resultados mostrados y lo
+que estuvieras escribiendo. Un cifrado o descifrado en marcha no se corta: termina solo.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,
 que CRYPTON no puede borrar. Úsala solo en equipos de confianza (ver el modelo de amenazas).
@@ -477,7 +486,8 @@ Si no se abre:
 
 #### Si la ventana sale en negro en una captura
 
-Es a propósito: en *Mensajes*, Windows no incluye la ventana en capturas, grabaciones ni pantallas compartidas. En las demás secciones sí sale.
+Es a propósito: Windows no incluye la ventana en capturas, grabaciones ni pantallas compartidas. Para permitirlo, desmarca
+*Configuración › Ocultar CRYPTON en las capturas de pantalla*. *Mensajes*, las notas y los textos abiertos se ocultan siempre.
 
 #### Qué guarda y qué no
 

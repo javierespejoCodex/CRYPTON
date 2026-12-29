@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crypton_api::{host::output_folder, DecryptReport};
+use crypton_api::{
+    host::output_folder, DecryptReport, Secret, TextReport, VerifyReport, MAX_TEXT_LEN,
+};
 use eframe::egui::{self, RichText};
 
 use super::{
@@ -17,6 +19,14 @@ use crate::i18n::{self, tr, tr_dyn, trf};
 use crate::logic;
 use crate::theme::{self, Level};
 use crate::worker::Job;
+
+/// Texto descifrado que solo está en la memoria.
+#[derive(Debug)]
+pub(super) struct OpenText {
+    report: VerifyReport,
+    /// Con los caracteres engañosos a la vista.
+    shown: Secret<String>,
+}
 
 impl CryptonApp {
     pub(super) fn decrypt_screen(&mut self, ui: &mut egui::Ui) {
@@ -46,6 +56,7 @@ impl CryptonApp {
                 });
             }
             _ if self.dec.batch.is_some() => self.dec_batch_result(ui),
+            _ if self.dec.text.is_some() => self.dec_text(ui),
             _ => self.dec_result(ui),
         }
     }
@@ -389,6 +400,19 @@ impl CryptonApp {
             );
         });
         ui.add_space(4.0);
+        if v.plaintext_len <= MAX_TEXT_LEN as u64 {
+            theme::card(ui, tr("O leerlo aquí"), |ui| {
+                theme::hint(
+                    ui,
+                    tr("Si es un texto, puedes leerlo sin guardar en el disco una copia sin cifrar."),
+                );
+                let read = ui.add_enabled(self.idle(), egui::Button::new(tr("Leer sin guardar")));
+                if read.clicked() {
+                    self.read_text(ui.ctx());
+                }
+            });
+            ui.add_space(4.0);
+        }
         ui.horizontal_wrapped(|ui| {
             if ui.button(tr("Atrás")).clicked() {
                 self.dec.verified = None;
@@ -416,6 +440,74 @@ impl CryptonApp {
                 }
             }
         });
+    }
+
+    pub(super) fn read_text(&mut self, ctx: &egui::Context) {
+        let (Some(credential), Some(input)) = (self.session_credential(), self.dec.input.clone())
+        else {
+            return;
+        };
+        self.dec.error = None;
+        self.dec.step = dec_step::RUNNING;
+        self.submit_from(ctx, Section::Decrypt, Job::ReadText { credential, input });
+    }
+
+    pub(super) fn show_text(&mut self, r: TextReport) {
+        // La marca que algunos editores ponen al principio no es texto.
+        let text = r.text.expose();
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        self.dec.text = Some(OpenText {
+            shown: logic::visible(text),
+            report: r.report,
+        });
+        self.dec.error = None;
+        self.dec.step = dec_step::RESULT;
+        self.push(Level::Ok, tr("Texto abierto sin guardarlo en el disco."));
+    }
+
+    /// Lo borra de la memoria y vuelve al paso anterior.
+    pub(super) fn close_text(&mut self) {
+        if self.dec.text.take().is_some() {
+            self.dec.step = dec_step::DESTINATION;
+        }
+    }
+
+    fn dec_text(&mut self, ui: &mut egui::Ui) {
+        let Some(t) = &self.dec.text else {
+            return;
+        };
+        let r = &t.report;
+        theme::notice(
+            ui,
+            warn_if(signature_level(&r.signature), &r.warnings),
+            trf(
+                "Contenedor íntegro, destinado a «{}». Autoría: {}.",
+                &[&r.recipient.name, &i18n::signature(&r.signature)],
+            ),
+        );
+        for w in &r.warnings {
+            theme::notice(ui, Level::Warn, tr_dyn(w));
+        }
+        ui.add_space(3.0);
+        theme::card(ui, tr("Texto"), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("dec-text")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    // Sin selección: no pasa al portapapeles.
+                    let text = RichText::new(t.shown.expose()).color(theme::ink());
+                    ui.add(egui::Label::new(text).wrap().selectable(false));
+                });
+        });
+        theme::hint(
+            ui,
+            tr("No se ha guardado en el disco. Se borra al cerrarlo, al cambiar de sección o al bloquearse la sesión."),
+        );
+        ui.add_space(4.0);
+        if ui.add(theme::primary(tr("Cerrar el texto"))).clicked() {
+            self.close_text();
+        }
     }
 
     fn dec_result(&mut self, ui: &mut egui::Ui) {

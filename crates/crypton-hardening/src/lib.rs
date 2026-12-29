@@ -42,6 +42,29 @@ pub fn shield_memory() {
     windows::shield_memory();
 }
 
+/// ¿Está bloqueada, o sin nadie delante, la sesión de Windows? `false` si no se
+/// sabe y en los demás sistemas. Hay que llamarla después de comprobar la
+/// carpeta del programa, como [`shield_memory`].
+pub fn desktop_locked() -> bool {
+    #[cfg(windows)]
+    return windows::desktop_locked();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Llama a `f` justo antes de que el equipo se suspenda. Windows espera a que
+/// vuelva, pero solo un par de segundos. Se puede pedir una vez; devuelve `false`
+/// si no se ha podido, y en los demás sistemas. Misma condición que la anterior.
+pub fn on_suspend(f: fn()) -> bool {
+    #[cfg(windows)]
+    return windows::on_suspend(f);
+    #[cfg(not(windows))]
+    {
+        let _ = f;
+        false
+    }
+}
+
 /// ¿Pueden otros usuarios del equipo entrar en `path`? `None` si no se sabe o
 /// si el disco se puede llevar a otro equipo, donde los permisos no protegen.
 #[cfg(windows)]

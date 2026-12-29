@@ -476,6 +476,15 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
         a.enc.selected.extend(all);
         a.enc.step = enc_step::REVIEW;
     });
+    app = shot(out, "21-cifrar-nota", width, app, |a, _| {
+        a.start_note();
+        a.enc.step = enc_step::FILE;
+        let note = a.enc.note.as_mut().unwrap().expose_mut();
+        note.push_str("Reunión el martes a las 9.");
+    });
+    app = shot(out, "21-cifrar-nota-revision", width, app, |a, _| {
+        a.enc.step = enc_step::REVIEW;
+    });
     let (i, o) = (input.clone(), dir.path().join("resultado.crp"));
     app = shot(out, "22-cifrar-resultado", width, app, |a, ctx| {
         let recipients = a.identities.iter().map(|i| i.fingerprint).collect();
@@ -511,6 +520,10 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
             },
         );
     });
+    app = shot(out, "31-descifrar-leer", width, app, |a, ctx| {
+        a.read_text(ctx)
+    });
+    assert!(app.dec.text.is_some(), "{:?}", app.dec.error);
     let c = ct.clone();
     app = shot(out, "32-descifrar-varios", width, app, |a, _| {
         a.section = Section::Decrypt;
@@ -903,6 +916,117 @@ fn the_editor_forgets_what_was_sent() {
     h.run_steps(1);
     assert!(h.state().mail.text.is_empty());
     assert!(TextEditState::load(&h.ctx, editor).is_none());
+}
+
+/// Una nota se escribe, se cifra y se lee sin que el texto pase por el disco, y
+/// desaparece de la memoria al bloquear.
+#[test]
+fn a_note_never_touches_the_disk() {
+    use egui::accesskit::Role::MultilineTextInput;
+    use egui::text_edit::TextEditState;
+    const TEXT: &str = "el tesoro está en la isla";
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _, _) = fixture(dir.path());
+    let mut app = unlocked(home);
+    app.section = Section::Encrypt;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 1500.0))
+        .build_ui_state(|ui, app: &mut CryptonApp| app.draw(ui), app);
+    let editor = super::encrypt::note_id();
+    let write = |h: &mut Harness<'_, CryptonApp>| {
+        h.run_steps(2);
+        h.get_by_label("Escribir una nota…").click();
+        h.run_steps(2);
+        h.get_by_role(MultilineTextInput).focus();
+        h.run_steps(1);
+        h.get_by_role(MultilineTextInput).type_text(TEXT);
+        h.run_steps(2);
+        let app = h.state();
+        assert_eq!(app.enc.note.as_ref().unwrap().expose(), TEXT);
+        assert!(app.capture_blocked);
+        assert!(TextEditState::load(&h.ctx, editor).is_some());
+    };
+    write(&mut h);
+    h.state_mut().on_locked("bloqueo");
+    h.run_steps(1);
+    assert!(h.state().enc.note.is_none());
+    assert!(TextEditState::load(&h.ctx, editor).is_none());
+
+    let home = h.state().home.clone();
+    *h.state_mut() = unlocked(home);
+    h.state_mut().section = Section::Encrypt;
+    write(&mut h);
+    h.get_by_label("Siguiente: destinatarios").click();
+    h.run_steps(2);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let me = app.identities.iter().find(|i| i.local).unwrap().fingerprint;
+    app.enc.selected.insert(me);
+    app.enc.step = enc_step::REVIEW;
+    app.target = Some(super::Target::EncryptOutput);
+    app.handle_picked(&ctx, dir.path().join("secreto"));
+    let saved = dir.path().join("secreto.txt.crp");
+    assert_eq!(app.enc.output.as_ref(), Some(&saved));
+    h.run_steps(2);
+    h.get_by_label("Autorizar y cifrar").click();
+    h.run_steps(1);
+    settle(h.state_mut());
+    h.run_steps(2);
+    assert!(h.state().enc.result.is_some(), "{:?}", h.state().enc.error);
+    assert!(h.state().enc.note.is_none(), "cifrada, ya no hace falta");
+    assert!(TextEditState::load(&h.ctx, editor).is_none());
+
+    let app = h.state_mut();
+    app.section = Section::Decrypt;
+    app.set_decrypt_input(&ctx, saved.clone());
+    settle(app);
+    h.run_steps(2);
+    h.get_by_label("Verificar autenticidad").click();
+    h.run_steps(1);
+    settle(h.state_mut());
+    h.run_steps(2);
+    let read = |h: &mut Harness<'_, CryptonApp>| {
+        h.get_by_label("Leer sin guardar").click();
+        h.run_steps(1);
+        settle(h.state_mut());
+        h.run_steps(2);
+        assert!(h.query_by_label(TEXT).is_some());
+    };
+    read(&mut h);
+    h.get_by_label("Cerrar el texto").click();
+    h.run_steps(2);
+    assert!(h.query_by_label(TEXT).is_none());
+    read(&mut h);
+    h.state_mut().section = Section::Home;
+    h.run_steps(2);
+    assert!(h.state().dec.text.is_none(), "al cambiar de sección");
+    h.state_mut().section = Section::Decrypt;
+    h.run_steps(2);
+    read(&mut h);
+    h.state_mut().on_locked("bloqueo");
+    assert!(h.state().dec.text.is_none(), "al bloquear");
+
+    // Si la sesión se bloquea mientras se abre, no se enseña.
+    let home = h.state().home.clone();
+    let mut app = unlocked(home);
+    app.dec.input = Some(saved);
+    app.read_text(&ctx);
+    app.on_locked("bloqueo");
+    settle(&mut app);
+    assert!(app.dec.text.is_none());
+
+    let mut folders = vec![dir.path().to_path_buf()];
+    while let Some(f) = folders.pop() {
+        for e in std::fs::read_dir(f).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                folders.push(p);
+            } else if let Ok(data) = std::fs::read(&p) {
+                let found = data.windows(TEXT.len()).any(|w| w == TEXT.as_bytes());
+                assert!(!found, "sin cifrar en {}", p.display());
+            }
+        }
+    }
 }
 
 /// Recibir de un grupo, adoptarlo, responder a todos y cambiarlo.

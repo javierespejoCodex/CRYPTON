@@ -28,6 +28,8 @@ pub struct UiPrefs {
     pub zoom: Option<f32>,
     pub appearance: Option<Appearance>,
     pub lock_minutes: Option<u64>,
+    /// La ventana puede salir en las capturas de pantalla (Windows).
+    pub allow_captures: bool,
     /// Ya se ha cifrado algo desde esta carpeta de datos.
     pub tested: bool,
     /// El usuario ha ocultado los primeros pasos.
@@ -68,6 +70,7 @@ impl UiPrefs {
                         .ok()
                         .filter(|m| LOCK_MINUTES.contains(m))
                 }
+                "capturas" => p.allow_captures = value.trim() == "permitidas",
                 "cifrado_probado" => p.tested = value.trim() == "si",
                 "primeros_pasos" => p.steps_hidden = value.trim() == "ocultos",
                 _ => {}
@@ -89,6 +92,9 @@ impl UiPrefs {
         }
         if let Some(m) = self.lock_minutes {
             s.push_str(&format!("bloqueo = {m}\n"));
+        }
+        if self.allow_captures {
+            s.push_str("capturas = permitidas\n");
         }
         if self.tested {
             s.push_str("cifrado_probado = si\n");
@@ -120,14 +126,16 @@ mod tests {
             zoom: Some(1.15),
             appearance: Some(Appearance::Dark),
             lock_minutes: Some(10),
+            allow_captures: true,
             tested: true,
             steps_hidden: true,
         };
         p.save(dir.path()).unwrap();
         assert_eq!(UiPrefs::load(dir.path()), p);
         // Valores desconocidos: se ignoran.
-        let q =
-            UiPrefs::parse("idioma = fr\ntexto = 9\notra = 1\nbloqueo = 9999999\naspecto = x\n");
+        let q = UiPrefs::parse(
+            "idioma = fr\ntexto = 9\notra = 1\nbloqueo = 9999999\ncapturas = 1\naspecto = x\n",
+        );
         assert_eq!(q, UiPrefs::default());
         // Nunca en el almacén de claves.
         assert!(!dir.path().join("keystore.json").exists());

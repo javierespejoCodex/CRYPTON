@@ -6,6 +6,7 @@
 //! claves. Este módulo guarda el estado y dibuja el armazón (barra lateral,
 //! cabecera y pie); cada sección está en su submódulo.
 
+pub(crate) mod away;
 mod containers;
 mod credential;
 mod decrypt;
@@ -33,8 +34,8 @@ use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, BackupStatus, Credential, DecryptReport, DiagnosticReport,
     EncryptReport, Fingerprint, IdentitySummary, InspectReport, KeystoreHealth, PlatformInfo,
-    Profile, RevocationReason, RevocationStatus, Role, Session, SessionCredential, SessionState,
-    VerifyReport,
+    Profile, RevocationReason, RevocationStatus, Role, Secret, Session, SessionCredential,
+    SessionState, VerifyReport,
 };
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -147,6 +148,8 @@ mod dec_step {
 struct EncryptForm {
     step: usize,
     input: Option<PathBuf>,
+    /// Nota escrita aquí, en lugar de `input`: no pasa por ningún archivo.
+    note: Option<Secret<String>>,
     input_size: Option<u64>,
     /// Lote: archivos además de `input`; cada uno va a `<archivo>.crp`.
     extra: Vec<PathBuf>,
@@ -186,6 +189,8 @@ struct DecryptForm {
     overwrite: bool,
     verified: Option<VerifyReport>,
     result: Option<DecryptReport>,
+    /// Texto abierto sin guardarlo en el disco.
+    text: Option<decrypt::OpenText>,
     error: Option<String>,
 }
 
@@ -338,6 +343,9 @@ pub struct CryptonApp {
     mail: messages::MailForm,
     /// La ventana está excluida de las capturas de pantalla.
     capture_blocked: bool,
+    /// Hay que borrar el historial de deshacer de la nota.
+    wipe_note: bool,
+    away: away::Away,
     revoke: Option<RevokeDialog>,
     rotate: Option<RotateDialog>,
     fingerprint: Option<fingerprint::FingerprintDialog>,
@@ -424,6 +432,8 @@ impl CryptonApp {
             restore: RestoreForm::default(),
             mail: messages::MailForm::new(),
             capture_blocked: false,
+            wipe_note: false,
+            away: away::Away::new(),
             revoke: None,
             rotate: None,
             fingerprint: None,
@@ -724,9 +734,13 @@ impl CryptonApp {
         self.enc.result = None;
         self.enc.batch = None;
         self.enc.verify = None;
-        if self.enc.step > enc_step::REVIEW {
+        self.drop_note();
+        if self.enc.input.is_none() {
+            self.enc.step = enc_step::FILE;
+        } else if self.enc.step > enc_step::REVIEW {
             self.enc.step = enc_step::REVIEW;
         }
+        self.dec.text = None;
         self.dec.verified = None;
         self.dec.result = None;
         self.dec.batch = None;
@@ -881,6 +895,7 @@ impl CryptonApp {
                     self.push(Level::Warn, tr_dyn(w));
                 }
                 self.last_recipients = r.recipients.iter().map(|i| i.fingerprint).collect();
+                self.drop_note();
                 self.enc.result = Some(r);
                 self.enc.batch = None;
                 self.enc.error = None;
@@ -910,6 +925,12 @@ impl CryptonApp {
                 self.dec.result = Some(r);
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
+            }
+            // Si la sesión se bloqueó entretanto, no se enseña nada.
+            Ok(Outcome::TextRead(r)) => {
+                if self.active() {
+                    self.show_text(r);
+                }
             }
             Ok(Outcome::UnfinishedRemoved(folder, n)) => {
                 let batch = self.dec.batch.iter_mut().flat_map(|b| &mut b.reports);
@@ -1333,6 +1354,7 @@ impl CryptonApp {
     }
 
     fn set_encrypt_input(&mut self, path: PathBuf) {
+        self.drop_note();
         self.enc.extra.clear();
         self.enc.batch = None;
         self.enc.input_size = std::fs::metadata(&path).ok().map(|m| m.len());
@@ -1426,8 +1448,13 @@ impl CryptonApp {
             Target::EncryptInput => self.set_encrypt_input(path),
             Target::EncryptOutput => {
                 // El diálogo ya pidió confirmación si el archivo existía.
-                self.enc.overwrite = path.exists();
-                self.enc.output = Some(path);
+                let output = match &self.enc.note {
+                    Some(_) => logic::note_output(&path),
+                    None => path.clone(),
+                };
+                // Con otro nombre no ha confirmado nada.
+                self.enc.overwrite = output == path && path.exists();
+                self.enc.output = Some(output);
             }
             Target::DecryptInput => self.set_decrypt_input(ctx, path),
             Target::DecryptOutput => {
@@ -1560,6 +1587,8 @@ impl eframe::App for CryptonApp {
         self.poll_other_processes(ctx);
         // El bloqueo por inactividad no puede depender de que se dibuje.
         self.lock_if_inactive(now_unix());
+        self.lock_if_away(ctx);
+        self.wipe_editors(ctx);
         self.watch_tick(ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }

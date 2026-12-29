@@ -880,10 +880,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                 "{}.revocation.json",
                 &r.old.fingerprint.to_hex()[..16]
             ));
-            std::fs::write(&doc, &r.document_json)?;
-            std::fs::write(&rev, &r.revocation_json)?;
+            crypton_api::write_whole(&doc, &r.document_json, true)?;
+            crypton_api::write_whole(&rev, &r.revocation_json, true)?;
             let change = out_dir.join(format!("{}.cambio.json", &r.new.fingerprint.to_hex()[..16]));
-            std::fs::write(&change, &r.change_json)?;
+            crypton_api::write_whole(&change, &r.change_json, true)?;
             println!(
                 "Identidad sustituida: «{}» ({}) → «{}» ({})",
                 r.old.name,
@@ -904,7 +904,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             if output.exists() {
                 return Err(Error::OutputExists(output.display().to_string()));
             }
-            std::fs::write(&output, c.export_identity_change(&selector)?)?;
+            crypton_api::write_whole(&output, c.export_identity_change(&selector)?, false)?;
             println!("Cambio de identidad guardado en {}", output.display());
         }
 
@@ -955,7 +955,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
             let cred = ctx.credential_for(&c)?;
             let cert = c.revocation_certificate(&cred, &selector, reason)?;
-            std::fs::write(&output, cert)?;
+            crypton_api::write_whole(&output, cert, false)?;
             println!("Certificado de revocación guardado en {}", output.display());
             println!("La identidad sigue activa. Guarda el archivo fuera de este equipo: quien lo tenga puede revocarla.");
         }
@@ -1479,7 +1479,12 @@ fn default_decrypt_output(input: &Path) -> PathBuf {
 fn write_text_or_stdout(path: Option<&Path>, text: &str) -> Result<(), Error> {
     match path {
         Some(p) => {
-            std::fs::write(p, text)?;
+            // Un dispositivo (`/dev/stdout`, `NUL`) no se puede sustituir.
+            if p.exists() && !p.is_file() {
+                std::fs::write(p, text)?;
+            } else {
+                crypton_api::write_whole(p, text, true)?;
+            }
             eprintln!("Escrito en {}", p.display());
         }
         None => println!("{text}"),

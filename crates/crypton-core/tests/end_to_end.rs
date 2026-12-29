@@ -1365,3 +1365,69 @@ fn common_credentials_are_refused_only_when_new() {
     );
     Crypton::init(&home, Profile::Minimal, &credential(phrase.expose())).unwrap();
 }
+
+/// Un texto se cifra y se lee sin que pase por el disco sin cifrar.
+#[test]
+fn a_text_is_encrypted_and_read_without_touching_the_disk() {
+    use crypton_core::{Secret, MAX_TEXT_LEN};
+    let u = User::new("Ana", ALICE_CRED);
+    let cred = credential(u.cred);
+    let marker = String::from_utf8(PLAINTEXT_MARKER.to_vec()).unwrap();
+    let text = Secret::new(format!("{marker}\nreunión a las 9 ✔"));
+    let to = ["Ana".to_string()];
+    let choices = EncryptChoices {
+        sign_as: Some("Ana"),
+        ..Default::default()
+    };
+    let ct = u.file("nota.txt.crp");
+    let r = u.c.encrypt_text(&cred, &text, &ct, &to, choices).unwrap();
+    assert_eq!(r.plaintext_len as usize, text.expose().len());
+
+    let read = u.c.read_text(&cred, &ct).unwrap();
+    assert_eq!(read.text.expose(), text.expose());
+    assert!(matches!(read.report.signature, SignatureStatus::Known(_)));
+    assert!(!format!("{read:?}").contains(&marker), "Debug lo enseña");
+    assert!(dir_contains(u._dir.path(), PLAINTEXT_MARKER).is_empty());
+
+    // Es un contenedor normal: también se descifra a un archivo.
+    let out = u.file("nota.txt");
+    assert_eq!(u.decrypt(&ct, &out).unwrap(), text.expose().as_bytes());
+    fs::remove_file(&out).unwrap();
+
+    // Alterado al final, cuando ya se ha descifrado casi todo: nada se entrega.
+    let mut bytes = fs::read(&ct).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let bad = u.file("mala.crp");
+    fs::write(&bad, bytes).unwrap();
+    assert!(u.c.read_text(&cred, &bad).unwrap_err().is_integrity());
+    assert!(u.c.read_text(&credential("otra-credencial"), &ct).is_err());
+
+    // Los límites: justo lo que cabe, uno más y algo que no es texto.
+    let encrypt = |name: &str, data: Vec<u8>| {
+        let (input, output) = (u.file(name), u.file(&format!("{name}.crp")));
+        fs::write(&input, data).unwrap();
+        u.encrypt(&input, &output, &["Ana"]).unwrap();
+        output
+    };
+    let fits = encrypt("cabe", vec![b'a'; MAX_TEXT_LEN]);
+    let r = u.c.read_text(&cred, &fits).unwrap();
+    assert_eq!(r.text.expose().len(), MAX_TEXT_LEN);
+    let long = encrypt("larga", vec![b'a'; MAX_TEXT_LEN + 1]);
+    let e = u.c.read_text(&cred, &long).unwrap_err();
+    assert!(
+        matches!(&e, Error::Policy(m) if m.contains("pasa de")),
+        "{e}"
+    );
+    let binary = encrypt("imagen", vec![0xff, 0xd8, 0xff]);
+    let e = u.c.read_text(&cred, &binary).unwrap_err();
+    assert!(
+        matches!(&e, Error::Policy(m) if m.contains("no es un texto")),
+        "{e}"
+    );
+    let long = Secret::new("a".repeat(MAX_TEXT_LEN + 1));
+    let none = u.file("no.crp");
+    assert!(u.c.encrypt_text(&cred, &long, &none, &to, choices).is_err());
+    assert!(!none.exists());
+    no_temp_leftovers(&u.work);
+}

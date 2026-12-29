@@ -32,6 +32,7 @@ pub use crypton_keystore::{
     DEFAULT_ADMIN_ACCOUNT,
 };
 pub use crypton_platform::{default_home, now_unix, PlatformInfo};
+pub use crypton_storage::write_whole;
 pub use crypton_types::credential_check::{check as check_credential, Strength};
 pub use crypton_types::health::{BackupHealth, KeystoreHealth, RevocationHealth, StorageHealth};
 pub use crypton_types::{
@@ -335,6 +336,44 @@ pub struct RotationReport {
     pub document_json: String,
     /// Los dos anteriores en un solo archivo (JSON).
     pub change_json: String,
+}
+
+/// Texto más largo que se escribe o se lee sin pasar por un archivo.
+pub const MAX_TEXT_LEN: usize = 256 * 1024;
+
+/// Un contenedor leído en memoria: su contenido no se ha guardado en el disco.
+#[derive(Debug, Clone)]
+pub struct TextReport {
+    pub report: VerifyReport,
+    pub text: Secret<String>,
+}
+
+/// Lo que se cifra.
+enum Source<'a> {
+    File(&'a Path),
+    Text(&'a str),
+}
+
+/// Guarda en memoria lo que se descifra, sin pasar de lo reservado: así no se
+/// reasigna y no quedan copias sin borrar.
+struct TextSink {
+    buf: Secret<Vec<u8>>,
+    too_long: bool,
+}
+
+impl Write for TextSink {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.buf.expose().len() + data.len() > MAX_TEXT_LEN {
+            self.too_long = true;
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.buf.expose_mut().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Opciones al cifrar un archivo.
@@ -1276,6 +1315,37 @@ impl Crypton {
         recipients: &[String],
         choices: EncryptChoices<'_>,
     ) -> Result<EncryptReport> {
+        self.encrypt_source(credential, Source::File(input), output, recipients, choices)
+    }
+
+    /// Cifra un texto sin escribirlo antes en ningún archivo. El contenedor es
+    /// igual que el de un archivo de texto.
+    pub fn encrypt_text(
+        &self,
+        credential: &Credential,
+        text: &Secret<String>,
+        output: &Path,
+        recipients: &[String],
+        choices: EncryptChoices<'_>,
+    ) -> Result<EncryptReport> {
+        if text.expose().len() > MAX_TEXT_LEN {
+            return Err(Error::Policy(format!(
+                "el texto pasa de {} KiB: guárdalo en un archivo y cífralo",
+                MAX_TEXT_LEN / 1024
+            )));
+        }
+        let source = Source::Text(text.expose());
+        self.encrypt_source(credential, source, output, recipients, choices)
+    }
+
+    fn encrypt_source(
+        &self,
+        credential: &Credential,
+        source: Source<'_>,
+        output: &Path,
+        recipients: &[String],
+        choices: EncryptChoices<'_>,
+    ) -> Result<EncryptReport> {
         let EncryptChoices {
             sign_as,
             overwrite,
@@ -1352,7 +1422,10 @@ impl Crypton {
         }
 
         let res = (|| -> Result<(PathBuf, crypton_format::EncryptSummary)> {
-            let reader = self.progress_reader(input)?;
+            let reader: Box<dyn Read + '_> = match source {
+                Source::File(input) => Box::new(self.progress_reader(input)?),
+                Source::Text(text) => Box::new(text.as_bytes()),
+            };
             let mut out = AtomicOutput::create(output, overwrite)?;
             let summary = {
                 let mut w = BulkWriter::new(out.file(), self.profile().write_size());
@@ -1624,6 +1697,60 @@ impl Crypton {
                 Err(e)
             }
         }
+    }
+
+    /// Lee en memoria un contenedor con texto, sin escribir nada en el disco. El
+    /// texto solo se entrega si todo el contenedor se verificó.
+    pub fn read_text(&self, credential: &Credential, input: &Path) -> Result<TextReport> {
+        let unlocked = self.unlock_for(credential, Operation::Decrypt)?;
+        let res = (|| {
+            let mut sink = TextSink {
+                buf: Secret::new(Vec::with_capacity(MAX_TEXT_LEN)),
+                too_long: false,
+            };
+            let s = match self.decrypt_into(&unlocked, input, &mut sink) {
+                Err(_) if sink.too_long => {
+                    return Err(Error::Policy(format!(
+                        "el contenido pasa de {} KiB: descífralo a un archivo",
+                        MAX_TEXT_LEN / 1024
+                    )))
+                }
+                r => r?,
+            };
+            let bytes = std::mem::take(sink.buf.expose_mut());
+            let text = String::from_utf8(bytes).map(Secret::new).map_err(|e| {
+                drop(Secret::new(e.into_bytes()));
+                Error::Policy(
+                    "el contenido no es un texto que se pueda leer aquí: descífralo a un archivo"
+                        .into(),
+                )
+            })?;
+            let report = VerifyReport {
+                recipient: self.resolve(&s.recipient.to_hex())?,
+                signature: self.signature_status(s.signer),
+                plaintext_len: s.plaintext_len,
+                blocks: s.blocks,
+                warnings: self.revocation_check(false)?,
+            };
+            Ok(TextReport { report, text })
+        })();
+        match &res {
+            Ok(r) => self.event(
+                "decrypt",
+                Outcome::Ok,
+                Some(&format!("blocks={} view=true", r.report.blocks)),
+            ),
+            Err(e) => self.event(
+                "decrypt",
+                if e.is_integrity() {
+                    Outcome::Denied
+                } else {
+                    Outcome::Failed
+                },
+                None,
+            ),
+        }
+        res
     }
 
     /// CU-06 / RF-05: metadatos públicos, sin credencial ni claves.

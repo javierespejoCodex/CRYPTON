@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0] — 2026-12-29
+
+Cifrado, formatos y almacén no cambian.
+
+- **La sesión se bloquea también** al bloquear Windows, al suspender el equipo y al retirar el medio o la carpeta de datos. Al suspender, la
+  credencial se borra de la memoria antes de que el equipo se duerma. Una operación en marcha termina, pero su texto no se enseña. En Linux,
+  solo al retirar los datos.
+- **Leer un texto sin guardarlo:** *Descifrar* puede mostrar un texto de hasta 256 KiB sin escribir en el disco una copia sin cifrar.
+- **Escribir una nota y cifrarla** sin guardarla antes. El resultado es un `.crp` normal, que abren también las versiones anteriores.
+- **Capturas de pantalla:** Windows deja fuera toda la aplicación, no solo *Mensajes*. Se puede permitir en Configuración, salvo donde hay
+  textos privados.
+- **Exportar** identidades, certificados, cambios y listas ya no puede dejar un archivo a medias ni perder el anterior si algo falla.
+- Página de [ayuda sin conexión](ayuda/README.md) y revisión semanal de avisos de seguridad en las dependencias.
+- `zbus` 5.19.1 en Linux (RUSTSEC-2026-0724).
+
 ## [1.1.1] — 2026-12-24
 
 Primera versión preparada para que la use cualquiera, en Windows y en Linux. Cifrado, formatos y almacén no cambian.

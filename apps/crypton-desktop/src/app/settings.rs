@@ -85,6 +85,14 @@ impl CryptonApp {
                 self.session.set_inactivity_timeout(minutes * 60);
                 self.prefs.lock_minutes = Some(minutes);
             }
+            if cfg!(windows) {
+                let mut hide = !self.prefs.allow_captures;
+                ui.checkbox(&mut hide, tr("Ocultar CRYPTON en las capturas de pantalla"))
+                    .on_hover_text(tr(
+                        "Tampoco se ve al compartir la pantalla. Mensajes, las notas y los textos abiertos se ocultan siempre.",
+                    ));
+                self.prefs.allow_captures = !hide;
+            }
             if lang != self.lang {
                 self.set_language(lang);
             } else if zoom != self.zoom || before != self.prefs {

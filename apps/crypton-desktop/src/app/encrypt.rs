@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crypton_api::Fingerprint;
+use crypton_api::{Fingerprint, Secret, MAX_TEXT_LEN};
 use eframe::egui::{self, RichText};
 
 use super::fingerprint::unverified_label;
@@ -13,7 +13,72 @@ use crate::logic;
 use crate::theme::{self, Level};
 use crate::worker::Job;
 
+pub(super) fn note_id() -> egui::Id {
+    egui::Id::unique("crypton-note-editor")
+}
+
 impl CryptonApp {
+    /// Borra la nota, también de la memoria del editor.
+    pub(super) fn drop_note(&mut self) {
+        if self.enc.note.take().is_some() {
+            self.wipe_note = true;
+            self.enc.output = None;
+        }
+    }
+
+    pub(super) fn start_note(&mut self) {
+        self.enc.input = None;
+        self.enc.extra.clear();
+        self.enc.output = None;
+        self.enc.overwrite = false;
+        self.enc.error = None;
+        // Con sitio de sobra: al crecer, el texto se copiaría a otra zona.
+        self.enc.note = Some(Secret::new(String::with_capacity(16 * 1024)));
+    }
+
+    /// Hay algo que cifrar y, si es una nota, cabe.
+    fn has_input(&self) -> bool {
+        match &self.enc.note {
+            Some(n) => (1..=MAX_TEXT_LEN).contains(&n.expose().len()),
+            None => self.enc.input.is_some(),
+        }
+    }
+
+    fn enc_note(&mut self, ui: &mut egui::Ui) {
+        let mut discard = false;
+        theme::card(ui, tr("Paso 1 · Nota"), |ui| {
+            let Some(note) = &mut self.enc.note else {
+                return;
+            };
+            let label = ui.label(tr("Escribe la nota:")).id;
+            ui.add(
+                egui::TextEdit::multiline(note.expose_mut())
+                    .id(note_id())
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label);
+            if note.expose().len() > MAX_TEXT_LEN {
+                theme::notice(
+                    ui,
+                    Level::Error,
+                    trf(
+                        "La nota pasa de {} KiB. Guárdala en un archivo y cífralo.",
+                        &[&(MAX_TEXT_LEN / 1024)],
+                    ),
+                );
+            }
+            theme::hint(
+                ui,
+                tr("Se cifra sin guardarla antes en el disco. Si la sesión se bloquea antes de cifrarla, se pierde."),
+            );
+            discard = ui.button(tr("Descartar la nota")).clicked();
+        });
+        if discard {
+            self.drop_note();
+        }
+    }
+
     pub(super) fn encrypt_screen(&mut self, ui: &mut egui::Ui) {
         theme::screen_title(
             ui,
@@ -82,6 +147,25 @@ impl CryptonApp {
     }
 
     fn enc_file(&mut self, ui: &mut egui::Ui) {
+        if self.enc.note.is_some() {
+            self.enc_note(ui);
+        } else {
+            self.enc_pick(ui);
+        }
+        ui.add_space(4.0);
+        if ui
+            .add_enabled(
+                self.has_input(),
+                theme::primary(tr("Siguiente: destinatarios")),
+            )
+            .clicked()
+        {
+            self.enc.step = enc_step::RECIPIENTS;
+        }
+    }
+
+    fn enc_pick(&mut self, ui: &mut egui::Ui) {
+        let mut write = false;
         theme::card(ui, tr("Paso 1 · Archivo"), |ui| {
             match &self.enc.input {
                 Some(_) if !self.enc.extra.is_empty() => {
@@ -151,21 +235,20 @@ impl CryptonApp {
                     self.target = Some(Target::EncryptInput);
                     self.dialog.pick_multiple();
                 }
+                write = ui
+                    .button(tr("Escribir una nota…"))
+                    .on_hover_text(tr(
+                        "Escribe un texto aquí y cífralo sin guardarlo antes en el disco",
+                    ))
+                    .clicked();
                 theme::hint(
                     ui,
                     tr("Uno o varios archivos, o una carpeta (sus archivos, sin subcarpetas). También puedes arrastrarlos aquí. No se cifra nada hasta el paso 4."),
                 );
             });
         });
-        ui.add_space(4.0);
-        if ui
-            .add_enabled(
-                self.enc.input.is_some(),
-                theme::primary(tr("Siguiente: destinatarios")),
-            )
-            .clicked()
-        {
-            self.enc.step = enc_step::RECIPIENTS;
+        if write {
+            self.start_note();
         }
     }
 
@@ -409,11 +492,10 @@ impl CryptonApp {
                     theme::kv(
                         ui,
                         tr("Archivo"),
-                        self.enc
-                            .input
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default(),
+                        match &self.enc.input {
+                            Some(p) => p.display().to_string(),
+                            None => tr("Nota escrita aquí").into(),
+                        },
                     );
                 }
                 let names: Vec<String> = self
@@ -467,9 +549,19 @@ impl CryptonApp {
                     if let Some(o) = &self.enc.output {
                         theme::path_label(ui, o);
                     }
-                    if ui.button(tr("Cambiar…")).clicked() {
+                    let label = match &self.enc.output {
+                        Some(_) => tr("Cambiar…"),
+                        None => tr("Elegir dónde guardarla…"),
+                    };
+                    if ui.button(label).clicked() {
                         self.target = Some(Target::EncryptOutput);
+                        let name = &mut self.dialog.config_mut().default_file_name;
+                        let usual = name.clone();
+                        if self.enc.note.is_some() {
+                            *name = tr("nota.txt.crp").into();
+                        }
                         self.dialog.save_file();
+                        self.dialog.config_mut().default_file_name = usual;
                     }
                 });
             });
@@ -528,7 +620,7 @@ impl CryptonApp {
             &trf("Paso 4: se autoriza con la sesión activa de «{}». El núcleo vuelve a comprobar tu credencial y tu rol.", &[&account]),
         );
         let batch = !self.enc.extra.is_empty();
-        let ready = self.enc.input.is_some()
+        let ready = self.has_input()
             && (batch || self.enc.output.is_some())
             && check.can_encrypt()
             && hybrid_ok
@@ -557,6 +649,24 @@ impl CryptonApp {
                         let job = Job::EncryptMany {
                             credential,
                             items,
+                            recipients: selected.clone(),
+                            sign_as: self.enc.sign_as,
+                            overwrite: self.enc.overwrite,
+                            hide_recipient_count: self.enc.hide_count,
+                            hybrid: self.enc.hybrid,
+                        };
+                        self.submit_from(ui.ctx(), Section::Encrypt, job);
+                    }
+                } else if let Some(text) = self.enc.note.clone() {
+                    if let (Some(credential), Some(output)) =
+                        (self.session_credential(), self.enc.output.clone())
+                    {
+                        self.enc.error = None;
+                        self.enc.step = enc_step::RUNNING;
+                        let job = Job::EncryptText {
+                            credential,
+                            text,
+                            output,
                             recipients: selected.clone(),
                             sign_as: self.enc.sign_as,
                             overwrite: self.enc.overwrite,

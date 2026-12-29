@@ -13,7 +13,7 @@ use crypton_api::{
     AccountSummary, BackupStatus, ContactImport, Credential, Crypton, DecryptReport,
     DiagnosticReport, EncryptChoices, EncryptReport, Error, Fingerprint, IdentitySummary,
     InspectReport, KeyFile, KeystoreHealth, Profile, Progress, RevocationReason, RevocationStatus,
-    Role, VerifyReport,
+    Role, Secret, TextReport, VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -89,6 +89,17 @@ pub enum Job {
         hide_recipient_count: bool,
         hybrid: bool,
     },
+    /// Una nota escrita en la aplicación.
+    EncryptText {
+        credential: Credential,
+        text: Secret<String>,
+        output: PathBuf,
+        recipients: Vec<Fingerprint>,
+        sign_as: Option<Fingerprint>,
+        overwrite: bool,
+        hide_recipient_count: bool,
+        hybrid: bool,
+    },
     /// Varios archivos, cada uno en su propio contenedor (entrada, salida).
     EncryptMany {
         credential: Credential,
@@ -104,6 +115,11 @@ pub enum Job {
         input: PathBuf,
         output: PathBuf,
         overwrite: bool,
+    },
+    /// Descifra un texto en memoria, sin escribir nada.
+    ReadText {
+        credential: Credential,
+        input: PathBuf,
     },
     /// Varios contenedores (entrada, salida). Uno que falle no detiene al resto.
     DecryptMany {
@@ -235,9 +251,11 @@ impl Job {
             Job::ImportRevocationList { .. } => tr("Aplicando la lista de revocación…"),
             Job::Mail { action, .. } => action.label(),
             Job::Diagnose { .. } => tr("Diagnosticando…"),
-            Job::Encrypt { .. } => tr("Cifrando…"),
+            Job::Encrypt { .. } | Job::EncryptText { .. } => tr("Cifrando…"),
             Job::EncryptMany { .. } => tr("Cifrando los archivos…"),
-            Job::Decrypt { .. } | Job::DecryptMany { .. } => tr("Verificando y descifrando…"),
+            Job::Decrypt { .. } | Job::DecryptMany { .. } | Job::ReadText { .. } => {
+                tr("Verificando y descifrando…")
+            }
             Job::Verify { .. } => tr("Verificando…"),
             Job::Inspect { .. } => tr("Leyendo metadatos…"),
             Job::CopyFile { .. } => tr("Copiando el contenedor…"),
@@ -282,6 +300,7 @@ pub enum Outcome {
     /// Lote: contenedores creados y, si se detuvo, el archivo que falló.
     EncryptedMany(BatchReport),
     Decrypted(DecryptReport),
+    TextRead(TextReport),
     DecryptedMany(DecryptBatch),
     /// Carpeta limpiada y restos que había.
     UnfinishedRemoved(PathBuf, usize),
@@ -535,7 +554,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             let r = c.rotate_identity(&credential, &fingerprint.to_hex(), Some(&name))?;
             let path = dir.join(format!("{}.cambio.json", &r.new.fingerprint.to_hex()[..16]));
             // La renovación ya está hecha: si falla la escritura, hay que decirlo.
-            std::fs::write(&path, &r.change_json).map_err(|e| {
+            crypton_api::write_whole(&path, &r.change_json, true).map_err(|e| {
                 Error::Policy(format!(
                     "la identidad ya se ha renovado, pero no se ha podido guardar el archivo para tus contactos ({e}). Guárdalo con «Exportar cambio…» en la identidad anterior"
                 ))
@@ -551,7 +570,11 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             )))
         }
         Job::ExportChange { fingerprint, path } => {
-            std::fs::write(&path, c.export_identity_change(&fingerprint.to_hex())?)?;
+            crypton_api::write_whole(
+                &path,
+                c.export_identity_change(&fingerprint.to_hex())?,
+                true,
+            )?;
             Ok(Outcome::Message(trf(
                 "Cambio de identidad guardado en {}",
                 &[&path.display()],
@@ -585,7 +608,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 &fingerprint.to_hex(),
                 RevocationReason::Compromised,
             )?;
-            std::fs::write(&path, cert)?;
+            crypton_api::write_whole(&path, cert, true)?;
             Ok(Outcome::Message(trf("Certificado de revocación guardado en {}. La identidad sigue activa; guarda el archivo fuera de este equipo.", &[&path.display()])))
         }
         Job::Unlock {
@@ -637,7 +660,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         }
         Job::ExportIdentity { fingerprint, path } => {
             let doc = c.export_identity(&fingerprint.to_hex())?;
-            std::fs::write(&path, doc)?;
+            crypton_api::write_whole(&path, doc, true)?;
             Ok(Outcome::Message(trf(
                 "Documento público guardado en {}",
                 &[&path.display()],
@@ -650,7 +673,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             path,
         } => {
             let record = c.revoke_identity(&credential, &fingerprint.to_hex(), reason)?;
-            std::fs::write(&path, record)?;
+            crypton_api::write_whole(&path, record, true)?;
             Ok(Outcome::Message(trf(
                 "Identidad revocada. Distribuye {} a tus contactos para que la apliquen.",
                 &[&path.display()],
@@ -733,7 +756,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             path,
         } => {
             let list = c.issue_revocation_list(&credential, &issuer.to_hex())?;
-            std::fs::write(&path, list)?;
+            crypton_api::write_whole(&path, list, true)?;
             Ok(Outcome::Message(trf("Lista de revocación guardada en {}. Distribúyela a las instalaciones que confían en esta autoridad.", &[&path.display()])))
         }
         Job::ImportRevocationList { path } => {
@@ -767,6 +790,30 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 },
             )
             .map(Outcome::Encrypted)
+        }
+        Job::EncryptText {
+            credential,
+            text,
+            output,
+            recipients,
+            sign_as,
+            overwrite,
+            hide_recipient_count,
+            hybrid,
+        } => {
+            let sel: Vec<String> = recipients.iter().map(|f| f.to_hex()).collect();
+            let signer = sign_as.map(|f| f.to_hex());
+            let choices = EncryptChoices {
+                sign_as: signer.as_deref(),
+                overwrite,
+                hide_recipient_count,
+                hybrid,
+            };
+            c.encrypt_text(&credential, &text, &output, &sel, choices)
+                .map(Outcome::Encrypted)
+        }
+        Job::ReadText { credential, input } => {
+            c.read_text(&credential, &input).map(Outcome::TextRead)
         }
         Job::EncryptMany {
             credential,
@@ -1626,5 +1673,51 @@ mod tests {
         // Nunca sobre un almacén existente.
         let d = run_job(&mut w, restore(cred(), &home));
         assert!(d.result.is_err());
+    }
+
+    /// Escribir encima del archivo lo dejaría a medias si algo falla: el nuevo
+    /// tiene que ocupar su sitio de una vez. El enlace mira el archivo antiguo.
+    #[test]
+    fn an_exported_file_is_replaced_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = Worker::new(dir.path());
+        let cred = || Credential::new("credencial-de-exportar".into());
+        let done = run_job(
+            &mut w,
+            Job::Init {
+                home: dir.path().join("datos"),
+                profile: Profile::Minimal,
+                credential: cred(),
+            },
+        );
+        done.result.unwrap();
+        let done = run_job(
+            &mut w,
+            Job::CreateIdentity {
+                credential: cred(),
+                name: "Ana".into(),
+            },
+        );
+        done.result.unwrap();
+        let fingerprint = done.identities[0].fingerprint;
+        let jobs: [fn(Fingerprint, PathBuf, Credential) -> Job; 2] = [
+            |fingerprint, path, _| Job::ExportIdentity { fingerprint, path },
+            |fingerprint, path, credential| Job::RevocationCert {
+                credential,
+                fingerprint,
+                path,
+            },
+        ];
+        for (i, job) in jobs.into_iter().enumerate() {
+            let path = dir.path().join(format!("{i}.json"));
+            let old = dir.path().join(format!("{i}.antiguo"));
+            std::fs::write(&path, "anterior").unwrap();
+            std::fs::hard_link(&path, &old).unwrap();
+            run_job(&mut w, job(fingerprint, path.clone(), cred()))
+                .result
+                .unwrap();
+            assert!(std::fs::read(&old).unwrap() == b"anterior", "{i}: a medias");
+            assert!(std::fs::read(&path).unwrap() != b"anterior", "{i}");
+        }
     }
 }

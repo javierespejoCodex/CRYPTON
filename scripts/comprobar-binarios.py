@@ -97,8 +97,8 @@ def check_pe(d):
         dll = d[start : d.index(b"\0", start)].decode("ascii", "replace")
         if re.match(r"(vcruntime|msvcp|ucrtbased)", dll, re.I):
             yield f"necesita {dll}, que no está en todos los equipos"
-        # Arrastran CRYPTBASE y GLU32, que Windows buscaría junto al programa.
-        if dll.lower() in ("advapi32.dll", "opengl32.dll"):
+        # Arrastran otras (CRYPTBASE, GLU32…) que Windows buscaría junto al programa.
+        if dll.lower() in ("advapi32.dll", "opengl32.dll", "powrprof.dll", "wtsapi32.dll"):
             yield f"carga {dll} antes de comprobar su carpeta (falta /DELAYLOAD)"
         pos += 20
 

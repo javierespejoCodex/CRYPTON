@@ -20,6 +20,21 @@ pub fn default_encrypt_output(input: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Dónde se guarda una nota: con `.crp` y, si no se dice otra cosa, como
+/// archivo de texto al descifrarla.
+pub fn note_output(chosen: &Path) -> PathBuf {
+    if is_container(chosen) {
+        return chosen.to_path_buf();
+    }
+    let mut s = chosen.as_os_str().to_owned();
+    s.push(if chosen.extension().is_some() {
+        ".crp"
+    } else {
+        ".txt.crp"
+    });
+    PathBuf::from(s)
+}
+
 /// Archivos que cifrar a partir de lo elegido o arrastrado: los archivos tal
 /// cual y, de cada carpeta, sus archivos directos (sin subcarpetas). Se omiten
 /// los contenedores `.crp` y los repetidos; el orden se conserva.
@@ -581,6 +596,18 @@ mod tests {
 
         let c = check_recipients(&all, &[fp(1), fp(2), fp(4)]);
         assert!(c.warnings.iter().any(|w| w.contains("varias identidades")));
+    }
+
+    #[test]
+    fn a_note_is_saved_as_a_container() {
+        for (chosen, saved) in [
+            ("nota", "nota.txt.crp"),
+            ("nota.md", "nota.md.crp"),
+            ("nota.txt.crp", "nota.txt.crp"),
+            ("NOTA.CRP", "NOTA.CRP"),
+        ] {
+            assert_eq!(note_output(Path::new(chosen)), Path::new(saved));
+        }
     }
 
     #[test]

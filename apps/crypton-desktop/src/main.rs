@@ -199,10 +199,11 @@ fn main() -> std::process::ExitCode {
         eframe::run_native(
             "CRYPTON",
             options,
-            Box::new(move |_cc| {
+            Box::new(move |cc| {
                 #[cfg(windows)]
-                _cc.egui_ctx
+                cc.egui_ctx
                     .add_plugin(clipboard::PrivateClipboard(clipboard::copy_private));
+                app::away::listen(&cc.egui_ctx);
                 let mut app = app::CryptonApp::new(home, profile, startup);
                 app.open_after_unlock(open);
                 app.keep_window(window);

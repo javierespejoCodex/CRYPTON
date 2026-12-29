@@ -218,7 +218,7 @@ pub(super) fn damaged_medium(dir: &std::path::Path) -> (Startup, [u8; 32], std::
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::logic::Section;
     use crate::worker::Job;
@@ -227,7 +227,7 @@ mod tests {
 
     const CRED: &str = "vigilancia-larga-88";
 
-    fn open(home: &Path, startup: Startup) -> CryptonApp {
+    pub(in crate::app) fn open(home: &Path, startup: Startup) -> CryptonApp {
         let cred = || Credential::new(CRED.into());
         let mut app = CryptonApp::new(home.to_path_buf(), Profile::Minimal, startup);
         app.submit(
@@ -251,12 +251,14 @@ mod tests {
     }
 
     #[test]
-    fn messages_are_hidden_from_screen_captures_only_while_visible() {
+    fn everything_is_hidden_from_screen_captures_unless_allowed() {
         let dir = tempfile::tempdir().unwrap();
         use egui::ViewportCommand::ContentProtected;
         let mut app = open(dir.path(), Startup::NotPortable);
-        let mut sent = |section| {
+        let mut sent = |section, allow, note: bool| {
             app.section = section;
+            app.prefs.allow_captures = allow;
+            app.enc.note = note.then(|| crypton_api::Secret::new("nota".into()));
             let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
                 app.mail_housekeeping(ui.ctx());
             });
@@ -268,10 +270,15 @@ mod tests {
                 .filter(|c| matches!(c, ContentProtected(_)))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(sent(Section::Home), []);
-        assert_eq!(sent(Section::Messages), [ContentProtected(true)]);
-        assert_eq!(sent(Section::Messages), [], "una sola vez");
-        assert_eq!(sent(Section::Home), [ContentProtected(false)]);
+        let (hidden, shown) = ([ContentProtected(true)], [ContentProtected(false)]);
+        assert_eq!(sent(Section::Home, false, false), hidden);
+        assert_eq!(sent(Section::Home, false, false), [], "una sola vez");
+        assert_eq!(sent(Section::Home, true, false), shown);
+        // Aunque se permitan, los textos privados no salen.
+        assert_eq!(sent(Section::Messages, true, false), hidden);
+        assert_eq!(sent(Section::Encrypt, true, false), shown);
+        assert_eq!(sent(Section::Encrypt, true, true), hidden);
+        assert_eq!(sent(Section::Home, true, true), shown);
     }
 
     /// Una pasada real, con su hilo.
