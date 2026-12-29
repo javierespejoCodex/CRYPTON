@@ -221,7 +221,7 @@ fn unlocked(home: PathBuf) -> CryptonApp {
 }
 
 /// Espera a que termine la operación en curso y la entrega a la app.
-fn settle(app: &mut CryptonApp) {
+pub(super) fn settle(app: &mut CryptonApp) {
     for _ in 0..6000 {
         match app.worker.poll() {
             Some(d) => {
@@ -253,6 +253,7 @@ fn shot(
         .build_ui_state(|ui, app: &mut CryptonApp| app.draw(ui), app);
     harness.run_steps(2);
     let ctx = harness.ctx.clone();
+    harness.input_mut().focused = !name.ends_with("sin-foco");
     prepare(harness.state_mut(), &ctx);
     settle(harness.state_mut());
     harness.run_steps(4);
@@ -400,6 +401,19 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
         };
         a.last_check = Some((crypton_api::now_unix(), "comprobación de Guardian"));
     });
+    let copies = tempfile::tempdir().unwrap();
+    app = shot(out, "56-guardian-otra-copia", width, app, |a, ctx| {
+        a.section = Section::Guardian;
+        let (_, key, package) = super::watch::damaged_medium(copies.path());
+        a.release_key = Some(key);
+        a.check_copy(ctx, &package);
+        settle(a);
+    });
+    app = shot(out, "56-guardian-copia-alterada", width, app, |a, ctx| {
+        a.check_copy(ctx, &copies.path().join("CRYPTON"));
+    });
+    app.copy_check = None;
+    app.release_key = None;
     app = shot(out, "55-guardian-plan", width, app, |a, _| {
         let temp = a.home.join(".crypton-resto.tmp");
         let old = std::time::SystemTime::now() - Duration::from_secs(3600);
@@ -512,7 +526,7 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
         a.help.query = "he olvidado la contraseña".into();
     });
     app = shot(out, "80-ayuda-ficha", width, app, |a, _| {
-        a.help.card = Some("Cifrar un archivo".into());
+        a.help.card = Some(crate::help::help().cards[0].title.clone());
     });
     app = shot(out, "81-inicio-avisos", width, app, |a, _| {
         a.help.open = false;
@@ -597,6 +611,12 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
         app = shot(out, "72-oscuro-mensaje", width, app, |_, _| {});
         app.prefs.appearance = None;
     }
+    app = shot(out, "71-mensaje-sin-foco", width, app, |_, _| {});
+    app = shot(out, "71-mensaje-aviso-bloqueo", width, app, |a, _| {
+        let then = crypton_api::now_unix() + 20 - a.session.inactivity_timeout();
+        let c = crypton_api::SessionCredential::new(&cred());
+        a.session.on_authenticated(c, then);
+    });
     app = shot(out, "73-mensaje-borrar", width, app, |a, _| {
         a.mail.ask(false)
     });
@@ -1269,4 +1289,134 @@ fn failed_logins_are_told_and_help_needs_no_session() {
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(!h.state().help.open);
+}
+
+/// Al usar otra ventana, los textos privados dejan de verse y siguen ahí al volver.
+#[test]
+fn private_texts_are_covered_without_focus() {
+    const NOTE: &str = "Las llaves están bajo la maceta";
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _, _) = fixture(dir.path());
+    letters(dir.path(), &home, &["carta.crp".into()]);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 1500.0))
+        .build_ui_state(|ui, app: &mut CryptonApp| app.draw(ui), unlocked(home));
+    let focus = |h: &mut Harness<'_, CryptonApp>, on: bool| {
+        h.input_mut().focused = on;
+        h.run_steps(3);
+    };
+    let seen = |h: &Harness<'_, CryptonApp>, text: &str| {
+        let has = |n: &egui_kittest::Node<'_>| {
+            let n = n.accesskit_node();
+            [n.label(), n.value()]
+                .into_iter()
+                .flatten()
+                .any(|t| t.contains(text))
+        };
+        h.root().children_recursive().any(|n| has(&n))
+    };
+
+    // Una nota a medio escribir.
+    let app = h.state_mut();
+    app.section = Section::Encrypt;
+    app.start_note();
+    app.enc.note.as_mut().unwrap().expose_mut().push_str(NOTE);
+    let editor = super::encrypt::note_id();
+    h.run_steps(2);
+    h.ctx.memory_mut(|m| m.request_focus(editor));
+    h.run_steps(2);
+    assert!(seen(&h, NOTE));
+    focus(&mut h, false);
+    assert!(!seen(&h, NOTE));
+    assert!(seen(&h, tr("Oculto mientras usas otra ventana")));
+    focus(&mut h, true);
+    assert!(seen(&h, NOTE));
+    assert!(
+        h.ctx.memory(|m| m.has_focus(editor)),
+        "se sigue escribiendo"
+    );
+
+    // Un mensaje abierto.
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.receive_file(&ctx, dir.path().join("carta.crp"));
+    settle(app);
+    app.mail.reveal();
+    h.run_steps(2);
+    settle(h.state_mut());
+    h.run_steps(2);
+    assert!(seen(&h, "Quedamos el jueves"));
+    focus(&mut h, false);
+    assert!(!seen(&h, "Quedamos el jueves"));
+
+    // Lo que no es privado no se tapa, y se puede desactivar.
+    h.state_mut().prefs.never_cover = true;
+    h.run_steps(2);
+    assert!(seen(&h, "Quedamos el jueves"));
+    h.state_mut().prefs.never_cover = false;
+    h.state_mut().section = Section::Guardian;
+    h.run_steps(2);
+    assert!(!seen(&h, tr("Oculto mientras usas otra ventana")));
+}
+
+/// El aviso sale antes del bloqueo, no alarga la sesión y se va con la actividad.
+#[test]
+fn the_lock_is_announced() {
+    use egui::{UserAttentionType, ViewportCommand};
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _, _) = fixture(dir.path());
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(|ui, app: &mut CryptonApp| app.draw(ui), unlocked(home));
+    let idle_for = |app: &mut CryptonApp, secs: u64| {
+        let then = crypton_api::now_unix() - secs;
+        app.session
+            .on_authenticated(crypton_api::SessionCredential::new(&cred()), then);
+    };
+    let calls = |app: &mut CryptonApp| -> Vec<UserAttentionType> {
+        let ctx = egui::Context::default();
+        let mut o = ctx.run_ui(Default::default(), |ui| app.call_before_lock(ui.ctx()));
+        o.textures_delta.clear();
+        let all = o.viewport_output.values().flat_map(|v| v.commands.clone());
+        all.filter_map(|c| match c {
+            ViewportCommand::RequestUserAttention(k) => Some(k),
+            _ => None,
+        })
+        .collect()
+    };
+    let timeout = h.state().session.inactivity_timeout();
+    let shown = |h: &Harness<'_, CryptonApp>| {
+        h.query_by_label_contains("La sesión se bloquea en")
+            .is_some()
+    };
+
+    h.run_steps(2);
+    idle_for(h.state_mut(), timeout - 60);
+    h.run_steps(2);
+    assert!(!shown(&h) && calls(h.state_mut()).is_empty());
+
+    idle_for(h.state_mut(), timeout - 20);
+    h.run_steps(2);
+    assert!(shown(&h));
+    assert!(h
+        .query_by_label("Se perderá lo que estás escribiendo.")
+        .is_none());
+    h.state_mut().mail.text = "a medias".into();
+    h.run_steps(2);
+    assert!(h
+        .query_by_label("Se perderá lo que estás escribiendo.")
+        .is_some());
+    assert_eq!(calls(h.state_mut()), [UserAttentionType::Informational]);
+    assert!(calls(h.state_mut()).is_empty(), "se avisa una vez");
+    let left = h.state().seconds_to_lock(crypton_api::now_unix()).unwrap();
+    assert!(left <= 20, "enseñar el aviso no alarga la sesión: {left}");
+
+    h.key_press(egui::Key::A);
+    h.run_steps(2);
+    assert!(!shown(&h) && h.state().active());
+    assert_eq!(calls(h.state_mut()), [UserAttentionType::Reset]);
+
+    idle_for(h.state_mut(), timeout);
+    h.run_steps(2);
+    assert!(!shown(&h) && !h.state().active());
 }

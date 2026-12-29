@@ -4,9 +4,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use crate::i18n::{self, Lang};
+
 /// Por debajo de esta nota, la ficha no tiene que ver con lo que se pregunta.
 /// Es la de `ayuda/pagina.js`.
-const MIN_SCORE: f64 = 2.01;
+const MIN_SCORE: f64 = 2.03;
 
 #[derive(Debug)]
 pub struct Card {
@@ -19,28 +21,65 @@ pub struct Card {
 
 #[derive(Debug)]
 pub struct Help {
+    lang: Lang,
     pub cards: Vec<Card>,
     /// Tema y sus fichas.
     pub topics: Vec<(String, Vec<String>)>,
 }
 
+/// La ayuda en el idioma de la interfaz.
 pub fn help() -> &'static Help {
-    static HELP: OnceLock<Help> = OnceLock::new();
-    HELP.get_or_init(|| Help {
-        cards: parse(include_str!("../../../ayuda/fichas.md")),
-        topics: include_str!("../../../ayuda/temas.txt")
-            .lines()
-            .filter_map(|l| l.split_once(": "))
-            .map(|(t, c)| (t.into(), c.split(" | ").map(str::to_owned).collect()))
-            .collect(),
-    })
+    help_in(i18n::lang())
+}
+
+fn help_in(lang: Lang) -> &'static Help {
+    static ES: OnceLock<Help> = OnceLock::new();
+    static EN: OnceLock<Help> = OnceLock::new();
+    match lang {
+        Lang::Es => ES.get_or_init(|| {
+            Help::new(
+                lang,
+                include_str!("../../../ayuda/fichas.md"),
+                include_str!("../../../ayuda/temas.txt"),
+            )
+        }),
+        Lang::En => EN.get_or_init(|| {
+            Help::new(
+                lang,
+                include_str!("../../../ayuda/fichas.en.md"),
+                include_str!("../../../ayuda/temas.en.txt"),
+            )
+        }),
+    }
 }
 
 /// Palabras que no dicen de qué se habla.
-const EMPTY: &str = "a al algo ante aqui asi aun cada como con cual cuando de del desde donde e el ella ellos en entre era es esa ese eso esta este esto estoy ha han hasta hay he la las le les lo los mas me mi mis muy ni no nos o os para pero por porque que quien quiero se ser si sin sobre son su sus tan te tengo ti tiene tu tus un una uno unos y ya yo puedo puede hago hacer crypton cripton ver dime cosa q";
+const EMPTY_ES: &str = "a al algo ante aqui asi aun cada como con cual cuando de del desde donde e el ella ellos en entre era es esa ese eso esta este esto estoy ha han hasta hay he la las le les lo los mas me mi mis muy ni no nos o os para pero por porque que quien quiero se ser si sin sobre son su sus tan te tengo ti tiene tu tus un una uno unos y ya yo puedo puede hago hacer crypton cripton ver dime cosa q";
+
+const EMPTY_EN: &str = "a about all am an and any are as at be been but by can cannot could did do does doesn doing don for from get gets give go got had has have he her him his how if in into is isn it its just ll me my no not of on or our please re say says she should so some someone tell than that the their them then there these they thing this to too up ve want was we what when where which who why will with won would you your crypton";
 
 /// Formas distintas de decir lo mismo.
-fn same(word: &str) -> &str {
+fn same(lang: Lang, word: &str) -> &str {
+    if lang == Lang::En {
+        return match word {
+            "credential" | "passphrase" | "passwd" | "pwd" | "passcode" => "password",
+            "pendrive" | "stick" | "flash" | "thumb" => "usb",
+            "encipher" => "encrypt",
+            "unencrypted" => "plain",
+            "decipher" => "decrypt",
+            "phone" | "mobile" | "cellphone" | "smartphone" => "iphone",
+            "pc" | "laptop" | "machine" => "computer",
+            "friend" => "contact",
+            "screenshots" => "screenshot",
+            "kaspersky" | "avast" => "antivirus",
+            "erase" | "remove" | "removed" | "removing" => "delete",
+            "photo" | "photos" | "pictures" | "pics" => "picture",
+            "mail" | "mails" => "email",
+            "login" => "sign",
+            "licence" => "license",
+            w => w,
+        };
+    }
     match word {
         "credencial" | "password" | "contrasenya" | "contrasena" | "clave" => "contraseña",
         "pendrive" | "pincho" | "memoria" => "usb",
@@ -71,13 +110,15 @@ fn plain(text: &str) -> String {
 }
 
 /// La palabra sin su terminación.
-fn stem(word: &str) -> String {
-    const ENDINGS: [&str; 22] = [
+fn stem(lang: Lang, word: &str) -> String {
+    const EN: [&str; 9] = ["ing", "ies", "ied", "ed", "es", "er", "s", "e", "y"];
+    const ES: [&str; 22] = [
         "iendo", "ando", "ados", "adas", "idos", "idas", "ado", "ada", "ido", "ida", "ar", "er",
         "ir", "es", "as", "os", "an", "en", "s", "a", "e", "o",
     ];
+    let endings: &[&str] = if lang == Lang::En { &EN } else { &ES };
     let chars = word.chars().count();
-    let end = ENDINGS.iter().find(|e| word.ends_with(**e)).unwrap_or(&"");
+    let end = endings.iter().find(|e| word.ends_with(**e)).unwrap_or(&"");
     let keep = chars - end.len();
     let n = if keep >= 3 { keep } else { chars };
     word.chars().take(n.min(6)).collect()
@@ -91,10 +132,11 @@ fn split(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn words(text: &str) -> Vec<String> {
-    let useful = |w: &String| w.chars().count() > 1 && !EMPTY.split(' ').any(|e| e == w);
+fn words(lang: Lang, text: &str) -> Vec<String> {
+    let empty = if lang == Lang::En { EMPTY_EN } else { EMPTY_ES };
+    let useful = |w: &String| w.chars().count() > 1 && !empty.split(' ').any(|e| e == w);
     let all = split(text).into_iter().filter(useful);
-    all.map(|w| stem(&plain(same(&w)))).collect()
+    all.map(|w| stem(lang, &plain(same(lang, &w)))).collect()
 }
 
 /// Trozos de tres letras: comparan frases enteras aunque tengan faltas.
@@ -125,12 +167,12 @@ fn almost(a: &str, b: &str) -> bool {
             && after(x, 2) == after(y, 2))
 }
 
-fn parse(md: &str) -> Vec<Card> {
+fn parse(lang: Lang, md: &str) -> Vec<Card> {
     let md = format!("\n{}", md.replace('\r', ""));
-    md.split("\n# ").skip(1).map(card).collect()
+    md.split("\n# ").skip(1).map(|b| card(lang, b)).collect()
 }
 
-fn card(block: &str) -> Card {
+fn card(lang: Lang, block: &str) -> Card {
     let mut lines = block.lines();
     let title = lines.next().unwrap_or_default().trim().to_owned();
     let (mut keys, mut phrases, mut see, mut text) = ("", "", vec![], vec![]);
@@ -154,7 +196,7 @@ fn card(block: &str) -> Card {
         (&phrases.join(" "), 2.0),
         (&text, 0.5),
     ] {
-        for w in words(part).into_iter().collect::<HashSet<_>>() {
+        for w in words(lang, part).into_iter().collect::<HashSet<_>>() {
             *weight.entry(w).or_insert(0.0) += n;
         }
     }
@@ -172,6 +214,17 @@ fn card(block: &str) -> Card {
 }
 
 impl Help {
+    fn new(lang: Lang, cards: &str, topics: &str) -> Self {
+        let topics = topics.lines().filter_map(|l| l.split_once(": "));
+        Self {
+            lang,
+            cards: parse(lang, cards),
+            topics: topics
+                .map(|(t, c)| (t.into(), c.split(" | ").map(str::to_owned).collect()))
+                .collect(),
+        }
+    }
+
     pub fn get(&self, title: &str) -> Option<&Card> {
         self.cards.iter().find(|c| c.title == title)
     }
@@ -184,7 +237,7 @@ impl Help {
             *times.entry(w).or_insert(0.0) += 1.0;
         }
         let mut asked: HashMap<&str, f64> = HashMap::new();
-        for w in words(question) {
+        for w in words(self.lang, question) {
             if let Some((k, _)) = times.get_key_value(w.as_str()) {
                 asked.insert(k, 1.0);
             } else if w.chars().count() > 3 {
@@ -217,20 +270,21 @@ mod tests {
 
     #[test]
     fn every_card_is_in_one_topic_and_its_links_work() {
-        let h = help();
-        assert!(h.cards.len() > 70 && h.topics.len() > 5);
-        let listed: Vec<_> = h.topics.iter().flat_map(|(_, c)| c).collect();
-        assert_eq!(listed.len(), h.cards.len());
-        for c in &h.cards {
-            assert_eq!(
-                listed.iter().filter(|t| **t == &c.title).count(),
-                1,
-                "{}",
-                c.title
-            );
-            assert!(!c.text.is_empty(), "{}", c.title);
-            for s in &c.see {
-                assert!(h.get(s).is_some(), "«{}» enlaza a «{s}»", c.title);
+        for h in Lang::ALL.map(help_in) {
+            assert!(h.cards.len() > 70 && h.topics.len() > 5);
+            let listed: Vec<_> = h.topics.iter().flat_map(|(_, c)| c).collect();
+            assert_eq!(listed.len(), h.cards.len());
+            for c in &h.cards {
+                assert_eq!(
+                    listed.iter().filter(|t| **t == &c.title).count(),
+                    1,
+                    "{}",
+                    c.title
+                );
+                assert!(!c.text.is_empty(), "{}", c.title);
+                for s in &c.see {
+                    assert!(h.get(s).is_some(), "«{}» enlaza a «{s}»", c.title);
+                }
             }
         }
     }
@@ -238,12 +292,17 @@ mod tests {
     /// Lo mismo que `ayuda/probar.cjs`: el buscador no puede ser peor aquí.
     #[test]
     fn the_questions_find_their_card() {
-        let text = include_str!("../../../ayuda/preguntas.json");
-        let all: serde_json::Value = serde_json::from_str(text).unwrap();
+        let es = include_str!("../../../ayuda/preguntas.json");
+        let en = include_str!("../../../ayuda/preguntas.en.json");
+        let read = |t| serde_json::from_str::<Vec<serde_json::Value>>(t).unwrap();
+        let all = [(Lang::Es, read(es)), (Lang::En, read(en))];
         let mut wrong = vec![];
-        for q in all.as_array().unwrap() {
+        for (lang, q) in all
+            .iter()
+            .flat_map(|(l, qs)| qs.iter().map(move |q| (*l, q)))
+        {
             let ask = q["pregunta"].as_str().unwrap();
-            let found = help().search(ask);
+            let found = help_in(lang).search(ask);
             let titles: Vec<_> = found.iter().take(3).map(|c| c.title.as_str()).collect();
             let good = match &q["ficha"] {
                 serde_json::Value::Null => titles.is_empty(),
@@ -263,8 +322,18 @@ mod tests {
 
     #[test]
     fn strange_questions_do_no_harm() {
-        for q in ["", " ", "ñ", "💥💥", "a\u{301}", "¿¿??", &"x".repeat(5000)] {
-            help().search(q);
+        for q in [
+            "",
+            " ",
+            "ñ",
+            "💥💥",
+            "a\u{301}",
+            "¿¿??",
+            &"x".repeat(5000),
+            "constructor",
+        ] {
+            help_in(Lang::Es).search(q);
+            help_in(Lang::En).search(q);
         }
     }
 }

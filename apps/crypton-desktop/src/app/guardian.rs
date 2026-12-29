@@ -269,6 +269,8 @@ impl CryptonApp {
         });
         ui.add_space(4.0);
 
+        self.copy_card(ui);
+
         // --- Rastros en este equipo (R13)
         theme::card(ui, tr("Rastros en este equipo"), |ui| {
             ui.label(

@@ -172,10 +172,7 @@ impl CryptonApp {
         // Windows no incluye la ventana en capturas, grabaciones ni pantallas
         // compartidas. En Linux no hay equivalente. Se puede permitir, salvo donde
         // hay textos privados.
-        let private = !self.prefs.allow_captures
-            || messages
-            || self.dec.text.is_some()
-            || (self.section == Section::Encrypt && self.enc.note.is_some());
+        let private = !self.prefs.allow_captures || self.private_text();
         if private != self.capture_blocked {
             self.capture_blocked = private;
             ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(private));

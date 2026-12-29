@@ -1,7 +1,7 @@
 # CRYPTON
 
 Plataforma criptográfica modular, portable y *offline-first*.
-**Versión 1.3.0 — cuarta versión entregable: archivos cifrados, medio USB portable, mensajes en archivos y Guardian (etapas 1 a 4).**
+**Versión 1.4.0 — quinta versión entregable: archivos cifrados, medio USB portable, mensajes en archivos y Guardian (etapas 1 a 4).**
 Qué cambia y cómo actualizar: [CHANGELOG.md](CHANGELOG.md).
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no

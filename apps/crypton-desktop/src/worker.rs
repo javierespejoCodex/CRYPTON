@@ -9,6 +9,7 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use crate::i18n::{self, tr, tr_dyn, trf};
 use crate::mail::{self, MailDone};
+use crypton_api::portable::{verify_medium, MediumReport};
 use crypton_api::{
     AccountSummary, BackupStatus, ContactImport, Credential, Crypton, DecryptReport,
     DiagnosticReport, EncryptChoices, EncryptReport, Error, FailedLogins, Fingerprint,
@@ -42,6 +43,11 @@ pub enum Job {
     /// Borra de una carpeta los restos de operaciones cortadas de golpe.
     RemoveUnfinished {
         folder: PathBuf,
+    },
+    /// Comprueba otra copia de CRYPTON con la clave de publicación de esta.
+    CheckCopy {
+        root: PathBuf,
+        key: Option<[u8; 32]>,
     },
     /// Borra un archivo que se descifró en esta sesión.
     RemovePlain {
@@ -269,6 +275,7 @@ impl Job {
             Job::Inspect { .. } => tr("Leyendo metadatos…"),
             Job::CopyFile { .. } => tr("Copiando el contenedor…"),
             Job::RemoveUnfinished { .. } => tr("Borrando restos…"),
+            Job::CheckCopy { .. } => tr("Comprobando la copia de CRYPTON…"),
             Job::RemovePlain { .. } => tr("Borrando el archivo…"),
             Job::RemoveOriginals { .. } => tr("Comprobando y borrando…"),
             Job::Backup { .. } => tr("Guardando la copia de seguridad…"),
@@ -284,7 +291,11 @@ impl Job {
     pub fn uses_session_credential(&self) -> bool {
         !matches!(
             self,
-            Job::Init { .. } | Job::Unlock { .. } | Job::Restore { .. } | Job::VerifyBackup { .. }
+            Job::Init { .. }
+                | Job::Unlock { .. }
+                | Job::Restore { .. }
+                | Job::VerifyBackup { .. }
+                | Job::CheckCopy { .. }
         )
     }
 
@@ -317,6 +328,8 @@ pub enum Outcome {
     /// Carpeta limpiada y restos que había.
     UnfinishedRemoved(PathBuf, usize),
     PlainRemoved(PathBuf),
+    /// Copia de CRYPTON comprobada, o por qué no se ha podido.
+    CopyChecked(PathBuf, Result<MediumReport, String>),
     OriginalsRemoved {
         removed: usize,
         /// Los que no se borraron y por qué.
@@ -520,6 +533,10 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         let s = Crypton::verify_backup(&path, account.as_deref(), &credential, kf.as_ref())?;
         return Ok(Outcome::Message(trf("Copia válida: perfil {}, {} cuentas, {} identidades ({} activas), {} contactos; todas las claves se pueden desellar.", &[&s.profile, &s.accounts, &s.identities, &s.active_identities, &s.contacts])));
     }
+    if let Job::CheckCopy { root, key } = job {
+        let r = verify_medium(&root, key.as_ref()).map_err(|e| tr_dyn(&e.to_string()));
+        return Ok(Outcome::CopyChecked(root, r));
+    }
     if let Job::Init {
         home,
         profile,
@@ -561,7 +578,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
     }
     match job {
         Job::Init { .. } | Job::Restore { .. } => unreachable!("tratado arriba"),
-        Job::VerifyBackup { .. } => unreachable!("tratado arriba"),
+        Job::VerifyBackup { .. } | Job::CheckCopy { .. } => unreachable!("tratado arriba"),
         Job::ChangeCredential { current, new } => {
             c.change_credential(&current, &new)?;
             Ok(Outcome::CredentialChanged(new))

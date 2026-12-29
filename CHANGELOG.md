@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.0] — 2026-12-30
+
+Cifrado, formatos y almacén no cambian.
+
+- **Comprobar otra copia de CRYPTON** desde *Guardian*: un USB o un paquete descargado, con la clave de publicación que lleva el programa y sin
+  ejecutar nada de esa carpeta. Hasta ahora solo se podía con la CLI.
+- **Portapapeles (Windows):** lo que se copia desde CRYPTON se quita a los 30 segundos, al bloquear la sesión y al cerrar. Si después se ha copiado
+  otra cosa, no se toca.
+- **Textos privados ocultos sin foco:** los mensajes, las notas y los textos abiertos dejan de dibujarse mientras se usa otra ventana. Se puede
+  desactivar en *Configuración*.
+- **Aviso antes del bloqueo por inactividad**, 30 segundos antes. No alarga la sesión: solo lo hace mover el ratón o pulsar una tecla.
+- **Ayuda en inglés**, dentro de la aplicación y como página, con tres fichas nuevas en los dos idiomas.
+- La página de ayuda dejaba de responder si se buscaba la palabra «constructor».
+
 ## [1.3.0] — 2026-12-29
 
 Cifrado, formatos y almacén no cambian.

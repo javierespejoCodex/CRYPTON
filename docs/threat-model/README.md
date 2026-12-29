@@ -52,6 +52,7 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
 | Restos sin cifrar tras un corte de golpe | Al volver a descifrar en esa carpeta se avisa y se ofrece borrarlos; también con `crypton host clean-leftovers` | IT |
 | Equipo desatendido con la sesión abierta | Se bloquea por inactividad, con Windows, al suspender y al retirar los datos | `app/away.rs` |
+| Alguien mira la pantalla mientras se usa otra ventana | Los textos privados dejan de dibujarse sin foco (se puede desactivar) | `private_texts_are_covered_without_focus` |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
@@ -151,8 +152,8 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 * **Interfaz gráfica.** Mientras la sesión de escritorio está activa, la credencial se guarda en
   memoria (en páginas bloqueadas, borradas al bloquear la sesión). Además, el texto tecleado pasa por los búferes
   de egui y del sistema de ventanas, que no se pueden borrar desde CRYPTON.
-* **Portapapeles.** En Windows, lo que copias desde CRYPTON no entra en el historial (Win+V) ni se sube a la nube, pero cualquier
-  programa abierto puede leerlo hasta que copies otra cosa. En Linux depende del escritorio: algunos guardan historial.
+* **Portapapeles.** En Windows, lo que copias desde CRYPTON no entra en el historial (Win+V) ni se sube a la nube, y se quita a los
+  30 segundos, al bloquear y al cerrar. Mientras está, cualquier programa abierto puede leerlo; si CRYPTON se cierra a la fuerza, se queda. En Linux no se quita y depende del escritorio: algunos guardan historial.
 * **Memoria.** Se borran los buffers sensibles cuando el lenguaje lo permite, pero no se impide
   el volcado a disco de toda ella: solo la credencial de la sesión y el archivo de clave están fuera de la paginación. La hibernación la copia
   entera; contra eso, cifra el disco (BitLocker, LUKS). Al fallar, el proceso no deja volcados, y otro programa del mismo usuario

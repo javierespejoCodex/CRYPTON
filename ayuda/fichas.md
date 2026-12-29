@@ -158,18 +158,18 @@ Sin tu contraseña (y el archivo de clave, si lo usas) no se puede abrir tu cuen
 claves: antivirus, cuarentena, avast, norton, kaspersky, amenaza, bloquea, no me deja abrir, no se abre, 360, defender, no tiene acceso
 frases: antivirus | avast lo elimina | lo pone en cuarentena | dice que es un troyano | ha desaparecido el programa
 Puede pasar porque es un programa poco conocido. **No desactives el antivirus ni excluyas el USB entero.**
-1. Comprueba tu CRYPTON desde otra copia de confianza: `crypton medium verify --root <carpeta>`.
+1. Comprueba tu CRYPTON desde otra copia de confianza: **Guardian** › *Comprobar otra copia de CRYPTON*, o `crypton medium verify --root <carpeta>`.
 2. Solo si está íntegro, añade `crypton-desktop.exe` y `crypton.exe` a la lista de confianza del antivirus.
 
 # Windows avisa de «editor desconocido»
 claves: editor desconocido, windows protegió, smartscreen, virus, aviso
 frases: windows protegió su equipo | sale una pantalla azul al abrirlo | no reconoce el programa
-Aparece porque los programas no llevan una firma de código reconocida por Windows. Ese aviso no dice que sea un virus, pero tampoco que no lo sea: comprueba que tu copia es la original con `crypton medium verify --root <carpeta>`, ejecutado desde otra copia de confianza, antes de continuar.
+Aparece porque los programas no llevan una firma de código reconocida por Windows. Ese aviso no dice que sea un virus, pero tampoco que no lo sea: antes de continuar, comprueba que tu copia es la original desde otro CRYPTON de confianza, en **Guardian** › *Comprobar otra copia de CRYPTON*.
 
 # El software está alterado o hay que repararlo
 claves: alterado, reparar, íntegro, código 8, dañado, biblioteca ajena
 frases: el software de este medio no es íntegro | archivo ajeno junto a los programas | hay bibliotecas que no son de CRYPTON
-**No escribas tu contraseña en un programa que avisa de que está alterado.** Compruébalo desde otra copia de confianza con `crypton medium verify --root <carpeta>`. Reparar no necesita tu contraseña y no toca tus datos. Si no sabes de dónde ha salido el cambio, descarga el paquete de nuevo en una carpeta nueva.
+**No escribas tu contraseña en un programa que avisa de que está alterado.** Compruébalo desde otra copia de confianza, en **Guardian** › *Comprobar otra copia de CRYPTON* o con `crypton medium verify --root <carpeta>`. Reparar no necesita tu contraseña y no toca tus datos. Si no sabes de dónde ha salido el cambio, descarga el paquete de nuevo en una carpeta nueva.
 
 # Linux: permiso denegado o no se abre
 claves: linux, permiso denegado, glibc, mint, chmod
@@ -182,10 +182,20 @@ claves: captura, negra, negro, pantallazo, grabar pantalla
 frases: no puedo hacer pantallazo | se ve negro al compartir pantalla
 Es a propósito. En Windows, CRYPTON no aparece en capturas, grabaciones ni pantallas compartidas. Si lo necesitas, desmarca *Ocultar CRYPTON en las capturas de pantalla* en **Configuración**. Los mensajes, las notas y los textos abiertos se ocultan siempre.
 
+# El texto se oculta al cambiar de ventana
+claves: oculto, tapado, en blanco, otra ventana, cambiar de ventana, detrás
+frases: oculto mientras usas otra ventana | desaparece el mensaje al pinchar en otro programa | copiar a mano mirando el texto
+Es a propósito, para que no lo lea quien mire tu pantalla. Los mensajes, las notas y los textos abiertos se ocultan mientras usas otro programa y vuelven al regresar a CRYPTON: no se pierde nada. Si necesitas tenerlos a la vista, desmarca *Ocultar mensajes, notas y textos abiertos al usar otra ventana* en **Configuración**. No protege de un programa malicioso.
+
+# Lo que copio desaparece del portapapeles
+claves: portapapeles, pegar, copiar y pegar, ctrl v, win v, historial del portapapeles, 30 segundos
+frases: no me deja pegar | no se pega nada | se ha borrado lo que copié | no sale en el historial del portapapeles
+En Windows, lo que copias desde CRYPTON se quita del portapapeles a los 30 segundos, y también al bloquear la sesión o cerrar la aplicación. No entra en el historial (Win+V) ni en la nube. Si lo necesitabas, cópialo otra vez. Si mientras tanto copias otra cosa, CRYPTON no la toca. Mientras está ahí, otro programa puede leerlo.
+
 # Bloqueo automático de la sesión
 claves: me echa, me saca, sesión abierta, más rato, sesión, bloqueo, vuelve a pedir la contraseña, pide otra vez, entrar de nuevo, bloquear, inactividad, tiempo, minutos, se cierra sola
-frases: me echa del programa | se cierra la sesión sola | me pide entrar otra vez | que no se bloquee
-La sesión se bloquea sola tras 5 minutos sin actividad. En **Configuración** › *Bloquear sin actividad tras* puedes elegir 1, 2, 5, 10 o 15 minutos; no se puede quitar. También se bloquea al retirar el USB y, en Windows, al bloquear o suspender el equipo. Para bloquearla al momento, pulsa **Ctrl+L**. Si has dejado archivos descifrados en el disco, la pantalla de acceso dice cuántos.
+frases: me echa del programa | se cierra la sesión sola | me pide entrar otra vez | que no se bloquee | la sesión se bloquea en
+La sesión se bloquea sola tras 5 minutos sin actividad. En **Configuración** › *Bloquear sin actividad tras* puedes elegir 1, 2, 5, 10 o 15 minutos; no se puede quitar. CRYPTON avisa 30 segundos antes: para seguir, mueve el ratón o pulsa una tecla. También se bloquea al retirar el USB y, en Windows, al bloquear o suspender el equipo. Para bloquearla al momento, pulsa **Ctrl+L**. Si has dejado archivos descifrados en el disco, la pantalla de acceso dice cuántos.
 
 # Se cortó la luz mientras descifraba
 claves: de golpe, en mitad, a medias, se colgó, se apagó, luz, apagón, apagado, cortado, interrumpido, resto, tmp, se cerró
@@ -355,12 +365,22 @@ CRYPTON no se actualiza solo ni avisa de versiones nuevas, porque no se conecta 
 1. Haz una copia de seguridad.
 2. Descarga el paquete nuevo solo de la página oficial.
 3. Si lo usas desde un USB: `crypton medium install --from <paquete>\CRYPTON --to <usb>\CRYPTON`. Solo acepta paquetes firmados y más recientes, y no toca tus datos.
-ver: Descargar CRYPTON sin riesgos | Hacer una copia de seguridad
+ver: Descargar CRYPTON sin riesgos | Comprobar si un CRYPTON es auténtico
 
 # Descargar CRYPTON sin riesgos
-claves: descargar, bajar, bajo, original, falso, página oficial, github, auténtico
+claves: descargar, bajar, bajo, original, falso, página oficial, github
 frases: de dónde lo bajo | cómo sé que es el bueno | dónde está la web oficial
-Descárgalo solo de su página oficial: `github.com/javierespejoCodex/CRYPTON`, apartado *Releases*. No uses copias de otras webs ni de grupos. Compara la huella del archivo con la publicada en `SHA256SUMS`. Si ya tienes un CRYPTON de confianza, comprueba el nuevo con `crypton medium verify --root <carpeta>`. La primera vez no hay con qué compararlo: un programa falso podría decir que es auténtico.
+Descárgalo solo de su página oficial: `github.com/javierespejoCodex/CRYPTON`, apartado *Releases*. No uses copias de otras webs ni de grupos. Compara la huella del archivo con la publicada en `SHA256SUMS`. Si ya tienes un CRYPTON de confianza, comprueba el nuevo con él. La primera vez no hay con qué compararlo: un programa falso podría decir que es auténtico.
+ver: Comprobar si un CRYPTON es auténtico
+
+# Comprobar si un CRYPTON es auténtico
+claves: auténtico, comprobar una copia, comprobar el usb, comprobar el paquete, manipulado, otra copia
+frases: este usb es el original | me han dado crypton en un usb | comprobar el paquete antes de usarlo | alguien ha cambiado el programa
+1. Abre un CRYPTON **en el que ya confíes** y ve a **Guardian** › *Comprobar otra copia de CRYPTON*.
+2. Pulsa *Elegir la carpeta…* y escoge la carpeta CRYPTON del USB o del paquete descomprimido. No se ejecuta nada de ella.
+3. Si dice que es auténtica, está firmada con la clave de CRYPTON y ningún programa ha cambiado. Si dice que no la uses, no la abras.
+El resultado vale tanto como el CRYPTON con el que compruebas. No sirve para el instalador ni para la página de ayuda.
+ver: Descargar CRYPTON sin riesgos
 
 # Precio y licencia
 claves: precio, cuesta, gratis, pagar, licencia, comercial, compartir el programa, pasar a un amigo, código
@@ -375,7 +395,7 @@ No hay teléfono ni servicio de soporte: lo mantiene una sola persona en su tiem
 # Idioma, tamaño de letra y modo oscuro
 claves: idioma, inglés, español, letra, tamaño del texto, oscuro, claro, aspecto, tema
 frases: ponerlo en inglés | la letra es muy pequeña | cambiar los colores | no veo bien
-En **Configuración** › *Preferencias* puedes cambiar el idioma (español o inglés), el tamaño del texto y el aspecto claro u oscuro.
+En **Configuración** › *Preferencias* puedes cambiar el idioma (español o inglés), el tamaño del texto y el aspecto claro u oscuro. Esta ayuda usa el mismo idioma.
 
 # Atajos de teclado
 claves: teclado, atajos, teclas, ctrl

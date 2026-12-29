@@ -147,5 +147,9 @@
   {"pregunta": "borrar el original después de cifrarlo", "ficha": "El original después de cifrar"},
   {"pregunta": "que no se vea cómo se llama el archivo", "ficha": "Qué se ve de un archivo cifrado"},
   {"pregunta": "me avisa de que he dejado archivos sin cifrar", "ficha": ["El archivo descifrado", "El original después de cifrar"]},
-  {"pregunta": "dice que ha habido intentos fallidos en mi cuenta", "ficha": "Contraseña incorrecta o acceso bloqueado"}
+  {"pregunta": "dice que ha habido intentos fallidos en mi cuenta", "ficha": "Contraseña incorrecta o acceso bloqueado"},
+  {"pregunta": "me han pasado crypton en un usb, ¿cómo sé que no lo han cambiado?", "ficha": "Comprobar si un CRYPTON es auténtico"},
+  {"pregunta": "copio la frase y al pegar no sale nada", "ficha": "Lo que copio desaparece del portapapeles"},
+  {"pregunta": "se me tapa el mensaje cuando voy a otro programa", "ficha": "El texto se oculta al cambiar de ventana"},
+  {"pregunta": "avisa de que la sesión se bloquea en 30 segundos", "ficha": "Bloqueo automático de la sesión"}
 ]

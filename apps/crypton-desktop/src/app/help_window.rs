@@ -4,8 +4,8 @@ use eframe::egui::{self, text::LayoutJob, FontId, RichText, TextFormat};
 
 use super::CryptonApp;
 use crate::help::{help, Card};
-use crate::i18n::{self, tr, Lang};
-use crate::theme::{self, Level};
+use crate::i18n::tr;
+use crate::theme;
 
 #[derive(Debug, Default)]
 pub(super) struct HelpWindow {
@@ -33,9 +33,6 @@ impl CryptonApp {
             .max_width((size.x - 40.0).max(200.0))
             .max_height((size.y - 90.0).max(160.0))
             .show(ctx, |ui| {
-                if i18n::lang() != Lang::Es {
-                    theme::notice(ui, Level::Info, tr("La ayuda solo está en español."));
-                }
                 ui.horizontal(|ui| {
                     let label = ui.label(tr("Buscar:")).id;
                     let r = ui
@@ -154,6 +151,7 @@ fn styled(line: &str) -> LayoutJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{self, Lang};
 
     /// Ninguna ficha enseña marcas sin interpretar ni pierde texto.
     #[test]
@@ -161,11 +159,15 @@ mod tests {
         assert_eq!(styled("a **b** *c* `d` * e").text, "a b c d * e");
         assert_eq!(styled("**").text, "**");
         assert_eq!(styled("*ñ").text, "*ñ");
-        for c in &help().cards {
-            for l in c.text.lines() {
-                let shown = styled(l).text;
-                assert!(!shown.contains(['*', '`']), "«{}»: {shown}", c.title);
+        for lang in Lang::ALL {
+            i18n::set_lang(lang);
+            for c in &help().cards {
+                for l in c.text.lines() {
+                    let shown = styled(l).text;
+                    assert!(!shown.contains(['*', '`']), "«{}»: {shown}", c.title);
+                }
             }
         }
+        i18n::set_lang(Lang::Es);
     }
 }

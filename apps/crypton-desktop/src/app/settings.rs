@@ -93,6 +93,13 @@ impl CryptonApp {
                     ));
                 self.prefs.allow_captures = !hide;
             }
+            let mut cover = !self.prefs.never_cover;
+            ui.checkbox(
+                &mut cover,
+                tr("Ocultar mensajes, notas y textos abiertos al usar otra ventana"),
+            )
+            .on_hover_text(tr("Para que no los lea quien mire tu pantalla."));
+            self.prefs.never_cover = !cover;
             if lang != self.lang {
                 self.set_language(lang);
             } else if zoom != self.zoom || before != self.prefs {

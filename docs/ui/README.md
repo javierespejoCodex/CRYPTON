@@ -149,6 +149,7 @@ enviado sin confirmar, sin contenido. Reglas:
 * Los borradores no se guardan. Al enviar o bloquear se vacían el editor y su historial de deshacer. egui y el sistema de ventanas
   pueden conservar otras copias en memoria, que CRYPTON no puede borrar.
 * La ventana se excluye de las capturas de pantalla mientras se ve esta sección (Windows y macOS; en Linux no es posible).
+* Sin foco, esta sección, las notas y los textos abiertos no se dibujan (`app/cover.rs`; se puede desactivar en *Configuración*).
 * No hay vista previa de adjuntos, y el botón dice que se guardan sin cifrar.
 * Si no se puede crear el archivo, lo escrito sigue en el editor.
 * *Grupos de conversación* crea, cambia y olvida grupos; al escribir a uno se dice quién lo recibirá. No son los grupos de

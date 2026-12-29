@@ -433,7 +433,7 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   portable, cada 10) y avisa de lo nuevo; *Comprobar ahora* lo hace al momento. Si cambia el software
   del medio, bloquea la sesión. No es un antivirus. Muestra el estado de los componentes, diagnóstico del almacén, recomendaciones (reglas
   fijas, no IA; si CRYPTON puede encargarse, *Revisar y aplicar…* explica qué hará y pide confirmación), alertas de la sesión, recuperación controlada (aplicar
-  listas de revocación, copias) y **rastros en este equipo** (limpiar la caché de la GPU y MuiCache).
+  listas de revocación, copias), **comprobar otra copia de CRYPTON** (un USB o un paquete descargado, sin ejecutarlo) y **rastros en este equipo** (limpiar la caché de la GPU y MuiCache).
 * **Configuración**: idioma, tamaño del texto, aspecto (claro, oscuro o el del sistema), tiempo de
   bloqueo, credencial (con medidor y *Sugerir una frase*), archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
@@ -442,11 +442,14 @@ Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, 
 un diálogo de confirmación y **Tab** recorre los controles.
 
 La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**
-(en Configuración: 1, 2, 5, 10 o 15). También al quitar el USB o la carpeta de datos y, en Windows, al bloquear el
+(en Configuración: 1, 2, 5, 10 o 15); 30 segundos antes sale un aviso. También al quitar el USB o la carpeta de datos y, en Windows, al bloquear el
 equipo (Win+L), cambiar de usuario o suspenderlo. Al bloquearse se descartan la credencial, los resultados mostrados y lo
 que estuvieras escribiendo. Un cifrado o descifrado en marcha no se corta: termina solo.
 Si quedan archivos descifrados en el disco, la pantalla de acceso dice cuántos, no cuáles. Al entrar se avisa de los intentos fallidos desde
 el último acceso.
+
+Mientras usas otra ventana, los mensajes, las notas y los textos abiertos se ocultan (se puede cambiar en Configuración). En Windows, lo que
+copias desde CRYPTON se quita del portapapeles a los 30 segundos, al bloquear la sesión y al cerrar.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,
 que CRYPTON no puede borrar. Úsala solo en equipos de confianza (ver el modelo de amenazas).

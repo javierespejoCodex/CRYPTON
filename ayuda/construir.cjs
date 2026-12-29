@@ -1,22 +1,28 @@
-// Junta la ayuda en un solo archivo HTML que funciona sin conexión.
-//   node ayuda/construir.cjs               crea «Ayuda de CRYPTON.html»
-//   node ayuda/construir.cjs --comprobar   falla si el archivo guardado no corresponde a las fichas
+// Junta la ayuda de cada idioma en un solo archivo HTML que funciona sin conexión.
+//   node ayuda/construir.cjs               crea las páginas
+//   node ayuda/construir.cjs --comprobar   falla si las guardadas no corresponden a las fichas
 "use strict";
-const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const fs = require("fs"), path = require("path"), crypto = require("crypto"), IDIOMAS = require("./idiomas.cjs");
 const leer = f => fs.readFileSync(path.join(__dirname, f), "utf8").replace(/\r/g, "");
-const SALIDA = "Ayuda de CRYPTON.html";
-
-const js = '"use strict";\nconst FICHAS = ' + JSON.stringify(leer("fichas.md")).replace(/</g, "\\u003c") + ";\nconst LISTA = " + JSON.stringify(leer("temas.txt")).replace(/</g, "\\u003c") + ";\n" + leer("buscar.js") + leer("pagina.js");
-const plantilla = leer("plantilla.html"), css = plantilla.match(/<style>([\s\S]*?)<\/style>/)[1];
+const texto = t => JSON.stringify(t).replace(/</g, "\\u003c");
 const huella = t => "'sha256-" + crypto.createHash("sha256").update(t).digest("base64") + "'";
-// El navegador solo admite este código exacto y no deja que la página se conecte a nada.
-const politica = `default-src 'none'; script-src ${huella(js)}; style-src ${huella(css)}; base-uri 'none'; form-action 'none'`;
-const html = plantilla.replace("__CSP__", () => politica).replace("__CODIGO__", () => js);
 
-if (!process.argv.includes("--comprobar")) {
-  fs.writeFileSync(path.join(__dirname, SALIDA), html);
-  console.log(`${SALIDA}: ${Math.round(Buffer.byteLength(html) / 1024)} KB`);
-} else if (leer(SALIDA) !== html) {
-  console.error(`${SALIDA} no corresponde a las fichas: ejecuta node ayuda/construir.cjs`);
-  process.exit(1);
-} else console.log(`${SALIDA}: al día`);
+for (const [idioma, i] of Object.entries(IDIOMAS)) {
+  const datos = { IDIOMA: idioma, T: i.pagina, FICHAS: leer(i.fichas), LISTA: leer(i.temas) };
+  const js = '"use strict";\n' + Object.entries(datos).map(([n, v]) => `const ${n} = ${texto(v)};\n`).join("") + leer("buscar.js") + leer("pagina.js");
+  const plantilla = leer("plantilla.html").replace(/\{\{(\w+)\}\}/g, (_, n) => {
+    if (!Object.hasOwn(i.plantilla, n)) throw new Error(`falta «${n}» en ${idioma}`);
+    return i.plantilla[n];
+  });
+  const css = plantilla.match(/<style>([\s\S]*?)<\/style>/)[1];
+  // El navegador solo admite este código exacto y no deja que la página se conecte a nada.
+  const politica = `default-src 'none'; script-src ${huella(js)}; style-src ${huella(css)}; base-uri 'none'; form-action 'none'`;
+  const html = plantilla.replace("__CSP__", () => politica).replace("__CODIGO__", () => js);
+  if (!process.argv.includes("--comprobar")) {
+    fs.writeFileSync(path.join(__dirname, i.salida), html);
+    console.log(`${i.salida}: ${Math.round(Buffer.byteLength(html) / 1024)} KB`);
+  } else if (leer(i.salida) !== html) {
+    console.error(`${i.salida} no corresponde a las fichas: ejecuta node ayuda/construir.cjs`);
+    process.exitCode = 1;
+  } else console.log(`${i.salida}: al día`);
+}

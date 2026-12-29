@@ -8,6 +8,8 @@
 
 pub(crate) mod away;
 mod containers;
+mod copy_check;
+mod cover;
 mod credential;
 mod decrypt;
 mod dialogs;
@@ -17,6 +19,7 @@ mod guardian;
 mod help_window;
 mod home;
 mod identities;
+mod idle;
 mod mail_groups;
 mod messages;
 mod plain;
@@ -76,6 +79,8 @@ enum Target {
     VerifyBackup,
     IssueList(Fingerprint),
     ImportList,
+    /// Otra copia de CRYPTON que comprobar.
+    CheckCopy,
     /// Paquete firmado con el que reparar (software alterado).
     RepairPackage,
     /// Archivo de clave para desbloquear (pantalla bloqueada).
@@ -355,6 +360,11 @@ pub struct CryptonApp {
     /// Archivos descifrados que siguen en el disco.
     plain: plain::PlainFiles,
     help: help_window::HelpWindow,
+    cover: cover::Cover,
+    /// Ya se ha avisado de que la sesión está a punto de bloquearse.
+    lock_soon: bool,
+    /// Otra copia de CRYPTON y lo que se ha encontrado en ella.
+    copy_check: Option<(PathBuf, Result<crypton_api::portable::MediumReport, String>)>,
     /// Aviso de intentos fallidos de entrar en la cuenta.
     failed_logins: Option<String>,
     revoke: Option<RevokeDialog>,
@@ -447,6 +457,9 @@ impl CryptonApp {
             away: away::Away::new(),
             plain: plain::PlainFiles::default(),
             help: help_window::HelpWindow::default(),
+            cover: cover::Cover::default(),
+            lock_soon: false,
+            copy_check: None,
             failed_logins: None,
             revoke: None,
             rotate: None,
@@ -775,6 +788,8 @@ impl CryptonApp {
         self.keys.clear();
         self.admin.clear();
         self.diagnostic = None;
+        self.copy_check = None;
+        crate::clipboard::wipe();
         self.push(Level::Info, why);
     }
 
@@ -1013,6 +1028,11 @@ impl CryptonApp {
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
             }
+            Ok(Outcome::CopyChecked(root, r)) => {
+                if self.active() {
+                    self.copy_check = Some((root, r));
+                }
+            }
             Ok(Outcome::PlainRemoved(path)) => self.plain_removed(&path),
             Ok(Outcome::OriginalsRemoved { removed, failed }) => {
                 self.originals_removed(removed, &failed)
@@ -1184,12 +1204,7 @@ impl CryptonApp {
                 if ui.button(tr("Ayuda")).on_hover_text("F1").clicked() {
                     self.help.open = !self.help.open;
                 }
-                if let SessionState::Active { last_activity, .. } = self.session.state() {
-                    let left = logic::seconds_to_autolock(
-                        self.session.inactivity_timeout(),
-                        last_activity,
-                        now_unix(),
-                    );
+                if let Some(left) = self.seconds_to_lock(now_unix()) {
                     if ui
                         .add(theme::primary(tr("🔒 Bloquear")))
                         .on_hover_text(
@@ -1490,6 +1505,7 @@ impl CryptonApp {
             Target::MailAttachment => self.save_attachment(ctx, path),
             Target::MailResend => self.save_again(ctx, path),
             Target::MailGroupDir { cards } => self.send_to_group(ctx, cards, path),
+            Target::CheckCopy => self.check_copy(ctx, &path),
             Target::RepairPackage => {
                 self.prepare_from(crypton_api::guardian::Action::RepairSoftware, Some(&path))
             }
@@ -1663,6 +1679,8 @@ impl eframe::App for CryptonApp {
         self.wipe_editors(ctx);
         self.watch_tick(ctx);
         self.close_guard(ctx);
+        self.call_before_lock(ctx);
+        crate::clipboard::tick();
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
@@ -1703,6 +1721,15 @@ impl CryptonApp {
         self.dropped_file(&ctx);
         self.open_pending(&ctx);
         self.mail_housekeeping(&ctx);
+        if crate::clipboard::take_notice() {
+            let secs = crate::clipboard::KEEP.as_secs();
+            let text = trf(
+                "Copiado. Se quitará del portapapeles en {} s o al bloquear la sesión.",
+                &[&secs],
+            );
+            self.push(Level::Info, text);
+        }
+        let covered = self.update_cover(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
 
         // Ancho lógico de la ventana: por debajo de este umbral la barra
@@ -1757,6 +1784,10 @@ impl CryptonApp {
                         tr("Suelta el archivo para usarlo en esta sección."),
                     );
                 }
+                if covered {
+                    self.cover_screen(ui);
+                    return;
+                }
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -1774,11 +1805,14 @@ impl CryptonApp {
             self.revoke_window(&ctx);
             self.rotate_window(&ctx);
             self.fingerprint_window(&ctx);
-            self.mail_window(&ctx);
+            if !covered {
+                self.mail_window(&ctx);
+            }
         }
         self.plan_window(&ctx);
         self.plain_window(&ctx);
         self.help_window(&ctx);
+        self.lock_warning(&ctx);
         self.dialog.update(&ctx);
         if let Some(paths) = self.dialog.take_picked_multiple() {
             let target = self.target.take();

@@ -10,7 +10,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-#[cfg(any(windows, test))]
 mod clipboard;
 mod groups;
 mod help;
@@ -213,6 +212,7 @@ fn main() -> std::process::ExitCode {
             }),
         )
     }));
+    clipboard::wipe_before_exit();
     let detail = match run {
         Ok(Ok(())) => return std::process::ExitCode::SUCCESS,
         Ok(Err(e)) => e.to_string(),
