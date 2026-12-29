@@ -9,7 +9,8 @@ El resultado es un archivo nuevo terminado en `.crp`, junto al original. Ese es 
 # El original después de cifrar
 claves: sigue estando, el de antes, el archivo de antes, original, borrar, se borra, desaparece, queda sin cifrar
 frases: sigue estando el de antes | se elimina el archivo normal | tengo dos archivos ahora
-Al cifrar, CRYPTON crea un archivo `.crp` nuevo y **no borra el original**, que sigue en su sitio sin cifrar. Si no lo quieres ahí, bórralo tú, pero antes comprueba que puedes abrir el `.crp`.
+Al cifrar, CRYPTON crea un archivo `.crp` nuevo y **no borra el original**, que sigue en su sitio sin cifrar.
+Si no lo quieres ahí, pulsa *Borrar los originales…* al terminar de cifrar. CRYPTON comprueba antes que puedes abrir el `.crp` y que contiene lo mismo; si algo no coincide, no lo borra. Solo aparece si te incluiste como destinatario. No pasa por la papelera, y aun así a veces un archivo borrado se puede recuperar del disco.
 
 # Cifrar varios archivos o una carpeta
 claves: carpeta, varios, fotos, muchos, lote, entera
@@ -174,7 +175,7 @@ frases: el software de este medio no es íntegro | archivo ajeno junto a los pro
 claves: linux, permiso denegado, glibc, mint, chmod
 frases: linux | no arranca en ubuntu | no se ejecuta en linux
 - **Permiso denegado:** el USB está en FAT32 o se perdió el permiso al copiar. Usa exFAT o, si está en el disco, ejecuta `chmod +x crypton crypton-desktop`.
-- **`GLIBC` not found:** tu Linux es demasiado antiguo; usa una versión más reciente.
+- **GLIBC not found:** tu Linux es demasiado antiguo; usa una versión más reciente.
 
 # La captura de pantalla sale negra
 claves: captura, negra, negro, pantallazo, grabar pantalla
@@ -184,7 +185,7 @@ Es a propósito. En Windows, CRYPTON no aparece en capturas, grabaciones ni pant
 # Bloqueo automático de la sesión
 claves: me echa, me saca, sesión abierta, más rato, sesión, bloqueo, vuelve a pedir la contraseña, pide otra vez, entrar de nuevo, bloquear, inactividad, tiempo, minutos, se cierra sola
 frases: me echa del programa | se cierra la sesión sola | me pide entrar otra vez | que no se bloquee
-La sesión se bloquea sola tras 5 minutos sin actividad. En **Configuración** › *Bloquear sin actividad tras* puedes elegir 1, 2, 5, 10 o 15 minutos; no se puede quitar. También se bloquea al retirar el USB y, en Windows, al bloquear o suspender el equipo. Para bloquearla al momento, pulsa **Ctrl+L**.
+La sesión se bloquea sola tras 5 minutos sin actividad. En **Configuración** › *Bloquear sin actividad tras* puedes elegir 1, 2, 5, 10 o 15 minutos; no se puede quitar. También se bloquea al retirar el USB y, en Windows, al bloquear o suspender el equipo. Para bloquearla al momento, pulsa **Ctrl+L**. Si has dejado archivos descifrados en el disco, la pantalla de acceso dice cuántos.
 
 # Se cortó la luz mientras descifraba
 claves: de golpe, en mitad, a medias, se colgó, se apagó, luz, apagón, apagado, cortado, interrumpido, resto, tmp, se cerró
@@ -264,9 +265,9 @@ Sí. Puedes enviarlo por donde quieras: CRYPTON no lo envía, lo haces tú. Mán
 ver: Qué se ve de un archivo cifrado | La otra persona necesita CRYPTON
 
 # Qué se ve de un archivo cifrado
-claves: se ve, nombre del archivo, tamaño, metadatos, ocultar destinatarios, cuántos destinatarios
-frases: saben para quién es | se nota el nombre | qué puede ver un extraño | esconder a quién se lo mando
-Quien tenga el `.crp` ve el **nombre del archivo**, su tamaño, si va firmado y cuántos destinatarios tiene. No ve el contenido ni para quién es. Si el nombre dice demasiado, cámbialo antes de cifrar. Para no mostrar el número de destinatarios, marca *Ocultar cuántos destinatarios hay*.
+claves: se ve, nombre del archivo, cómo se llama, ocultar el nombre, tamaño, metadatos, ocultar destinatarios, cuántos destinatarios
+frases: saben para quién es | se nota el nombre | que no se vea el nombre | qué puede ver un extraño | esconder a quién se lo mando
+Quien tenga el `.crp` ve el **nombre del archivo**, su tamaño, si va firmado y cuántos destinatarios tiene. No ve el contenido ni para quién es. Si el nombre dice demasiado, marca *Ocultar el nombre del archivo* antes de cifrar: el `.crp` se llamará `documento-` y unas letras al azar. Se conserva la extensión, y quien lo reciba tampoco verá el nombre original. Para no mostrar el número de destinatarios, marca *Ocultar cuántos destinatarios hay*.
 
 # Límites de tamaño y cantidad
 claves: máximo, límite, tamaño, cuánto ocupa, grande, gigas, vídeo, pesa, cuántos destinatarios
@@ -290,7 +291,7 @@ En **Contenedores**, pulsa *Abrir contenedor…* y después *Verificar integrida
 # El archivo descifrado
 claves: descifrado, dónde se guarda, queda abierto, sin cifrar, después de descifrar, dónde está
 frases: dónde ha ido a parar | no encuentro lo que he descifrado | queda protegido después de abrirlo | borrar lo descifrado
-Se guarda en la carpeta que elijas en *Guardar en*; si no la cambias, junto al `.crp`, con el mismo nombre sin `.crp`. **Queda sin cifrar**, como cualquier archivo normal. Bórralo cuando no te haga falta y conserva el `.crp`. Ten en cuenta que a veces un archivo borrado se puede recuperar del disco.
+Se guarda en la carpeta que elijas en *Guardar en*; si no la cambias, junto al `.crp`, con el mismo nombre sin `.crp`. **Queda sin cifrar**, como cualquier archivo normal. Bórralo cuando no te haga falta y conserva el `.crp`. Hasta que cierres CRYPTON, **Inicio** y **Descifrar** muestran *Archivos que has dejado sin cifrar*, con un botón para borrar cada uno, y al cerrar te avisa si queda alguno. Ten en cuenta que a veces un archivo borrado se puede recuperar del disco.
 
 # Quitar el acceso a alguien
 claves: quitar acceso, dejar de enviar, ya no quiero, retirar, echar, extrabajador, sacar
@@ -381,6 +382,7 @@ claves: teclado, atajos, teclas, ctrl
 frases: usarlo sin ratón | qué teclas hay
 - **Ctrl+1** a **Ctrl+8**: cambiar de sección.
 - **Ctrl+L**: bloquear la sesión.
+- **F1**: abrir o cerrar la ayuda.
 - **Tab**: pasar de un control a otro; **Espacio** o **Intro** los activa.
 - **Esc**: cerrar un diálogo.
 
@@ -388,6 +390,7 @@ frases: usarlo sin ratón | qué teclas hay
 claves: credencial incorrecta, autenticación fallida, acceso bloqueado temporalmente, intentos fallidos, esperar, bloqueado
 frases: acceso bloqueado temporalmente por intentos fallidos | me ha bloqueado la cuenta | dice que la contraseña está mal | cuánto tengo que esperar
 Tras 3 fallos hay que esperar, y la espera crece con cada fallo nuevo hasta una hora como máximo. Mientras tanto, comprueba el bloqueo de mayúsculas, el idioma del teclado y que has elegido tu cuenta. Es la contraseña de la **cuenta**, no el nombre de tu identidad. Si usas archivo de clave, también tiene que ser el correcto. Un administrador puede desbloquear otra cuenta en **Configuración** › *Cuentas y roles*.
+Al entrar, CRYPTON te dice cuántos intentos fallidos hubo desde la última vez, también los tuyos. Si no fuiste tú, cambia la contraseña. No detecta a quien haya copiado tus datos y pruebe en otro equipo.
 ver: He olvidado la contraseña (credencial)
 
 # El archivo está alterado, cortado o dañado

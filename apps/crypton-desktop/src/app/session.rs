@@ -286,6 +286,7 @@ impl CryptonApp {
             access_card(ui, |ui| {
                 ui.label(RichText::new(tr("Iniciar sesión")).heading().color(theme::heading()));
                 ui.add_space(2.0);
+                self.plain_count(ui);
         if let Some(p) = self.pending_open.first() {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
             theme::notice(

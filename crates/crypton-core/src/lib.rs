@@ -8,7 +8,7 @@
 mod messages;
 
 use std::fs::File;
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,7 +36,8 @@ pub use crypton_storage::write_whole;
 pub use crypton_types::credential_check::{check as check_credential, Strength};
 pub use crypton_types::health::{BackupHealth, KeystoreHealth, RevocationHealth, StorageHealth};
 pub use crypton_types::{
-    Credential, Error, Fingerprint, Profile, Result, Role, Secret, DAY_SECS, MIN_CREDENTIAL_LEN,
+    deceives, Credential, Error, Fingerprint, Profile, Result, Role, Secret, DAY_SECS,
+    MIN_CREDENTIAL_LEN,
 };
 pub use messages::{
     ConversationState, ConversationSummary, Conversations, GroupEdit, GroupInfo, GroupMember,
@@ -346,6 +347,42 @@ pub const MAX_TEXT_LEN: usize = 256 * 1024;
 pub struct TextReport {
     pub report: VerifyReport,
     pub text: Secret<String>,
+}
+
+/// Intentos de entrar en una cuenta con una credencial incorrecta desde que se
+/// entró bien por última vez.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FailedLogins {
+    pub count: u32,
+    /// Cuándo fue el último, si sigue en el registro.
+    pub last_unix: Option<u64>,
+}
+
+/// Compara lo que se descifra con un archivo, sin guardarlo.
+struct SameAs {
+    file: BufReader<File>,
+    differs: bool,
+}
+
+impl Write for SameAs {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let mut rest = data;
+        while !rest.is_empty() {
+            let have = self.file.fill_buf()?;
+            let n = have.len().min(rest.len());
+            if n == 0 || have[..n] != rest[..n] {
+                self.differs = true;
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.file.consume(n);
+            rest = &rest[n..];
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Lo que se cifra.
@@ -766,6 +803,35 @@ impl Crypton {
             Err(_) => self.event("auth", Outcome::Failed, Some(&who)),
         }
         r
+    }
+
+    /// Intentos fallidos de entrar en la cuenta en uso. Hay que pedirlo antes de
+    /// autenticarse: al entrar bien, la cuenta vuelve a cero. No ve a quien prueba
+    /// credenciales sobre una copia de los datos.
+    pub fn failed_logins(&self) -> Result<FailedLogins> {
+        #[derive(Deserialize)]
+        struct Line {
+            ts: u64,
+            op: String,
+            outcome: String,
+            detail: Option<String>,
+        }
+        let account = self.current_account()?;
+        let count = self.keystore.auth_state(&account)?.failed_attempts;
+        if count == 0 {
+            return Ok(FailedLogins::default());
+        }
+        let who = format!("account={account} op=");
+        let log = self.log.tail(64 * 1024).unwrap_or_default();
+        let last = log
+            .lines()
+            .rev()
+            .filter_map(|l| crypton_storage::read_json_str::<Line>(l, "registro").ok())
+            .find(|l| l.op == "auth" && l.detail.as_ref().is_some_and(|d| d.starts_with(&who)));
+        Ok(FailedLogins {
+            count,
+            last_unix: last.filter(|l| l.outcome == "denied").map(|l| l.ts),
+        })
     }
 
     /// Autoriza `op` y devuelve el material para desellar claves.
@@ -1750,6 +1816,52 @@ impl Crypton {
                 None,
             ),
         }
+        res
+    }
+
+    /// Borra el archivo original después de cifrarlo. Solo lo hace si el contenedor
+    /// se puede abrir aquí, se verifica entero y contiene exactamente ese archivo.
+    /// Borrar no impide que se pueda recuperar del disco.
+    pub fn remove_original(
+        &self,
+        credential: &Credential,
+        original: &Path,
+        container: &Path,
+    ) -> Result<()> {
+        let unlocked = self.unlock_for(credential, Operation::Decrypt)?;
+        let res = (|| {
+            let before = std::fs::symlink_metadata(original)?;
+            if !before.is_file() {
+                return Err(Error::Policy(
+                    "el original es un acceso a otro archivo: no se ha borrado".into(),
+                ));
+            }
+            let differs = || {
+                Error::Policy("el original ya no es igual que lo cifrado: no se ha borrado".into())
+            };
+            let mut same = SameAs {
+                file: BufReader::new(File::open(original)?),
+                differs: false,
+            };
+            match self.decrypt_into(&unlocked, container, &mut same) {
+                Err(_) if same.differs => return Err(differs()),
+                r => r?,
+            };
+            // Ni más largo, ni cambiado mientras se comparaba.
+            let after = std::fs::symlink_metadata(original)?;
+            let stamp = |m: &std::fs::Metadata| (m.is_file(), m.len(), m.modified().ok());
+            if !same.file.fill_buf()?.is_empty() || stamp(&before) != stamp(&after) {
+                return Err(differs());
+            }
+            drop(same);
+            std::fs::remove_file(original)?;
+            Ok(())
+        })();
+        let outcome = match &res {
+            Ok(()) => Outcome::Ok,
+            Err(_) => Outcome::Failed,
+        };
+        self.event("original.remove", outcome, None);
         res
     }
 

@@ -122,6 +122,7 @@ impl CryptonApp {
                     tr("ir a cada sección de la barra lateral"),
                 );
                 theme::kv(ui, "Ctrl+L", tr("bloquear la sesión"));
+                theme::kv(ui, "F1", tr("abrir o cerrar la ayuda"));
                 theme::kv(
                     ui,
                     tr("Tab / Mayús+Tab"),

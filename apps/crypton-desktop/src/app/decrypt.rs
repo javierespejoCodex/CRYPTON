@@ -44,7 +44,11 @@ impl CryptonApp {
             dec_step::SELECT | dec_step::VERIFY if !self.dec.extra.is_empty() => {
                 self.dec_batch_select(ui)
             }
-            dec_step::SELECT | dec_step::VERIFY => self.dec_select_and_verify(ui),
+            dec_step::SELECT | dec_step::VERIFY => {
+                self.dec_select_and_verify(ui);
+                ui.add_space(4.0);
+                self.plain_card(ui);
+            }
             dec_step::DESTINATION => self.dec_destination(ui),
             dec_step::RUNNING => {
                 theme::card(ui, tr("Descifrando"), |ui| {

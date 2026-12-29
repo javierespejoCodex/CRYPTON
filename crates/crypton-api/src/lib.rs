@@ -8,17 +8,17 @@
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use crypton_core::{
-    check_credential, default_home, now_unix, storage_health, suggest_passphrase, write_whole,
-    AccountSummary, AuthoritySummary, BackupStatus, BackupSummary, ContactImport, ContainerInfo,
-    ConversationState, ConversationSummary, Conversations, Credential, Crypton, DecryptReport,
-    DiagnosticReport, EncryptChoices, EncryptReport, Error, Fingerprint, GroupEdit, GroupInfo,
-    GroupMember, GroupPerson, GroupReport, GroupStatus, GroupSummary, IdentitySummary,
-    InspectReport, KeyFile, KeystoreHealth, MessageDraft, MessageReceived, MessageReport,
-    MessageView, NoticeApplied, PendingMessage, PlatformInfo, Profile, Progress, Result,
-    RevocationFreshness, RevocationListReport, RevocationReason, RevocationStatus, RevokedBy, Role,
-    RotationReport, Secret, Session, SessionCredential, SessionState, SignatureStatus,
-    StorageHealth, StoredMessage, Strength, TextReport, TrustState, VerifyReport, DAY_SECS,
-    DEFAULT_ADMIN_ACCOUNT, MAX_TEXT_LEN, MIN_CREDENTIAL_LEN,
+    check_credential, deceives, default_home, now_unix, storage_health, suggest_passphrase,
+    write_whole, AccountSummary, AuthoritySummary, BackupStatus, BackupSummary, ContactImport,
+    ContainerInfo, ConversationState, ConversationSummary, Conversations, Credential, Crypton,
+    DecryptReport, DiagnosticReport, EncryptChoices, EncryptReport, Error, FailedLogins,
+    Fingerprint, GroupEdit, GroupInfo, GroupMember, GroupPerson, GroupReport, GroupStatus,
+    GroupSummary, IdentitySummary, InspectReport, KeyFile, KeystoreHealth, MessageDraft,
+    MessageReceived, MessageReport, MessageView, NoticeApplied, PendingMessage, PlatformInfo,
+    Profile, Progress, Result, RevocationFreshness, RevocationListReport, RevocationReason,
+    RevocationStatus, RevokedBy, Role, RotationReport, Secret, Session, SessionCredential,
+    SessionState, SignatureStatus, StorageHealth, StoredMessage, Strength, TextReport, TrustState,
+    VerifyReport, DAY_SECS, DEFAULT_ADMIN_ACCOUNT, MAX_TEXT_LEN, MIN_CREDENTIAL_LEN,
 };
 
 /// Guardian (ADR-0024): diagnóstico por reglas, sin acceso a claves.

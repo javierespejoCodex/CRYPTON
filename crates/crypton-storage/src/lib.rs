@@ -10,7 +10,7 @@
 pub use crypton_platform::{new_private_file, read_document};
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -303,6 +303,17 @@ impl EventLog {
             .open(&self.path)?;
         f.write_all(&line)?;
         Ok(())
+    }
+
+    /// Lo último del registro, hasta `max` bytes. La primera línea puede venir
+    /// cortada.
+    pub fn tail(&self, max: u64) -> Result<String> {
+        let mut f = File::open(&self.path)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(max)))?;
+        let mut buf = Vec::new();
+        f.take(max).read_to_end(&mut buf)?;
+        Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 }
 

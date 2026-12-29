@@ -3,6 +3,7 @@
 //! Nada de aquí es criptografía: solo reglas de presentación y de prevención
 //! de errores del usuario (RNF-14).
 
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 
 use crypton_api::{
@@ -18,6 +19,25 @@ pub fn default_encrypt_output(input: &Path) -> PathBuf {
     let mut s = input.as_os_str().to_owned();
     s.push(".crp");
     PathBuf::from(s)
+}
+
+/// Un nombre que no dice qué hay dentro, junto al original: `documento-3fa91c.pdf.crp`.
+/// Se conserva la extensión, para que quien lo descifre pueda abrirlo.
+pub fn neutral_encrypt_output(input: &Path, taken: &[PathBuf]) -> PathBuf {
+    let ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|e| format!(".{}", e.to_lowercase()))
+        .unwrap_or_default();
+    loop {
+        // Solo evita repetidos: no tiene que ser imposible de adivinar.
+        let n = RandomState::new().hash_one(input) & 0xff_ffff;
+        let p = input.with_file_name(format!("{}-{n:06x}{ext}.crp", tr("documento")));
+        if !p.exists() && !taken.contains(&p) {
+            return p;
+        }
+    }
 }
 
 /// Dónde se guarda una nota: con `.crp` y, si no se dice otra cosa, como
@@ -64,7 +84,7 @@ pub fn expand_inputs(paths: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-fn is_container(p: &Path) -> bool {
+pub fn is_container(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("crp"))
 }
 
@@ -429,9 +449,7 @@ pub fn visible(text: &str) -> Secret<String> {
     let mut out = Secret::new(String::with_capacity(text.len() * 2 + 16));
     let s = out.expose_mut();
     for c in text.replace("\r\n", "\n").chars() {
-        let deceives = c.is_control() && !matches!(c, '\n' | '\t')
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
-        if deceives {
+        if crypton_api::deceives(c) && !matches!(c, '\n' | '\t') {
             s.push_str(&format!("<U+{:04X}>", c as u32));
         } else {
             s.push(c);
@@ -483,6 +501,33 @@ pub fn test_identity(byte: u8, name: &str, local: bool, active: bool) -> Identit
 
 #[cfg(test)]
 mod tests {
+    /// Fuera del contenedor no queda nada del nombre, salvo la extensión.
+    #[test]
+    fn a_neutral_name_says_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = |f: &str| {
+            let out = super::neutral_encrypt_output(&dir.path().join(f), &[]);
+            assert_eq!(out.parent(), Some(dir.path()));
+            out.file_name().unwrap().to_str().unwrap().to_owned()
+        };
+        let pdf = name("despido Juan.PDF");
+        assert!(
+            pdf.starts_with("documento-") && pdf.ends_with(".pdf.crp"),
+            "{pdf}"
+        );
+        assert_eq!(pdf.len(), "documento-000000.pdf.crp".len());
+        for f in ["sin extension", "carta.para Juan", "carta.confidencial"] {
+            assert_eq!(name(f).matches('.').count(), 1, "{f}");
+        }
+        let input = dir.path().join("a.txt");
+        let mut all = vec![];
+        for _ in 0..200 {
+            let next = super::neutral_encrypt_output(&input, &all);
+            assert!(!all.contains(&next));
+            all.push(next);
+        }
+    }
+
     #[test]
     fn expand_containers_and_batch_outputs() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,7 @@
 //! Asistente de cifrado (especificación § 6, CU-01, CU-02, RNF-14).
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use crypton_api::{Fingerprint, Secret, MAX_TEXT_LEN};
 use eframe::egui::{self, RichText};
@@ -421,7 +422,7 @@ impl CryptonApp {
             );
             let name = self.enc.group_name.trim().to_owned();
             let exists = self.groups.get(&name).is_some();
-            let ready = groups::valid_name(&name) && !self.enc.selected.is_empty();
+            let ready = groups::valid_new_name(&name) && !self.enc.selected.is_empty();
             let label = if exists {
                 tr("Actualizar con lo marcado")
             } else {
@@ -543,7 +544,11 @@ impl CryptonApp {
                 );
                 theme::kv_with(ui, tr("Destino"), |ui, _| {
                     if batch {
-                        ui.label(tr("Junto a cada archivo, con la extensión .crp"));
+                        ui.label(if self.enc.neutral_name {
+                            tr("Junto a cada archivo, con un nombre neutro")
+                        } else {
+                            tr("Junto a cada archivo, con la extensión .crp")
+                        });
                         return;
                     }
                     if let Some(o) = &self.enc.output {
@@ -565,6 +570,20 @@ impl CryptonApp {
                     }
                 });
             });
+            if self.enc.input.is_some()
+                && ui
+                    .checkbox(
+                        &mut self.enc.neutral_name,
+                        tr("Ocultar el nombre del archivo"),
+                    )
+                    .on_hover_text(tr(
+                        "El contenedor se llamará «documento-…», con la misma extensión. El destinatario tampoco verá el nombre original.",
+                    ))
+                    .changed()
+            {
+                self.enc.output = self.enc.input.as_ref().map(|p| self.enc_output(p, &[]));
+                self.enc.overwrite = false;
+            }
             ui.checkbox(
                 &mut self.enc.overwrite,
                 tr("Sobrescribir el destino si ya existe"),
@@ -638,14 +657,11 @@ impl CryptonApp {
                     if let Some(credential) = self.session_credential() {
                         self.enc.error = None;
                         self.enc.step = enc_step::RUNNING;
-                        let items = self
-                            .enc_inputs()
-                            .into_iter()
-                            .map(|p| {
-                                let out = logic::default_encrypt_output(&p);
-                                (p, out)
-                            })
-                            .collect();
+                        let mut outputs = vec![];
+                        for p in self.enc_inputs() {
+                            outputs.push(self.enc_output(&p, &outputs));
+                        }
+                        let items = self.enc_inputs().into_iter().zip(outputs).collect();
                         let job = Job::EncryptMany {
                             credential,
                             items,
@@ -698,8 +714,17 @@ impl CryptonApp {
         });
     }
 
+    /// Dónde se guarda el contenedor de `input` si no se elige otro sitio.
+    fn enc_output(&self, input: &Path, taken: &[PathBuf]) -> PathBuf {
+        if self.enc.neutral_name {
+            logic::neutral_encrypt_output(input, taken)
+        } else {
+            logic::default_encrypt_output(input)
+        }
+    }
+
     /// Todos los archivos que se van a cifrar (uno o un lote).
-    fn enc_inputs(&self) -> Vec<std::path::PathBuf> {
+    pub(super) fn enc_inputs(&self) -> Vec<PathBuf> {
         self.enc
             .input
             .iter()
@@ -735,7 +760,13 @@ impl CryptonApp {
             ui.add_space(3.0);
         }
         theme::card(ui, tr("Paso 5 · Resultado"), |ui| {
-            for r in &b.reports {
+            for (i, r) in b.reports.iter().enumerate() {
+                // Con nombre neutro, hay que decir de qué archivo es cada uno.
+                if let (true, Some((from, _))) =
+                    (self.enc.neutral_name, self.enc.originals.pairs.get(i))
+                {
+                    theme::path_label(ui, from);
+                }
                 theme::kv(
                     ui,
                     &logic::human_bytes(r.container_len),
@@ -764,6 +795,7 @@ impl CryptonApp {
             }
         });
         ui.add_space(3.0);
+        self.originals_card(ui);
         if ui
             .add(theme::primary(tr("Cifrar otros archivos")))
             .clicked()
@@ -856,6 +888,7 @@ impl CryptonApp {
             ),
         }
         ui.add_space(3.0);
+        self.originals_card(ui);
         ui.horizontal_wrapped(|ui| {
             if own_recipient
                 && self.enc.verify.is_none()

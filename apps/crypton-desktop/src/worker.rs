@@ -11,9 +11,9 @@ use crate::i18n::{self, tr, tr_dyn, trf};
 use crate::mail::{self, MailDone};
 use crypton_api::{
     AccountSummary, BackupStatus, ContactImport, Credential, Crypton, DecryptReport,
-    DiagnosticReport, EncryptChoices, EncryptReport, Error, Fingerprint, IdentitySummary,
-    InspectReport, KeyFile, KeystoreHealth, Profile, Progress, RevocationReason, RevocationStatus,
-    Role, Secret, TextReport, VerifyReport,
+    DiagnosticReport, EncryptChoices, EncryptReport, Error, FailedLogins, Fingerprint,
+    IdentitySummary, InspectReport, KeyFile, KeystoreHealth, Profile, Progress, RevocationReason,
+    RevocationStatus, Role, Secret, TextReport, VerifyReport,
 };
 
 /// Operación solicitada por la interfaz.
@@ -42,6 +42,15 @@ pub enum Job {
     /// Borra de una carpeta los restos de operaciones cortadas de golpe.
     RemoveUnfinished {
         folder: PathBuf,
+    },
+    /// Borra un archivo que se descifró en esta sesión.
+    RemovePlain {
+        path: PathBuf,
+    },
+    /// Borra los originales (archivo, contenedor) tras comprobar cada contenedor.
+    RemoveOriginals {
+        credential: Credential,
+        items: Vec<(PathBuf, PathBuf)>,
     },
     /// Crea (`Some`, ruta nueva) o retira (`None`) el archivo de clave de la
     /// cuenta en uso.
@@ -260,6 +269,8 @@ impl Job {
             Job::Inspect { .. } => tr("Leyendo metadatos…"),
             Job::CopyFile { .. } => tr("Copiando el contenedor…"),
             Job::RemoveUnfinished { .. } => tr("Borrando restos…"),
+            Job::RemovePlain { .. } => tr("Borrando el archivo…"),
+            Job::RemoveOriginals { .. } => tr("Comprobando y borrando…"),
             Job::Backup { .. } => tr("Guardando la copia de seguridad…"),
             Job::ChangeCredential { .. } => tr("Cambiando la credencial…"),
             Job::SetKeyFile { .. } => tr("Cambiando el archivo de clave…"),
@@ -290,7 +301,8 @@ pub enum Outcome {
     Initialized(Credential, AccountSummary),
     Restored(Credential, AccountSummary),
     CredentialChanged(Credential),
-    Unlocked(Credential, AccountSummary),
+    /// Con los intentos fallidos que hubo antes de entrar.
+    Unlocked(Credential, AccountSummary, FailedLogins),
     Diagnosed(DiagnosticReport),
     /// Archivo de clave creado (ruta) o retirado (`None`).
     KeyFileChanged(Option<PathBuf>),
@@ -304,6 +316,12 @@ pub enum Outcome {
     DecryptedMany(DecryptBatch),
     /// Carpeta limpiada y restos que había.
     UnfinishedRemoved(PathBuf, usize),
+    PlainRemoved(PathBuf),
+    OriginalsRemoved {
+        removed: usize,
+        /// Los que no se borraron y por qué.
+        failed: Vec<(PathBuf, String)>,
+    },
     Verified(VerifyReport),
     Inspected(InspectReport),
     Mail(Box<MailDone>),
@@ -534,7 +552,10 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
     // metadatos o copiar un contenedor no usa el almacén.
     if !matches!(
         job,
-        Job::Inspect { .. } | Job::CopyFile { .. } | Job::RemoveUnfinished { .. }
+        Job::Inspect { .. }
+            | Job::CopyFile { .. }
+            | Job::RemoveUnfinished { .. }
+            | Job::RemovePlain { .. }
     ) {
         c.refresh()?;
     }
@@ -618,8 +639,9 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         } => {
             c.select_account(account.as_deref())?;
             c.set_key_file(key_file.as_deref().map(KeyFile::read).transpose()?);
+            let failed = c.failed_logins().unwrap_or_default();
             let me = c.authenticate(&credential)?;
-            Ok(Outcome::Unlocked(credential, me))
+            Ok(Outcome::Unlocked(credential, me, failed))
         }
         Job::SetKeyFile { credential, output } => match output {
             Some(path) => {
@@ -917,6 +939,36 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             let n = crypton_api::host::remove_unfinished(&folder)?;
             Ok(Outcome::UnfinishedRemoved(folder, n))
         }
+        Job::RemovePlain { path } => {
+            std::fs::remove_file(&path)?;
+            Ok(Outcome::PlainRemoved(path))
+        }
+        Job::RemoveOriginals { credential, items } => {
+            let progress = c.progress();
+            let (n, mut removed, mut failed) = (items.len(), 0, vec![]);
+            for (k, (original, container)) in items.into_iter().enumerate() {
+                if let Some(p) = &progress {
+                    p.set_item(k as u64 + 1, n as u64);
+                }
+                match c.remove_original(&credential, &original, &container) {
+                    Ok(()) => removed += 1,
+                    Err(e)
+                        if removed == 0
+                            && (e.is_authentication() || matches!(e, Error::Cancelled)) =>
+                    {
+                        return Err(e)
+                    }
+                    Err(e) => {
+                        let stop = matches!(e, Error::Cancelled);
+                        failed.push((original, tr_dyn(&e.to_string())));
+                        if stop {
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(Outcome::OriginalsRemoved { removed, failed })
+        }
         Job::CopyFile { from, to } => {
             // Solo se copian contenedores CRP con estructura válida.
             Crypton::inspect_file(&from, Some(c))?;
@@ -1004,7 +1056,7 @@ mod tests {
             },
         );
         match d.result {
-            Ok(Outcome::Unlocked(_, me)) => assert_eq!(me.role, Role::Admin),
+            Ok(Outcome::Unlocked(_, me, _)) => assert_eq!(me.role, Role::Admin),
             other => panic!("{other:?}"),
         }
 
@@ -1318,7 +1370,7 @@ mod tests {
             },
         );
         match d.result {
-            Ok(Outcome::Unlocked(_, me)) => assert_eq!(me.role, Role::User),
+            Ok(Outcome::Unlocked(_, me, _)) => assert_eq!(me.role, Role::User),
             other => panic!("{other:?}"),
         }
         let d = run_job(

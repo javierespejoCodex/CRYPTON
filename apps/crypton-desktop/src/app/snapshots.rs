@@ -487,6 +487,7 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
     });
     let (i, o) = (input.clone(), dir.path().join("resultado.crp"));
     app = shot(out, "22-cifrar-resultado", width, app, |a, ctx| {
+        a.set_encrypt_input(i.clone());
         let recipients = a.identities.iter().map(|i| i.fingerprint).collect();
         a.submit_from(
             ctx,
@@ -503,6 +504,29 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
             },
         );
     });
+    app = shot(out, "22-cifrar-borrar-original", width, app, |a, _| {
+        a.enc.originals.asking = true;
+    });
+    app = shot(out, "80-ayuda", width, app, |a, _| a.help.open = true);
+    app = shot(out, "80-ayuda-buscar", width, app, |a, _| {
+        a.help.query = "he olvidado la contraseña".into();
+    });
+    app = shot(out, "80-ayuda-ficha", width, app, |a, _| {
+        a.help.card = Some("Cifrar un archivo".into());
+    });
+    app = shot(out, "81-inicio-avisos", width, app, |a, _| {
+        a.help.open = false;
+        a.section = Section::Home;
+        a.warn_failed_logins(crypton_api::FailedLogins {
+            count: 3,
+            last_unix: Some(crypton_api::now_unix() - 7200),
+        });
+        a.note_plain_file(input.clone());
+        a.plain.ask = Some(input.clone());
+    });
+    app = shot(out, "82-cerrar", width, app, |a, _| a.plain.leaving = true);
+    app.plain.leaving = false;
+    app.failed_logins = None;
     let c = ct.clone();
     app = shot(out, "30-descifrar", width, app, |a, ctx| {
         a.section = Section::Decrypt;
@@ -1101,4 +1125,148 @@ fn groups_from_the_screen() {
 
     app.on_locked("bloqueo");
     assert!(app.mail.groups().is_empty() && app.mail.group.is_none());
+}
+
+/// Lo que queda sin cifrar: el original se borra solo tras comprobar el
+/// contenedor, lo descifrado se recuerda y cerrar la ventana avisa antes.
+#[test]
+fn what_is_left_unencrypted_is_remembered() {
+    use egui::{ViewportCommand, ViewportEvent, ViewportId};
+    let dir = tempfile::tempdir().unwrap();
+    let (home, input, _) = fixture(dir.path());
+    let content = std::fs::read(&input).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 1500.0))
+        .build_ui_state(
+            |ui, app: &mut CryptonApp| app.draw(ui),
+            unlocked(home.clone()),
+        );
+    let click = |h: &mut Harness<'_, CryptonApp>, label: &str| {
+        h.run_steps(2);
+        h.get_by_label(label).click();
+        h.run_steps(1);
+        settle(h.state_mut());
+        h.run_steps(2);
+    };
+
+    // Cifrar con nombre neutro.
+    let app = h.state_mut();
+    app.section = Section::Encrypt;
+    app.set_encrypt_input(input.clone());
+    let me = app.identities.iter().find(|i| i.local).unwrap().fingerprint;
+    app.enc.selected.insert(me);
+    app.enc.step = enc_step::REVIEW;
+    click(&mut h, "Ocultar el nombre del archivo");
+    click(&mut h, "Autorizar y cifrar");
+    let ct = h.state().enc.result.as_ref().unwrap().output.clone();
+    let name = ct.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("documento-") && name.ends_with(".txt.crp"));
+
+    // Un original que ha cambiado no se borra.
+    std::fs::write(&input, b"otra cosa").unwrap();
+    click(&mut h, "Borrar los originales…");
+    assert!(input.exists(), "falta confirmar");
+    click(&mut h, "Comprobar y borrar");
+    assert!(input.exists());
+    let result = h.state().enc.originals.result.clone().unwrap();
+    assert_eq!(result.0, crate::theme::Level::Warn, "{}", result.1);
+    std::fs::write(&input, &content).unwrap();
+    click(&mut h, "Borrar los originales…");
+    click(&mut h, "Comprobar y borrar");
+    assert!(!input.exists(), "{:?}", h.state().enc.originals.result);
+
+    // Al descifrarlo, se recuerda.
+    let out = dir.path().join("abierto.txt");
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let job = Job::Decrypt {
+        credential: cred(),
+        input: ct,
+        output: out.clone(),
+        overwrite: false,
+    };
+    app.submit_from(&ctx, Section::Decrypt, job);
+    settle(app);
+    assert_eq!(app.plain_files(), std::slice::from_ref(&out));
+
+    let close = |app: &mut CryptonApp| -> Vec<ViewportCommand> {
+        let mut raw = egui::RawInput::default();
+        let root = raw.viewports.entry(ViewportId::ROOT).or_default();
+        root.events.push(ViewportEvent::Close);
+        let mut o = egui::Context::default().run_ui(raw, |ui| app.close_guard(ui.ctx()));
+        o.textures_delta.clear();
+        let all = o.viewport_output.values();
+        all.flat_map(|v| v.commands.clone()).collect()
+    };
+    let stopped = |c: &[ViewportCommand]| c.contains(&ViewportCommand::CancelClose);
+    assert!(stopped(&close(h.state_mut())));
+    h.run_steps(2);
+    assert!(h.query_by_label("Quedan archivos sin cifrar").is_some());
+    let shown = out.display().to_string();
+    assert!(h.query_by_label(&shown).is_some());
+
+    // Con la sesión bloqueada se dice cuántos, no cuáles.
+    h.state_mut().on_locked("bloqueo");
+    h.run_steps(2);
+    assert!(h.query_by_label(&shown).is_none());
+    assert!(stopped(&close(h.state_mut())));
+    h.run_steps(2);
+    click(&mut h, "Volver");
+
+    // Otra cuenta no ve la lista; la misma, sí.
+    let app = h.state_mut();
+    let mut me = app.me.clone().unwrap();
+    app.start_session(cred(), me.clone(), crypton_api::now_unix());
+    app.section = Section::Home;
+    click(&mut h, "Borrar…");
+    assert!(out.exists(), "falta confirmar");
+    click(&mut h, "Sí, borrar");
+    assert!(!out.exists());
+    assert!(!stopped(&close(h.state_mut())), "ya no queda nada");
+
+    std::fs::write(&out, b"x").unwrap();
+    let app = h.state_mut();
+    app.note_plain_file(out.clone());
+    me.name = "otra".into();
+    app.start_session(cred(), me, crypton_api::now_unix());
+    assert!(app.plain_files().is_empty());
+    app.note_plain_file(out);
+    h.run_steps(2);
+    assert!(stopped(&close(h.state_mut())));
+    click(&mut h, "Cerrar sin borrarlos");
+    assert!(!stopped(&close(h.state_mut())), "ya se ha decidido");
+}
+
+/// Los intentos fallidos se dicen al entrar, y la ayuda funciona sin sesión.
+#[test]
+fn failed_logins_are_told_and_help_needs_no_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _, _) = fixture(dir.path());
+    let app = unlocked(home.clone());
+    assert!(app.failed_logins.is_none());
+    let c = Crypton::open(&home).unwrap();
+    for _ in 0..2 {
+        assert!(c
+            .authenticate(&Credential::new("otra cosa".into()))
+            .is_err());
+    }
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 1500.0))
+        .build_ui_state(|ui, app: &mut CryptonApp| app.draw(ui), unlocked(home));
+    h.run_steps(2);
+    assert!(h.state().failed_logins.as_ref().unwrap().contains(": 2."));
+    h.get_by_label("Entendido").click();
+    h.run_steps(2);
+    assert!(h.state().failed_logins.is_none());
+
+    h.state_mut().on_locked("bloqueo");
+    h.run_steps(2);
+    h.key_press(egui::Key::F1);
+    h.run_steps(2);
+    h.get_by_label("Crear tu identidad").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("‹ Volver").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().help.open);
 }

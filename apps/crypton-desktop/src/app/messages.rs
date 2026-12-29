@@ -327,6 +327,10 @@ impl CryptonApp {
             }
             MailDone::GroupSaved(g) => self.group_saved(&g),
             MailDone::Note(note) => (Level::Ok, note),
+            MailDone::AttachmentSaved(p) => (
+                Level::Ok,
+                trf("Adjunto guardado sin cifrar en {}", &[&p.display()]),
+            ),
         };
         self.mail.result = Some((level, note));
     }

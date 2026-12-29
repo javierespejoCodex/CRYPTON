@@ -13,6 +13,7 @@ mod app;
 #[cfg(any(windows, test))]
 mod clipboard;
 mod groups;
+mod help;
 mod i18n;
 mod instance;
 mod logic;

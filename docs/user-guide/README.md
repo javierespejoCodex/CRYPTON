@@ -402,7 +402,9 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   contenedor `.crp` junto al original), destinatarios (con estado de confianza, buscador y aviso de nombres repetidos),
   revisión (archivo, destinatarios, identidad emisora, formato y destino), *Autorizar y
   cifrar*, y resultado. El éxito solo se muestra cuando el contenedor está escrito completo;
-  desde el resultado puedes verificarlo si eres destinatario. Mientras cifra, descifra o
+  desde el resultado puedes verificarlo si eres destinatario. En la revisión, *Ocultar el nombre del archivo* lo llama `documento-…`
+  y conserva la extensión. Al terminar, *Borrar los originales…* los elimina si te incluiste como destinatario: antes comprueba que cada
+  contenedor se abre y contiene lo mismo. No pasan por la papelera, y un archivo borrado puede recuperarse. Mientras cifra, descifra o
   verifica, una **barra de progreso** muestra cuánto lleva, y **Cancelar** lo detiene sin dejar
   ningún archivo a medias. Si un archivo de un lote falla, el lote se detiene ahí y los
   anteriores quedan cifrados y completos.
@@ -415,6 +417,8 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   en claro. También **varios contenedores o una carpeta** a la vez: se guardan junto a cada uno o en
   la carpeta que elijas, y si uno falla se sigue con los demás. La autoría se ve al terminar; para no
   abrir nada sin firma conocida, marca *Abrir solo los firmados por una identidad conocida y activa*.
+  *Archivos que has dejado sin cifrar* (también en Inicio) recuerda lo descifrado hasta que cierres CRYPTON y deja borrarlo; al cerrar
+  avisa si queda algo.
 * **Contenedores**: metadatos públicos (versión, algoritmo, tamaño, número máximo de destinatarios), verificación
   de integridad sin escribir nada, exportar una copia y, en un medio portable, ver e importar
   contenedores de `containers/`.
@@ -434,13 +438,15 @@ solo ve Inicio, Contenedores, Guardian y Configuración).
   bloqueo, credencial (con medidor y *Sugerir una frase*), archivo de clave y, para el administrador,
   copias de seguridad, cuentas y política de revocación; versión y plataforma.
 
-Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, **Esc** cierra
+Teclado: **Ctrl+1…Ctrl+8** cambia de sección, **Ctrl+L** bloquea la sesión, **F1** abre la ayuda, **Esc** cierra
 un diálogo de confirmación y **Tab** recorre los controles.
 
 La sesión se bloquea con **Bloquear sesión** (o Ctrl+L) o tras **5 minutos sin actividad**
 (en Configuración: 1, 2, 5, 10 o 15). También al quitar el USB o la carpeta de datos y, en Windows, al bloquear el
 equipo (Win+L), cambiar de usuario o suspenderlo. Al bloquearse se descartan la credencial, los resultados mostrados y lo
 que estuvieras escribiendo. Un cifrado o descifrado en marcha no se corta: termina solo.
+Si quedan archivos descifrados en el disco, la pantalla de acceso dice cuántos, no cuáles. Al entrar se avisa de los intentos fallidos desde
+el último acceso.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,
 que CRYPTON no puede borrar. Úsala solo en equipos de confianza (ver el modelo de amenazas).

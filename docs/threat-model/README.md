@@ -77,6 +77,12 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
   largas o activa el archivo de clave, que hace inútil este ataque mientras el archivo no se
   copie con el medio. Un token independiente (alternativa B de D-03) queda para las etapas 5–7; el almacén ya lo admite (ADR-0019).
 * **Contador de intentos.** Solo frena a quien prueba desde la aplicación: quien pueda escribir en la carpeta de datos lo borra.
+  Por lo mismo, el aviso de intentos fallidos al entrar no detecta a quien pruebe con una copia del almacén ni a quien modifique el registro.
+* **Archivos sin cifrar.** La lista de lo descifrado dura lo que la aplicación abierta: no recuerda lo de otras veces, lo que se copió o movió
+  después, ni lo que hizo la CLI. Borrar uno de esos archivos, o un original ya cifrado, usa el borrado normal del sistema: puede recuperarse,
+  sobre todo en un SSD o un USB, y no toca las copias de seguridad ni la nube. El original se compara con el contenedor justo antes de
+  borrarlo; un programa que lo cambie en ese instante podría perder su cambio.
+* **Nombre neutro.** Oculta el nombre, no la extensión, el tamaño ni las fechas del archivo.
 * **Nombres en el almacén.** `keystore.json` y `contacts.json` dejan ver los nombres de cuentas, identidades y contactos a quien lea la
   carpeta. No pongas en ellos nada que quieras ocultar.
 * **Cortes de golpe al descifrar.** Si el equipo se apaga o el proceso se cierra a la fuerza, en la carpeta de destino queda un temporal

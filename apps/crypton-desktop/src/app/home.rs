@@ -21,6 +21,7 @@ impl CryptonApp {
         );
 
         self.home_pending(ui);
+        self.plain_card(ui);
 
         // Accesos directos: solo a las secciones que el rol puede usar.
         let tiles: Vec<(Section, &str)> = [

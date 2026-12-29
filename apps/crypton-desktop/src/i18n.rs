@@ -302,7 +302,7 @@ mod tests {
         out
     }
 
-    const SOURCES: [(&str, &str); 22] = [
+    const SOURCES: [(&str, &str); 24] = [
         ("app.rs", include_str!("app.rs")),
         ("app/away.rs", include_str!("app/away.rs")),
         ("app/containers.rs", include_str!("app/containers.rs")),
@@ -310,6 +310,8 @@ mod tests {
         ("app/dialogs.rs", include_str!("app/dialogs.rs")),
         ("app/encrypt.rs", include_str!("app/encrypt.rs")),
         ("app/guardian.rs", include_str!("app/guardian.rs")),
+        ("app/help_window.rs", include_str!("app/help_window.rs")),
+        ("app/plain.rs", include_str!("app/plain.rs")),
         ("app/home.rs", include_str!("app/home.rs")),
         ("app/credential.rs", include_str!("app/credential.rs")),
         ("app/fingerprint.rs", include_str!("app/fingerprint.rs")),

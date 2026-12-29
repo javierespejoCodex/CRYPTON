@@ -6,7 +6,7 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const leer = f => fs.readFileSync(path.join(__dirname, f), "utf8").replace(/\r/g, "");
 const SALIDA = "Ayuda de CRYPTON.html";
 
-const js = '"use strict";\nconst FICHAS = ' + JSON.stringify(leer("fichas.md")).replace(/</g, "\\u003c") + ";\n" + leer("buscar.js") + leer("pagina.js");
+const js = '"use strict";\nconst FICHAS = ' + JSON.stringify(leer("fichas.md")).replace(/</g, "\\u003c") + ";\nconst LISTA = " + JSON.stringify(leer("temas.txt")).replace(/</g, "\\u003c") + ";\n" + leer("buscar.js") + leer("pagina.js");
 const plantilla = leer("plantilla.html"), css = plantilla.match(/<style>([\s\S]*?)<\/style>/)[1];
 const huella = t => "'sha256-" + crypto.createHash("sha256").update(t).digest("base64") + "'";
 // El navegador solo admite este código exacto y no deja que la página se conecte a nada.

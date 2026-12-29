@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.0] — 2026-12-29
+
+Cifrado, formatos y almacén no cambian.
+
+- **Archivos que quedan sin cifrar:** la aplicación recuerda, solo en memoria, lo que has descifrado y los adjuntos guardados. *Inicio* y
+  *Descifrar* dejan borrar cada uno, y al cerrar avisa si queda alguno. Con la sesión bloqueada dice cuántos son, no cuáles.
+- **Borrar el original después de cifrarlo:** opcional y con confirmación. Antes se descifra el contenedor y se compara con el original; si no
+  coincide o no eres destinatario, no se borra. Borrar no garantiza que no se pueda recuperar.
+- **Intentos fallidos:** al entrar se dice cuántos hubo en tu cuenta desde el último acceso.
+- **Ocultar el nombre del archivo** al cifrar: el contenedor se llama `documento-…` y conserva la extensión.
+- **Ayuda dentro de la aplicación** (F1), sin conexión, también con la sesión bloqueada. Solo en español.
+- Los grupos nuevos no admiten caracteres invisibles en el nombre, y los textos descifrados señalan algunos más.
+
 ## [1.2.0] — 2026-12-29
 
 Cifrado, formatos y almacén no cambian.

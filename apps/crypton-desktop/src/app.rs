@@ -14,10 +14,12 @@ mod dialogs;
 mod encrypt;
 mod fingerprint;
 mod guardian;
+mod help_window;
 mod home;
 mod identities;
 mod mail_groups;
 mod messages;
+mod plain;
 mod session;
 mod settings;
 #[cfg(test)]
@@ -33,9 +35,9 @@ use crypton_api::host::output_folder;
 use crypton_api::portable::{SignatureCheck, Startup};
 use crypton_api::{
     now_unix, AccountSummary, BackupStatus, Credential, DecryptReport, DiagnosticReport,
-    EncryptReport, Fingerprint, IdentitySummary, InspectReport, KeystoreHealth, PlatformInfo,
-    Profile, RevocationReason, RevocationStatus, Role, Secret, Session, SessionCredential,
-    SessionState, VerifyReport,
+    EncryptReport, FailedLogins, Fingerprint, IdentitySummary, InspectReport, KeystoreHealth,
+    PlatformInfo, Profile, RevocationReason, RevocationStatus, Role, Secret, Session,
+    SessionCredential, SessionState, VerifyReport,
 };
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use egui_file_dialog::{FileDialog, FileDialogLabels};
@@ -44,6 +46,7 @@ use crate::groups::Groups;
 use crate::i18n::{self, tr, tr_dyn, trf, Lang};
 use crate::instance::{self, Claim};
 use crate::logic::{self, Availability, Op, Section, DEFAULT_LOCK_MINUTES};
+use crate::mail::MailDone;
 use crate::prefs::UiPrefs;
 use crate::theme::{self, Level};
 use crate::worker::{BatchReport, DecryptBatch, Done, Job, Outcome, Worker};
@@ -172,6 +175,9 @@ struct EncryptForm {
     result: Option<EncryptReport>,
     batch: Option<BatchReport>,
     verify: Option<(Level, String)>,
+    originals: plain::Originals,
+    /// El contenedor no lleva el nombre del archivo.
+    neutral_name: bool,
     error: Option<String>,
 }
 
@@ -346,6 +352,11 @@ pub struct CryptonApp {
     /// Hay que borrar el historial de deshacer de la nota.
     wipe_note: bool,
     away: away::Away,
+    /// Archivos descifrados que siguen en el disco.
+    plain: plain::PlainFiles,
+    help: help_window::HelpWindow,
+    /// Aviso de intentos fallidos de entrar en la cuenta.
+    failed_logins: Option<String>,
     revoke: Option<RevokeDialog>,
     rotate: Option<RotateDialog>,
     fingerprint: Option<fingerprint::FingerprintDialog>,
@@ -434,6 +445,9 @@ impl CryptonApp {
             capture_blocked: false,
             wipe_note: false,
             away: away::Away::new(),
+            plain: plain::PlainFiles::default(),
+            help: help_window::HelpWindow::default(),
+            failed_logins: None,
             revoke: None,
             rotate: None,
             fingerprint: None,
@@ -734,6 +748,9 @@ impl CryptonApp {
         self.enc.result = None;
         self.enc.batch = None;
         self.enc.verify = None;
+        self.enc.originals = plain::Originals::default();
+        self.plain.lock();
+        self.failed_logins = None;
         self.drop_note();
         if self.enc.input.is_none() {
             self.enc.step = enc_step::FILE;
@@ -768,6 +785,7 @@ impl CryptonApp {
         self.safe_error = false;
         self.login_error = None;
         self.me = Some(me);
+        self.plain_for_account();
         if !matches!(
             self.availability(self.section),
             Availability::Available | Availability::ReadOnly
@@ -777,6 +795,29 @@ impl CryptonApp {
         self.watch.restart(vec![]);
         let known = self.advice().iter().map(|a| a.cause).collect();
         self.watch.restart(known);
+    }
+
+    fn warn_failed_logins(&mut self, f: FailedLogins) {
+        if f.count == 0 {
+            return;
+        }
+        let mut text = trf(
+            "Intentos fallidos de entrar en tu cuenta desde la última vez que entraste: {}.",
+            &[&f.count],
+        );
+        if let Some(t) = f.last_unix {
+            text.push(' ');
+            text += &trf(
+                "El último, hace {}.",
+                &[&home::ago(now_unix().saturating_sub(t))],
+            );
+        }
+        text.push(' ');
+        text += tr(
+            "Si no fuiste tú, alguien ha estado probando: cambia tu credencial en Configuración.",
+        );
+        self.push(Level::Warn, text.clone());
+        self.failed_logins = Some(text);
     }
 
     fn handle(&mut self, done: Done) {
@@ -833,13 +874,14 @@ impl CryptonApp {
                     None => self.push(Level::Ok, tr("Tu cuenta ya no exige archivo de clave.")),
                 }
             }
-            Ok(Outcome::Unlocked(c, me)) => {
+            Ok(Outcome::Unlocked(c, me, failed)) => {
                 let m = trf(
                     "Sesión iniciada: «{}» ({}).",
                     &[&me.name, &i18n::role(me.role)],
                 );
                 self.start_session(c, me, now);
                 self.push(Level::Ok, m);
+                self.warn_failed_logins(failed);
             }
             Ok(Outcome::Diagnosed(r)) => {
                 let level = if r.health.problems() == 0 {
@@ -866,6 +908,9 @@ impl CryptonApp {
             }
             // Si la sesión se bloqueó entretanto, no se enseña nada.
             Ok(Outcome::Mail(done)) => {
+                if let MailDone::AttachmentSaved(p) = &*done {
+                    self.note_plain_file(p.clone());
+                }
                 if self.active() {
                     self.handle_mail(*done);
                 }
@@ -896,6 +941,8 @@ impl CryptonApp {
                 }
                 self.last_recipients = r.recipients.iter().map(|i| i.fingerprint).collect();
                 self.drop_note();
+                self.enc.originals =
+                    plain::Originals::new(self.enc_inputs(), std::slice::from_ref(&r));
                 self.enc.result = Some(r);
                 self.enc.batch = None;
                 self.enc.error = None;
@@ -915,6 +962,7 @@ impl CryptonApp {
                 if let Some(r) = b.reports.first() {
                     self.last_recipients = r.recipients.iter().map(|i| i.fingerprint).collect();
                 }
+                self.enc.originals = plain::Originals::new(self.enc_inputs(), &b.reports);
                 self.enc.result = None;
                 self.enc.batch = Some(b);
                 self.enc.error = None;
@@ -922,6 +970,7 @@ impl CryptonApp {
             }
             Ok(Outcome::Decrypted(r)) => {
                 self.push(Level::Ok, tr("Contenedor verificado y descifrado."));
+                self.note_plain(std::slice::from_ref(&r));
                 self.dec.result = Some(r);
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
@@ -959,9 +1008,14 @@ impl CryptonApp {
                         ],
                     ),
                 );
+                self.note_plain(&b.reports);
                 self.dec.batch = Some(b);
                 self.dec.error = None;
                 self.dec.step = dec_step::RESULT;
+            }
+            Ok(Outcome::PlainRemoved(path)) => self.plain_removed(&path),
+            Ok(Outcome::OriginalsRemoved { removed, failed }) => {
+                self.originals_removed(removed, &failed)
             }
             Ok(Outcome::Verified(r)) => {
                 let level = warn_if(signature_level(&r.signature), &r.warnings);
@@ -991,6 +1045,7 @@ impl CryptonApp {
             }
             Err(e @ crypton_api::Error::Cancelled) => {
                 // Cancelada por el usuario: se vuelve al paso anterior, sin error.
+                self.enc.originals.removing = false;
                 if self.enc.step == enc_step::RUNNING {
                     self.enc.step = enc_step::REVIEW;
                 }
@@ -1022,7 +1077,10 @@ impl CryptonApp {
                 if let Some(p) = self.pending_inspect.take() {
                     self.inspect = Some((p, Err(msg.clone())));
                 }
+                let removing = self.enc.originals.removing;
+                self.plain_failed(&msg);
                 match origin {
+                    Some(Section::Encrypt) if removing => {}
                     Some(Section::Encrypt) => {
                         if self.enc.step == enc_step::RUNNING {
                             self.enc.step = enc_step::REVIEW;
@@ -1123,6 +1181,9 @@ impl CryptonApp {
             ))
             .on_hover_text(trf("Integridad del software: {}", &[&text]));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tr("Ayuda")).on_hover_text("F1").clicked() {
+                    self.help.open = !self.help.open;
+                }
                 if let SessionState::Active { last_activity, .. } = self.session.state() {
                     let left = logic::seconds_to_autolock(
                         self.session.inactivity_timeout(),
@@ -1264,6 +1325,12 @@ impl CryptonApp {
 
     /// Atajos de teclado (especificación § 12).
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
+            self.help.open = !self.help.open;
+        }
+        if self.help.open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.help.open = false;
+        }
         if !self.active() {
             return;
         }
@@ -1294,6 +1361,7 @@ impl CryptonApp {
             self.rotate = None;
             self.fingerprint = None;
             self.plan = None;
+            self.plain.leaving = false;
             self.mail.close_dialog();
         }
     }
@@ -1362,6 +1430,8 @@ impl CryptonApp {
         self.enc.input = Some(path);
         self.enc.result = None;
         self.enc.verify = None;
+        self.enc.originals = plain::Originals::default();
+        self.enc.neutral_name = false;
         self.enc.error = None;
         self.enc.step = enc_step::FILE;
     }
@@ -1455,6 +1525,8 @@ impl CryptonApp {
                 // Con otro nombre no ha confirmado nada.
                 self.enc.overwrite = output == path && path.exists();
                 self.enc.output = Some(output);
+                // Manda el nombre que se acaba de escribir.
+                self.enc.neutral_name = false;
             }
             Target::DecryptInput => self.set_decrypt_input(ctx, path),
             Target::DecryptOutput => {
@@ -1590,6 +1662,7 @@ impl eframe::App for CryptonApp {
         self.lock_if_away(ctx);
         self.wipe_editors(ctx);
         self.watch_tick(ctx);
+        self.close_guard(ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
@@ -1704,6 +1777,8 @@ impl CryptonApp {
             self.mail_window(&ctx);
         }
         self.plan_window(&ctx);
+        self.plain_window(&ctx);
+        self.help_window(&ctx);
         self.dialog.update(&ctx);
         if let Some(paths) = self.dialog.take_picked_multiple() {
             let target = self.target.take();
@@ -1868,6 +1943,13 @@ impl CryptonApp {
         } else {
             if matches!(self.availability(self.section), Availability::NotForRole) {
                 self.section = Section::Home;
+            }
+            if let Some(w) = self.failed_logins.clone() {
+                theme::notice(ui, Level::Warn, w);
+                if ui.button(tr("Entendido")).clicked() {
+                    self.failed_logins = None;
+                }
+                ui.add_space(6.0);
             }
             match self.section {
                 Section::Home => self.home_screen(ui),

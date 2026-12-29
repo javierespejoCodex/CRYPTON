@@ -146,6 +146,7 @@ pub enum MailDone {
     },
     GroupSaved(GroupSummary),
     Note(String),
+    AttachmentSaved(PathBuf),
 }
 
 pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome, Error> {
@@ -208,7 +209,7 @@ pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome
         Action::SaveAttachment { id, index, output } => {
             let over = output.exists();
             let p = c.save_attachment(cred, &id, index, &output, over)?;
-            MailDone::Note(trf("Adjunto guardado sin cifrar en {}", &[&p.display()]))
+            MailDone::AttachmentSaved(p)
         }
         Action::ApplyNotice { id } => return Ok(applied(c.apply_notice(cred, &id)?)),
         Action::Keep { id, keep } => {

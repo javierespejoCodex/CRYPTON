@@ -1,14 +1,6 @@
 const F = Buscador.leer(FICHAS), $ = id => document.getElementById(id), MINIMA = 2.01, ficha = n => F.find(f => f.titulo === n);
-const TEMAS = [
-  ["Empezar", ["Qué es CRYPTON y para qué sirve", "¿Es seguro? ¿Puedo usarlo con datos reales?", "Crear tu identidad", "Palabras que usa CRYPTON", "Sistemas compatibles", "Funciona sin internet", "Descargar CRYPTON sin riesgos", "Actualizar CRYPTON", "Desinstalar CRYPTON", "Precio y licencia", "Quién hace CRYPTON"]],
-  ["Cifrar y enviar archivos", ["Cifrar un archivo", "Cifrar solo para mí", "Cifrar varios archivos o una carpeta", "Cifrar una nota", "El original después de cifrar", "Enviar el .crp por correo, WhatsApp o la nube", "Firmar lo que envío", "Qué se ve de un archivo cifrado", "Límites de tamaño y cantidad", "Protección post-cuántica", "Quitar el acceso a alguien"]],
-  ["Abrir archivos", ["Abrir o descifrar un archivo .crp", "Leer un texto sin guardarlo", "El archivo descifrado", "Un .crp que no es para mí", "Comprobar un archivo sin abrirlo", "Saber quién envió un archivo", "Se cortó la luz mientras descifraba"]],
-  ["Contactos", ["Añadir un contacto", "La huella: las 16 palabras", "La otra persona necesita CRYPTON", "Eliminar un contacto", "Renovar o revocar una identidad", "Certificado de revocación anticipado"]],
-  ["Mensajes", ["Enviar un mensaje", "Leer, borrar o conservar un mensaje", "Adjuntar un archivo a un mensaje", "Grupos", "No me deja enviar más mensajes", "Un mensaje no se abre", "He perdido el archivo de un mensaje enviado", "Mensajes muy delicados: dos equipos", "La captura de pantalla sale negra"]],
-  ["Contraseña, copias y cuentas", ["He olvidado la contraseña (credencial)", "Contraseña incorrecta o acceso bloqueado", "Alguien ha visto mi contraseña", "Elegir una buena contraseña", "Archivo de clave (segunda protección)", "Hacer una copia de seguridad", "Restaurar una copia de seguridad", "Cuentas: administrador, usuario y operador", "Que otra persona pueda entrar si me pasa algo"]],
-  ["USB, equipos y ajustes", ["Usar CRYPTON desde un USB", "Usar CRYPTON en varios equipos", "Me han robado o he perdido el USB o el equipo", "Mi ordenador puede estar infectado", "Limpiar los rastros en un equipo", "Bloqueo automático de la sesión", "Guardian", "Idioma, tamaño de letra y modo oscuro", "Atajos de teclado"]],
-  ["Errores y avisos", ["El antivirus bloquea CRYPTON", "Windows avisa de «editor desconocido»", "El software está alterado o hay que repararlo", "Linux: permiso denegado o no se abre", "El archivo está alterado, cortado o dañado", "Versión no soportada", "El archivo ya existe", "Tu cuenta no puede hacer eso", "Otro programa ha cambiado el almacén", "Poco espacio en el disco", "Lista de revocación obsoleta", "Avisar de un fallo o pedir ayuda"]],
-];
+// De temas.txt: «Tema: ficha | ficha».
+const TEMAS = LISTA.trim().split("\n").map(l => [l.slice(0, l.indexOf(": ")), l.slice(l.indexOf(": ") + 2).split(" | ")]);
 const nodo = (tipo, texto) => { const n = document.createElement(tipo); if (texto) n.textContent = texto; return n; };
 // Negrita, cursiva y código. Solo crea texto: nunca interpreta HTML.
 function linea(n, t) {

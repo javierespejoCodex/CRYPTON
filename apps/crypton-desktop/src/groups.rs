@@ -44,6 +44,12 @@ pub fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// Para los nombres nuevos: además, sin caracteres invisibles, con los que un
+/// grupo parecería otro. Los ya guardados se siguen leyendo.
+pub fn valid_new_name(name: &str) -> bool {
+    valid_name(name) && !name.chars().any(crypton_api::deceives)
+}
+
 impl Groups {
     pub fn load(home: &Path) -> Self {
         std::fs::read_to_string(path(home))
@@ -155,6 +161,15 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_name_cannot_look_like_another() {
+        assert!(valid_new_name("Familia ñ 1"));
+        for bad in ["Fami\u{200b}lia", "\u{202e}ailimaF", "Fa\u{2066}milia"] {
+            assert!(!valid_new_name(bad), "{bad:?}");
+            assert!(valid_name(bad), "los ya guardados se siguen leyendo");
+        }
+    }
 
     fn fp(b: u8) -> Fingerprint {
         Fingerprint::from_bytes([b; 32])

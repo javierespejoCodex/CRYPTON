@@ -1431,3 +1431,84 @@ fn a_text_is_encrypted_and_read_without_touching_the_disk() {
     assert!(!none.exists());
     no_temp_leftovers(&u.work);
 }
+
+/// Quien entra sabe cuántas veces lo ha intentado otro, y solo en su cuenta.
+#[test]
+fn failed_logins_are_known_until_the_next_one() {
+    let u = User::new("Ana", ALICE_CRED);
+    let none = crypton_core::FailedLogins::default();
+    assert_eq!(u.c.failed_logins().unwrap(), none);
+    let start = crypton_core::now_unix();
+    for _ in 0..2 {
+        assert!(u
+            .c
+            .authenticate(&credential("no es esta credencial"))
+            .is_err());
+    }
+    let f = u.c.failed_logins().unwrap();
+    assert_eq!(f.count, 2);
+    assert!(f.last_unix.is_some_and(|t| t >= start));
+    // Aunque falte el registro, la cuenta se mantiene.
+    fs::remove_file(u.c.event_log_path()).unwrap();
+    let f = u.c.failed_logins().unwrap();
+    assert_eq!((f.count, f.last_unix), (2, None));
+    u.c.authenticate(&credential(u.cred)).unwrap();
+    assert_eq!(u.c.failed_logins().unwrap(), none);
+}
+
+/// El original solo se borra si el contenedor lo guarda entero y se puede abrir.
+#[test]
+fn the_original_is_only_removed_if_the_container_holds_it() {
+    let mut u = User::new("Ana", ALICE_CRED);
+    let other = User::new("Luis", BOB_CRED);
+    let doc = other.c.export_identity("Luis").unwrap();
+    u.c.import_contact(&credential(u.cred), &doc).unwrap();
+    let cred = credential(u.cred);
+    let content = vec![7u8; 200_000];
+    let (original, ct) = (u.file("nomina.pdf"), u.file("nomina.pdf.crp"));
+    let encrypt = |to: &str| {
+        fs::write(&original, &content).unwrap();
+        let choices = EncryptChoices {
+            overwrite: true,
+            ..Default::default()
+        };
+        u.c.encrypt_file_with(&cred, &original, &ct, &[to.to_string()], choices)
+            .unwrap();
+    };
+    let refused = |why: &str| {
+        let r = u.c.remove_original(&cred, &original, &ct);
+        assert!(r.is_err(), "{why}");
+        assert!(original.exists(), "{why}");
+    };
+
+    encrypt("Luis");
+    refused("cifrado solo para otra persona");
+    encrypt("Ana");
+    let mut longer = content.clone();
+    longer.push(7);
+    fs::write(&original, &longer).unwrap();
+    refused("más largo que lo cifrado");
+    fs::write(&original, &content[1..]).unwrap();
+    refused("más corto que lo cifrado");
+    let mut changed = content.clone();
+    *changed.last_mut().unwrap() = 8;
+    fs::write(&original, &changed).unwrap();
+    refused("cambiado en el último byte");
+
+    encrypt("Ana");
+    let good = fs::read(&ct).unwrap();
+    let mut bad = good.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    fs::write(&ct, &bad).unwrap();
+    refused("contenedor alterado");
+    fs::write(&ct, &good[..good.len() - 40]).unwrap();
+    refused("contenedor cortado");
+    fs::remove_file(&ct).unwrap();
+    refused("sin contenedor");
+
+    encrypt("Ana");
+    u.c.remove_original(&cred, &original, &ct).unwrap();
+    assert!(!original.exists());
+    let back = u.file("recuperado.pdf");
+    assert_eq!(u.decrypt(&ct, &back).unwrap(), content);
+}
