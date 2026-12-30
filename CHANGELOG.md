@@ -13,6 +13,7 @@ Cifrado, formatos y almacén no cambian.
 - **Aviso antes del bloqueo por inactividad**, 30 segundos antes. No alarga la sesión: solo lo hace mover el ratón o pulsar una tecla.
 - **Ayuda en inglés**, dentro de la aplicación y como página, con tres fichas nuevas en los dos idiomas.
 - La página de ayuda dejaba de responder si se buscaba la palabra «constructor».
+- `zbus` 5.19.2 y `zvariant` 5.15.2 en Linux (RUSTSEC-2026-0740 y RUSTSEC-2026-0741).
 
 ## [1.3.0] — 2026-12-29
 
