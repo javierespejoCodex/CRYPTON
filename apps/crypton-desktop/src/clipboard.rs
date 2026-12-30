@@ -256,12 +256,27 @@ mod tests {
     }
 
     /// Con el portapapeles de verdad, que es de quien usa el equipo: solo en la
-    /// integración continua o en una estación de ventanas aparte.
+    /// integración continua o en una estación de ventanas aparte. En un proceso
+    /// propio: las demás pruebas también recogen el aviso y borran al bloquear.
     #[cfg(windows)]
     #[test]
     fn the_windows_clipboard_is_wiped() {
         let allowed = |v| std::env::var_os(v).is_some();
         if !allowed("CI") && !allowed("CRYPTON_TEST_CLIPBOARD") {
+            return;
+        }
+        const ALONE: &str = "CRYPTON_TEST_CLIPBOARD_ALONE";
+        if !allowed(ALONE) {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "clipboard::tests::the_windows_clipboard_is_wiped",
+                ])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
             return;
         }
         let read = || arboard::Clipboard::new().unwrap().get_text().ok();

@@ -617,6 +617,9 @@ fn screens_at(out: Option<&Path>, lang: Lang, width: f32) {
         let c = crypton_api::SessionCredential::new(&cred());
         a.session.on_authenticated(c, then);
     });
+    // Sesión recién usada: si no, en un equipo lento se bloquearía a mitad de la prueba.
+    let c = crypton_api::SessionCredential::new(&cred());
+    app.session.on_authenticated(c, crypton_api::now_unix());
     app = shot(out, "73-mensaje-borrar", width, app, |a, _| {
         a.mail.ask(false)
     });
