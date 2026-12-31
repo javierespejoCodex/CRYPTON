@@ -676,3 +676,62 @@ fn oversized_manifest_is_rejected() {
     assert!(!r.is_intact());
     assert!(r.problems[0].contains("demasiado grande"), "{r:?}");
 }
+
+/// Carpeta que en realidad es otra. En Windows, una unión: no pide permisos.
+fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let done = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+}
+
+/// Un enlace saca la comprobación de la carpeta: hacia algo que puede cambiar
+/// después o, en Windows, hacia un servidor que recibiría la sesión del usuario.
+#[test]
+fn links_inside_a_medium_are_not_followed() {
+    let key = ReleaseKey::generate();
+    let pk = key.public_key();
+    let away = TempDir::new().unwrap();
+    for (i, name) in ["bin", "docs", "bin/windows-x86_64", MANIFEST_DIR]
+        .into_iter()
+        .enumerate()
+    {
+        let pkg = package(&key, "1.0.0", "1.0.0");
+        let moved = away.path().join(i.to_string());
+        fs::rename(to_path(pkg.path(), name), &moved).unwrap();
+        link_dir(&moved, &to_path(pkg.path(), name));
+        let r = verify_medium(pkg.path(), Some(&pk)).unwrap();
+        assert!(!r.is_intact(), "{name}: {r:?}");
+        assert!(r.problems.iter().any(|p| p.contains("enlace")), "{r:?}");
+        let dst = TempDir::new().unwrap();
+        assert!(install(pkg.path(), dst.path(), &pk, InstallMode::Update).is_err());
+        assert_eq!(snapshot(dst.path()), []);
+    }
+
+    // Aunque no esté en la lista.
+    let pkg = package(&key, "1.0.0", "1.0.0");
+    link_dir(away.path(), &to_path(pkg.path(), "docs/otros"));
+    assert!(!verify_medium(pkg.path(), Some(&pk)).unwrap().is_intact());
+
+    // Ni se instala a través de uno.
+    let dst = TempDir::new().unwrap();
+    install(pkg_1(&key).path(), dst.path(), &pk, InstallMode::Update).unwrap();
+    let moved = away.path().join("destino");
+    fs::rename(dst.path().join("docs"), &moved).unwrap();
+    link_dir(&moved, &dst.path().join("docs"));
+    let before = snapshot(&moved);
+    let new = package(&key, "1.1.0", "1.0.0");
+    assert!(install(new.path(), dst.path(), &pk, InstallMode::Update).is_err());
+    assert_eq!(snapshot(&moved), before);
+}
+
+fn pkg_1(key: &ReleaseKey) -> TempDir {
+    package(key, "1.0.0", "1.0.0")
+}

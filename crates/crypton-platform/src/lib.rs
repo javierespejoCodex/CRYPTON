@@ -76,6 +76,63 @@ pub fn read_document(path: &Path) -> Result<String> {
         .map_err(|_| Error::InvalidDocument(format!("{} no es texto", path.display())))
 }
 
+/// ¿Abrir `path` haría que Windows siguiera un enlace hasta un servidor? Al
+/// conectarse le demostraría quién es el usuario, y con eso se puede intentar
+/// averiguar su contraseña. Solo mira los enlaces: no abre nada. Una carpeta de
+/// red a la que se llega sin enlaces no cuenta.
+pub fn leads_to_network(path: &Path) -> bool {
+    cfg!(windows) && follow(path, 0)
+}
+
+fn follow(path: &Path, links: u8) -> bool {
+    use std::path::Component;
+    let mut at = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(c) = parts.next() {
+        match c {
+            Component::Normal(_) => at.push(c),
+            Component::ParentDir => {
+                at.pop();
+                continue;
+            }
+            _ => {
+                at.push(c);
+                continue;
+            }
+        }
+        match std::fs::symlink_metadata(&at) {
+            Err(_) => return false,
+            Ok(m) if !m.is_symlink() => {}
+            Ok(_) => {
+                let Ok(to) = std::fs::read_link(&at) else {
+                    return true;
+                };
+                if links >= 32 || !stays_here(&to) {
+                    return true;
+                }
+                at.pop();
+                return follow(&at.join(to).join(parts.as_path()), links + 1);
+            }
+        }
+    }
+    false
+}
+
+/// Destino de un enlace: vale una ruta relativa o una unidad, con su letra o su
+/// identificador. Lo demás (un servidor, un dispositivo) puede llevar a la red.
+fn stays_here(to: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    match to.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => true,
+            Prefix::Verbatim(name) => name.to_string_lossy().starts_with("Volume{"),
+            _ => false,
+        },
+        Some(Component::RootDir) => false,
+        _ => true,
+    }
+}
+
 /// Crea un archivo que solo puede leer su dueño; falla si ya existe. En Windows
 /// hereda los permisos de la carpeta.
 pub fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
@@ -332,6 +389,65 @@ mod tests {
         std::fs::create_dir_all(&deep).unwrap();
         assert_eq!(portable_root_from(&deep), None, "más de tres niveles");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_links_that_stay_here_are_followed() {
+        for ok in [
+            r"otra\carpeta",
+            r"..\x",
+            r"D:\x",
+            r"\\?\D:\x",
+            r"\\?\Volume{1}\x",
+        ] {
+            assert!(stays_here(Path::new(ok)), "{ok}");
+        }
+        for bad in [
+            r"\\servidor\x",
+            "//servidor/x",
+            r"\\?\UNC\servidor\x",
+            r"\\.\pipe\x",
+            r"\\?\GLOBALROOT\Device\Mup\servidor\x",
+            r"\Device\Mup\servidor\x",
+        ] {
+            assert!(!stays_here(Path::new(bad)), "{bad}");
+        }
+
+        // Una unión a otra carpeta del disco, y una que da vueltas sin fin.
+        let dir = tempfile::tempdir().unwrap();
+        let join = |link: &Path, to: &Path| {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/c", "mklink", "/J"]).args([link, to]);
+            assert!(c.output().unwrap().status.success());
+        };
+        let (real, link) = (dir.path().join("real"), dir.path().join("enlace"));
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("a.txt"), "a").unwrap();
+        join(&link, &real);
+        assert!(!leads_to_network(&real.join("a.txt")));
+        assert!(!leads_to_network(&link.join("a.txt")));
+        assert!(!leads_to_network(&link.join("no-existe")));
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        join(&a, &b);
+        join(&b, &a);
+        assert!(leads_to_network(&a));
+
+        // Con enlaces simbólicos, que piden privilegios: en la integración continua.
+        use std::os::windows::fs::symlink_dir;
+        let net = real.join("red");
+        match symlink_dir(r"\\localhost\no-existe", &net) {
+            Err(_) if std::env::var_os("CI").is_none() => {}
+            made => {
+                made.unwrap();
+                symlink_dir(r"real\red", dir.path().join("dos-saltos")).unwrap();
+                symlink_dir("real", dir.path().join("cerca")).unwrap();
+                for p in ["real/red", "real/red/x", "enlace/red", "dos-saltos/x"] {
+                    assert!(leads_to_network(&dir.path().join(p)), "{p}");
+                }
+                assert!(!leads_to_network(&dir.path().join("cerca/a.txt")));
+            }
+        }
     }
 
     #[test]

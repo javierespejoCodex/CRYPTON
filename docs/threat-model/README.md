@@ -52,7 +52,8 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 | Salida parcial tras un fallo | Escritura en temporal y publicación atómica solo tras verificar todo | IT |
 | Restos sin cifrar tras un corte de golpe | Al volver a descifrar en esa carpeta se avisa y se ofrece borrarlos; también con `crypton host clean-leftovers` | IT |
 | Equipo desatendido con la sesión abierta | Se bloquea por inactividad, con Windows, al suspender y al retirar los datos | `app/away.rs` |
-| Alguien mira la pantalla mientras se usa otra ventana | Los textos privados dejan de dibujarse sin foco (se puede desactivar) | `private_texts_are_covered_without_focus` |
+| Alguien mira la pantalla mientras se usa otra ventana | Los textos privados dejan de dibujarse sin foco (se puede desactivar) | `private_texts_are_covered_without_focus`, `a_suggested_credential_is_private` |
+| Carpeta ajena con enlaces a un servidor (Windows) | El selector no los lista y en un medio de CRYPTON cuentan como alteración; el Explorador de Windows queda fuera de este control | `leads_to_network`, `links_inside_a_medium_are_not_followed` |
 | Secretos en registros o temporales | Tipo `Secret` sin `Display`/`Debug` útil; registro estructurado sin rutas ni contenido | ST-10 |
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
@@ -165,7 +166,7 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 * **Notas y textos abiertos.** No pasan por el disco, pero sí por la memoria de la interfaz, que guarda copias que no se pueden borrar y puede
   acabar en la paginación o la hibernación.
 * **Capturas de pantalla.** En Windows, la ventana queda fuera de capturas y grabaciones normales (se puede permitir, salvo en *Mensajes*, las
-  notas y los textos abiertos); una cámara o un programa con privilegios la ven igual. En Linux no hay equivalente.
+  notas, los textos abiertos y la frase sugerida); una cámara o un programa con privilegios la ven igual. En Linux no hay equivalente.
 * **Análisis físico, canales laterales y coerción**: fuera del alcance de esta etapa.
 * **Ordenadores cuánticos.** Por defecto no hay protección: un contenedor copiado hoy podría
   descifrarse en el futuro. Con `--post-quantum` se usa la suite híbrida X-Wing (D-02, ADR-0017),

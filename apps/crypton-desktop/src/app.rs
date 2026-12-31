@@ -7,6 +7,7 @@
 //! cabecera y pie); cada sección está en su submódulo.
 
 pub(crate) mod away;
+mod browse;
 mod containers;
 mod copy_check;
 mod cover;
@@ -475,7 +476,7 @@ impl CryptonApp {
             prefs,
             suggested: String::new(),
             theme_applied: None,
-            dialog: FileDialog::new()
+            dialog: browse::dialog()
                 .labels(file_dialog_labels(lang))
                 .id(egui::Id::unique("crypton-file-dialog")),
             target: None,

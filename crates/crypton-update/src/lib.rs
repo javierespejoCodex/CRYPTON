@@ -315,9 +315,32 @@ impl Marker {
     }
 }
 
+fn is_link(rel: &str) -> String {
+    format!("{rel} es un enlace a otro sitio")
+}
+
+/// Falla si para llegar a `rel` desde `root` hay que pasar por un enlace: lo que
+/// se comprobara no estaría en el medio y, en Windows, podría estar en un
+/// servidor ante el que se identificaría el usuario.
+fn no_links(root: &Path, rel: &str) -> std::result::Result<(), String> {
+    let mut p = root.to_path_buf();
+    for c in rel.split('/') {
+        p.push(c);
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink()) {
+            return Err(is_link(rel));
+        }
+    }
+    Ok(())
+}
+
+/// Marcador, manifiesto o firma.
+fn read_meta(root: &Path, rel: &str) -> Result<Vec<u8>> {
+    no_links(root, rel).map_err(Error::SoftwareIntegrity)?;
+    read_limited(&to_path(root, rel), MAX_META_LEN)
+}
+
 fn read_marker(root: &Path) -> Result<Marker> {
-    let p = root.join(PORTABLE_MARKER);
-    let text = read_limited(&p, MAX_META_LEN).map_err(|e| match e {
+    let text = read_meta(root, PORTABLE_MARKER).map_err(|e| match e {
         Error::Io(_) => Error::Policy(format!(
             "{} no es un medio CRYPTON (falta {PORTABLE_MARKER})",
             root.display()
@@ -392,11 +415,17 @@ pub fn file_sha256(path: &Path) -> Result<(String, u64)> {
     Ok((hex::encode(h.finalize()), size))
 }
 
-/// Archivos (rutas relativas con `/`) bajo las carpetas de software.
+/// Archivos (rutas relativas con `/`) bajo las carpetas de software. Un enlace
+/// cuenta como un archivo: no se entra en él.
 fn software_files(root: &Path) -> Result<BTreeSet<String>> {
     fn walk(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) -> Result<()> {
-        if !dir.is_dir() {
-            return Ok(());
+        match fs::symlink_metadata(dir) {
+            Ok(m) if m.is_dir() => {}
+            Ok(m) if m.is_symlink() => {
+                out.insert(prefix.to_owned());
+                return Ok(());
+            }
+            _ => return Ok(()),
         }
         for e in fs::read_dir(dir)? {
             let e = e?;
@@ -430,6 +459,7 @@ pub fn build_manifest(
         if rel.ends_with(NEW_SUFFIX) || rel.ends_with(OLD_SUFFIX) {
             continue;
         }
+        no_links(root, &rel).map_err(Error::SoftwareIntegrity)?;
         let (sha256, size) = file_sha256(&to_path(root, &rel))?;
         files.push(ManifestFile {
             path: rel,
@@ -551,11 +581,10 @@ impl MediumReport {
 }
 
 fn read_manifest(root: &Path) -> std::result::Result<(Vec<u8>, Manifest), String> {
-    let bytes = read_limited(&root.join(MANIFEST_DIR).join("manifest.json"), MAX_META_LEN)
-        .map_err(|e| match e {
-            Error::Io(_) => "falta el manifiesto (manifest/manifest.json)".to_owned(),
-            e => e.to_string(),
-        })?;
+    let bytes = read_meta(root, "manifest/manifest.json").map_err(|e| match e {
+        Error::Io(_) => "falta el manifiesto (manifest/manifest.json)".to_owned(),
+        e => e.to_string(),
+    })?;
     let m: Manifest =
         serde_json::from_slice(&bytes).map_err(|e| format!("manifiesto mal formado: {e}"))?;
     m.validate().map_err(|e| e.to_string())?;
@@ -581,8 +610,7 @@ fn check_signature(
     let Some(trusted) = trusted else {
         return SignatureCheck::NoTrustedKey;
     };
-    let sig = read_limited(&root.join(MANIFEST_DIR).join("manifest.sig"), MAX_META_LEN)
-        .unwrap_or_default();
+    let sig = read_meta(root, "manifest/manifest.sig").unwrap_or_default();
     if verify_signature(manifest_json, &sig, trusted) {
         SignatureCheck::Verified {
             key_id: key_id(trusted),
@@ -648,6 +676,11 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
         }
     }
     for f in &manifest.files {
+        if let Err(p) = no_links(root, &f.path) {
+            problems.push(p);
+            issues.altered.push(f.path.clone());
+            continue;
+        }
         let p = to_path(root, &f.path);
         match file_sha256(&p) {
             Ok((h, size)) if h == f.sha256 && size == f.size => {}
@@ -671,7 +704,9 @@ pub fn verify_medium(root: &Path, trusted: Option<&[u8; 32]>) -> Result<MediumRe
             ));
             issues.leftovers.push(rel);
         } else if !listed.contains(rel.as_str()) {
-            if can_load(&rel) {
+            if no_links(root, &rel).is_err() {
+                problems.push(is_link(&rel));
+            } else if can_load(&rel) {
                 problems.push(foreign_program(&rel));
             } else {
                 warnings.push(format!("archivo inesperado: {rel}"));
@@ -901,7 +936,11 @@ pub fn install(
         .chain(manifest.files.iter().cloned())
         .map(|f| f.path)
         .collect();
-    if let Some(rel) = software_files(dst)?.into_iter().find(|rel| {
+    let inside = software_files(dst)?;
+    if let Some(e) = inside.iter().find_map(|rel| no_links(dst, rel).err()) {
+        return Err(rejected(e));
+    }
+    if let Some(rel) = inside.into_iter().find(|rel| {
         can_load(rel)
             && !known.contains(rel)
             && !rel.ends_with(NEW_SUFFIX)
@@ -934,7 +973,7 @@ pub fn install(
                 return Err(rejected(format!("{} cambió durante la copia", f.path)));
             }
         }
-        let sig = read_limited(&src.join(MANIFEST_DIR).join("manifest.sig"), MAX_META_LEN)?;
+        let sig = read_meta(src, "manifest/manifest.sig")?;
         for (name, bytes) in [
             ("manifest.json", src_json.as_slice()),
             ("manifest.sig", &sig),

@@ -112,7 +112,8 @@ pub mod host {
         MuiCacheClean,
     };
     pub use crypton_platform::{
-        check_program_folder, desktop_locked, harden_process, on_suspend, shield_memory,
+        check_program_folder, desktop_locked, harden_process, leads_to_network, on_suspend,
+        shield_memory,
     };
 }
 

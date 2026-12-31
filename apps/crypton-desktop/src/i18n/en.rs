@@ -1812,6 +1812,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     // Problemas y avisos al comprobar un medio.
     ("{} ha sido modificado", "{} has been modified"),
     ("falta {}", "{} is missing"),
+    ("{} es un enlace a otro sitio", "{} is a link to somewhere else"),
     ("archivo inesperado: {}", "unexpected file: {}"),
     ("elemento inesperado en la raíz del medio: {}", "unexpected item in the root of the medium: {}"),
     ("restos de una instalación anterior o interrumpida: {} (se borran al volver a ejecutar CRYPTON)", "remains of an earlier or interrupted installation: {} (deleted the next time CRYPTON runs)"),

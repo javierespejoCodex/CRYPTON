@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.1] — 2026-12-30
+
+Dos refuerzos de seguridad. Cifrado, formatos y almacén no cambian.
+
+- **Enlaces en una carpeta ajena (Windows):** un USB preparado podía llevar un enlace a un servidor. Al listarlo en el selector de archivos o al
+  comprobarlo como copia de CRYPTON, Windows se habría conectado y se habría identificado con la sesión del usuario. El selector ya no enseña los
+  enlaces que llevan a la red, y dentro de un medio de CRYPTON un enlace cuenta como alteración: no se sigue ni se instala a través de él.
+- **Credencial sugerida:** se oculta al usar otra ventana y no sale en las capturas de pantalla aunque se permitan, como los mensajes y las notas.
+
 ## [1.4.0] — 2026-12-30
 
 Cifrado, formatos y almacén no cambian.

@@ -15,8 +15,12 @@ pub(super) struct Cover {
 }
 
 impl CryptonApp {
-    /// La sección a la vista tiene mensajes, una nota o un texto abierto.
+    /// La sección a la vista tiene mensajes, una nota, un texto abierto o la
+    /// credencial sugerida, que también sale antes de crear el almacén.
     pub(super) fn private_text(&self) -> bool {
+        if !self.suggested.is_empty() && (!self.active() || self.section == Section::Settings) {
+            return true;
+        }
         self.active()
             && match self.section {
                 Section::Messages => true,

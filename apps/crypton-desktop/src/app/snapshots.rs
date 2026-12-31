@@ -1362,6 +1362,42 @@ fn private_texts_are_covered_without_focus() {
     assert!(!seen(&h, tr("Oculto mientras usas otra ventana")));
 }
 
+/// La frase sugerida es la credencial: se oculta como los mensajes, también antes
+/// de crear el almacén.
+#[test]
+fn a_suggested_credential_is_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _, _) = fixture(dir.path());
+    let first = CryptonApp::new(
+        dir.path().join("nuevo"),
+        Profile::Minimal,
+        Startup::NotPortable,
+    );
+    let mut inside = unlocked(home);
+    inside.section = Section::Settings;
+    for app in [first, inside] {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(900.0, 3000.0))
+            .build_ui_state(|ui, app: &mut CryptonApp| app.draw(ui), app);
+        h.run_steps(2);
+        assert!(!h.state().private_text());
+        h.get_all_by_label(tr("Sugerir una frase"))
+            .next()
+            .unwrap()
+            .click();
+        h.run_steps(2);
+        let phrase = h.state().suggested.clone();
+        assert!(!phrase.is_empty() && h.query_by_label(&phrase).is_some());
+        assert!(h.state().private_text(), "tampoco sale en las capturas");
+        h.input_mut().focused = false;
+        h.run_steps(3);
+        assert!(h.query_by_label(&phrase).is_none());
+        h.input_mut().focused = true;
+        h.run_steps(3);
+        assert!(h.query_by_label(&phrase).is_some());
+    }
+}
+
 /// El aviso sale antes del bloqueo, no alarga la sesión y se va con la actividad.
 #[test]
 fn the_lock_is_announced() {

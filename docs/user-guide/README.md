@@ -448,7 +448,7 @@ que estuvieras escribiendo. Un cifrado o descifrado en marcha no se corta: termi
 Si quedan archivos descifrados en el disco, la pantalla de acceso dice cuántos, no cuáles. Al entrar se avisa de los intentos fallidos desde
 el último acceso.
 
-Mientras usas otra ventana, los mensajes, las notas y los textos abiertos se ocultan (se puede cambiar en Configuración). En Windows, lo que
+Mientras usas otra ventana, los mensajes, las notas, los textos abiertos y la frase sugerida se ocultan (se puede cambiar en Configuración). En Windows, lo que
 copias desde CRYPTON se quita del portapapeles a los 30 segundos, al bloquear la sesión y al cerrar.
 
 Límite: la credencial pasa por los búferes de la biblioteca gráfica y del sistema de ventanas,
@@ -496,7 +496,7 @@ Si no se abre:
 #### Si la ventana sale en negro en una captura
 
 Es a propósito: Windows no incluye la ventana en capturas, grabaciones ni pantallas compartidas. Para permitirlo, desmarca
-*Configuración › Ocultar CRYPTON en las capturas de pantalla*. *Mensajes*, las notas y los textos abiertos se ocultan siempre.
+*Configuración › Ocultar CRYPTON en las capturas de pantalla*. *Mensajes*, las notas, los textos abiertos y la frase sugerida se ocultan siempre.
 
 #### Qué guarda y qué no
 

@@ -185,7 +185,7 @@ This is on purpose. On Windows, CRYPTON does not appear in screenshots, recordin
 # The text is hidden when I switch windows
 claves: hidden, covered, blank, another window, switch window, focus, behind
 frases: hidden while you use another window | my message disappears when I click on another program | copy by hand while looking at the text
-This is on purpose, so that someone looking at your screen does not read it. Messages, notes and open texts are hidden while you use another program and come back when you return to CRYPTON: you lose nothing. If you need to have them in view, untick *Hide messages, notes and open texts while using another window* in **Settings**. It does not protect against a malicious program.
+This is on purpose, so that someone looking at your screen does not read it. Messages, notes, open texts and the suggested phrase are hidden while you use another program and come back when you return to CRYPTON: you lose nothing. If you need to have them in view, untick *Hide messages, notes and open texts while using another window* in **Settings**. It does not protect against a malicious program.
 
 # What I copied disappears from the clipboard
 claves: clipboard, paste, copy and paste, ctrl v, win v, clipboard history, 30 seconds

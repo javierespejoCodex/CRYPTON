@@ -185,7 +185,7 @@ Es a propósito. En Windows, CRYPTON no aparece en capturas, grabaciones ni pant
 # El texto se oculta al cambiar de ventana
 claves: oculto, tapado, en blanco, otra ventana, cambiar de ventana, detrás
 frases: oculto mientras usas otra ventana | desaparece el mensaje al pinchar en otro programa | copiar a mano mirando el texto
-Es a propósito, para que no lo lea quien mire tu pantalla. Los mensajes, las notas y los textos abiertos se ocultan mientras usas otro programa y vuelven al regresar a CRYPTON: no se pierde nada. Si necesitas tenerlos a la vista, desmarca *Ocultar mensajes, notas y textos abiertos al usar otra ventana* en **Configuración**. No protege de un programa malicioso.
+Es a propósito, para que no lo lea quien mire tu pantalla. Los mensajes, las notas, los textos abiertos y la frase sugerida se ocultan mientras usas otro programa y vuelven al regresar a CRYPTON: no se pierde nada. Si necesitas tenerlos a la vista, desmarca *Ocultar mensajes, notas y textos abiertos al usar otra ventana* en **Configuración**. No protege de un programa malicioso.
 
 # Lo que copio desaparece del portapapeles
 claves: portapapeles, pegar, copiar y pegar, ctrl v, win v, historial del portapapeles, 30 segundos

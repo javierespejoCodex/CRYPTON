@@ -15,10 +15,15 @@ use crate::worker::Job;
 /// Una carpeta preparada para engañar podría traer miles de nombres.
 const SHOWN: usize = 8;
 
-/// El paquete puede venir con la carpeta CRYPTON junto a la ayuda.
+/// El paquete puede venir con la carpeta CRYPTON junto a la ayuda. Sin seguir
+/// enlaces: la carpeta puede ser de cualquiera.
 fn copy_root(picked: &Path) -> PathBuf {
     let inside = picked.join("CRYPTON");
-    let is_copy = |p: &Path| p.join(PORTABLE_MARKER).is_file();
+    let is_copy = |p: &Path| {
+        let real = |p: &Path| std::fs::symlink_metadata(p);
+        real(p).is_ok_and(|m| m.is_dir())
+            && real(&p.join(PORTABLE_MARKER)).is_ok_and(|m| m.is_file())
+    };
     if !is_copy(picked) && is_copy(&inside) {
         inside
     } else {
