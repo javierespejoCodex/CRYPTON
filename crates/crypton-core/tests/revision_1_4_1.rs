@@ -311,7 +311,7 @@ fn a_compromised_key_no_longer_vouches() {
             .into_iter()
             .find(|i| !i.local && i.trust.is_active())
             .unwrap();
-        assert_eq!(r.distrusted.unwrap().fingerprint, now.fingerprint);
+        assert_eq!(r.distrusted[0].fingerprint, now.fingerprint);
         assert!(!now.verified, "la marca no se hereda de una clave robada");
         let (f, s) = (e.p("x"), e.p("x.crp"));
         fs::write(&f, "para Blas").unwrap();
@@ -329,7 +329,7 @@ fn a_compromised_key_no_longer_vouches() {
         assert!(!rep.warnings.is_empty());
         // Ni repetir el cambio falso ni la revocación cambia nada.
         assert!(e.ana.import_received(&credential(C), &fake).is_err());
-        assert!(e.ana.import_revocation(&rec).unwrap().distrusted.is_none());
+        assert!(e.ana.import_revocation(&rec).unwrap().distrusted.is_empty());
     }
 }
 

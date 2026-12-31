@@ -51,7 +51,11 @@ struct Group {
     id: [u8; 16],
     name: String,
     me: Fingerprint,
+    /// Los que son ahora, con las renovaciones que constan.
     members: Vec<Fingerprint>,
+    /// Los que se eligieron, que es lo que se guarda. Si se guardara a la sucesora
+    /// de alguien, seguiría dentro después de saberse que era de un ladrón.
+    chosen: Vec<Fingerprint>,
 }
 
 #[derive(Debug, Default)]
@@ -177,9 +181,9 @@ impl Group {
     /// Sigue las renovaciones de identidad y quita repetidos.
     fn follow(&mut self, ids: &[IdentitySummary]) {
         self.me = current(ids, self.me);
-        for m in &mut self.members {
-            *m = current(ids, *m);
-        }
+        self.chosen.sort();
+        self.chosen.dedup();
+        self.members = self.chosen.iter().map(|m| current(ids, *m)).collect();
         self.members.sort();
         self.members.dedup();
         let me = self.me;
@@ -220,7 +224,8 @@ impl Groups {
                 id,
                 name: g.name,
                 me: fp(&g.me)?,
-                members: g.members.iter().map(fp).collect::<Result<_>>()?,
+                members: vec![],
+                chosen: g.members.iter().map(fp).collect::<Result<_>>()?,
             };
             group.follow(ids);
             list.push(group);
@@ -242,7 +247,7 @@ impl Groups {
                     id: hex::encode(g.id),
                     name: g.name.clone(),
                     me: g.me.to_hex(),
-                    members: g.members.iter().map(Fingerprint::to_hex).collect(),
+                    members: g.chosen.iter().map(Fingerprint::to_hex).collect(),
                 })
                 .collect(),
         })?);
@@ -432,9 +437,10 @@ impl Crypton {
             id: new_group_id()?,
             name: name.trim().to_owned(),
             me,
-            members,
+            members: vec![],
+            chosen: members,
         };
-        group.follow(&[]);
+        group.follow(&self.identities());
         group.check_size()?;
         groups.check_name(&group.name, &group.id)?;
         let summary = self.summary(&store, &group)?;
@@ -465,7 +471,7 @@ impl Crypton {
             };
             let found: Vec<_> = g.members.iter().filter(|m| is(m)).copied().collect();
             match found[..] {
-                [one] => g.members.retain(|m| *m != one),
+                [one] => g.chosen.retain(|m| current(&ids, *m) != one),
                 [] => {
                     return Err(Error::Policy(format!("«{r}» no está en el grupo")));
                 }
@@ -476,8 +482,9 @@ impl Crypton {
                 }
             }
         }
+        g.follow(&ids);
         for a in &edit.add {
-            g.members.push(self.messaging_peer(a)?.fingerprint);
+            g.chosen.push(self.messaging_peer(a)?.fingerprint);
         }
         if let Some(n) = &edit.name {
             g.name = n.trim().to_owned();
@@ -507,7 +514,8 @@ impl Crypton {
             id: *header.id(),
             name: header.name().to_owned(),
             me,
-            members: header
+            members: vec![],
+            chosen: header
                 .members()
                 .iter()
                 .filter(|m| **m != me)

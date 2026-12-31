@@ -1075,7 +1075,7 @@ fn authority_list_revokes_without_holder_key() {
             RevocationReason::Compromised,
         )
         .unwrap();
-    assert!(carol_at_alice.revoked_by.is_some());
+    assert!(carol_at_alice.identity.revoked_by.is_some());
     let l1 = alice
         .c
         .issue_revocation_list(&credential(ALICE_CRED), "Alice")

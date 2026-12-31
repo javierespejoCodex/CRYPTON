@@ -85,6 +85,12 @@ pub enum MessageCmd {
     /// Grupos: un mensaje es una copia cifrada para cada miembro.
     #[command(subcommand)]
     Group(GroupCmd),
+    /// Borra las conversaciones guardadas que están dañadas y no se pueden abrir.
+    DiscardDamaged {
+        /// No pide confirmación.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Borra una conversación solo aquí, con sus claves y mensajes.
     Forget {
         /// Contacto: nombre o prefijo de huella.
@@ -196,7 +202,7 @@ pub fn run(ctx: &Ctx, cmd: MessageCmd) -> Result<(), Error> {
             }
             if all.damaged > 0 {
                 println!(
-                    "Aviso: ⚠ {} conversaciones guardadas están dañadas y no se pueden abrir",
+                    "Aviso: ⚠ {} conversaciones guardadas están dañadas y no se pueden abrir. Para borrarlas: crypton message discard-damaged",
                     all.damaged
                 );
             }
@@ -269,6 +275,26 @@ pub fn run(ctx: &Ctx, cmd: MessageCmd) -> Result<(), Error> {
         }
 
         MessageCmd::Group(cmd) => groups::run(&c, &cred, cmd)?,
+
+        MessageCmd::DiscardDamaged { yes } => {
+            let damaged = c.conversations(&cred)?.damaged;
+            if damaged == 0 {
+                println!("No hay ninguna conversación dañada.");
+                return Ok(());
+            }
+            if !ctx.stdin_credential {
+                ctx.confirm(
+                    &format!(
+                        "Vas a borrar {damaged} conversaciones que no se pueden abrir. No se sabe con quién eran \
+                         y es irreversible. Si has restaurado a mano una carpeta antigua, vuelve antes a poner \
+                         la completa. ¿Continuar?"
+                    ),
+                    yes,
+                )?;
+            }
+            let n = c.discard_damaged_conversations(&cred)?;
+            println!("Conversaciones dañadas borradas: {n}. Pide a esos contactos una tarjeta nueva; no abras una de antes.");
+        }
 
         MessageCmd::Forget { contact, me, yes } => {
             let all = c.conversations(&cred)?.list;
@@ -502,7 +528,7 @@ fn print_received(
         } => {
             println!("{} confirma {acknowledged} mensajes tuyos.", person(&peer));
             if missing > 0 {
-                println!("Aviso: ⚠ faltan {missing} mensajes anteriores suyos");
+                println!("Aviso: ⚠ faltan {} mensajes anteriores suyos", missing_count(missing));
             }
         }
         MessageReceived::Closed {
@@ -515,7 +541,7 @@ fn print_received(
                 person(&peer)
             );
             if missing > 0 {
-                println!("Aviso: ⚠ faltan {missing} mensajes suyos que ya no se podrán abrir");
+                println!("Aviso: ⚠ faltan {} mensajes suyos que ya no se podrán abrir", missing_count(missing));
             }
             if unconfirmed > 0 {
                 println!("Aviso: ⚠ no llegó a confirmar {unconfirmed} mensajes tuyos");
@@ -546,13 +572,22 @@ fn print_received(
                 println!("Confirma {acknowledged} mensajes tuyos.");
             }
             if missing > 0 {
-                println!("Aviso: ⚠ faltan {missing} mensajes anteriores suyos");
+                println!("Aviso: ⚠ faltan {} mensajes anteriores suyos", missing_count(missing));
             }
             print_warnings(&warnings);
             offer_delete(ctx, c, cred, &message)?;
         }
     }
     Ok(())
+}
+
+/// Cuántos mensajes faltan. Los huecos más antiguos dejan de contarse.
+fn missing_count(n: u64) -> String {
+    if n >= crypton_api::MISSING_AT_LEAST {
+        format!("al menos {n}")
+    } else {
+        n.to_string()
+    }
 }
 
 /// Con el mensaje leído, lo normal es borrarlo. Si queda algo por hacer con él
@@ -625,7 +660,7 @@ fn print_applied(done: &NoticeApplied) {
         NoticeApplied::Revoked(r) => {
             let id = &r.identity;
             println!("Revocación aplicada: {} → {}", person(id), id.trust);
-            print_distrusted(r);
+            print_distrusted(&r.distrusted);
         }
         NoticeApplied::RevocationList(r) => print_revocation_list(r),
         NoticeApplied::IdentityChange(i) => {

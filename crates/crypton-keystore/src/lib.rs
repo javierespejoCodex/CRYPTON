@@ -73,6 +73,8 @@ pub const KEY_FILE_FORMAT: &str = "crypton-keyfile/v1";
 /// Turno para probar una credencial. No es el de escribir: derivar la clave
 /// tarda, y no debe frenar a los demás.
 const ATTEMPT_LOCK_FILE: &str = "intentos.lock";
+/// Cada intento ocupa el turno lo que tarda Argon2id: de sobra para una cola.
+const ATTEMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Valor de `Account::factor` cuando la cuenta exige archivo de clave.
 const FACTOR_KEY_FILE: &str = "keyfile";
 
@@ -694,14 +696,25 @@ fn parse_disk(home: &Path, raw: [Option<Vec<u8>>; 2]) -> Result<(KeystoreFile, C
         Error::Corrupt(format!("{}: {e}", home.join(name).display()))
     };
     let any: AnyKeystore = serde_json::from_slice(&file).map_err(|e| bad(KEYSTORE_FILE, e))?;
-    let contacts: ContactsFile = match contacts {
+    let mut contacts: ContactsFile = match contacts {
         Some(c) => serde_json::from_slice(&c).map_err(|e| bad(CONTACTS_FILE, e))?,
         None => ContactsFile::default(),
     };
     if contacts.format != CONTACTS_FORMAT {
         return Err(Error::Corrupt("formato de contactos no soportado".into()));
     }
-    Ok((any.into_current()?, contacts))
+    let file = any.into_current()?;
+    // Hasta la 1.5.0, un cambio de identidad podía colar como contacto una
+    // identidad propia y dejarla inservible: se ignora.
+    let own: Vec<_> = file
+        .identities
+        .iter()
+        .filter_map(|i| i.document.fingerprint().ok())
+        .collect();
+    contacts
+        .contacts
+        .retain(|c| !c.document.fingerprint().is_ok_and(|fp| own.contains(&fp)));
+    Ok((file, contacts))
 }
 
 fn seal(key: &[u8; 32], aad: &[u8], pt: &[u8]) -> Result<SealedBlob> {
@@ -1197,34 +1210,48 @@ impl Keystore {
     /// antigua y una copia antigua de `keystore.json` sacaría de ahí la clave, y
     /// con ella abriría también lo creado después.
     ///
-    /// `access` es de la cuenta que lo pide y `credential`, la que tiene ahora. Si
-    /// otra cuenta comparte la clave no se puede: haría falta su credencial.
-    /// Después, `access` ya no abre nada.
+    /// `access` es de la cuenta que lo pide y `change`, lo que cambia con ella: va
+    /// en el mismo guardado, para que un corte no deje la credencial nueva con la
+    /// clave antigua. Si otra cuenta comparte la clave no se puede, porque haría
+    /// falta su credencial, y no se cambia nada. Después, `access` ya no abre nada.
     pub fn renew_master(
         &mut self,
         access: &Access,
-        credential: &Credential,
+        change: AccessChange<'_>,
         label_of: LabelOf<'_>,
     ) -> Result<Renewal> {
+        let AccessChange {
+            credential,
+            params,
+            key_file,
+            remove,
+        } = change;
         let Some(old) = access.keys.as_ref() else {
             return Ok(Renewal::NotNeeded);
         };
-        let others = self
-            .file
+        let mut file = self.file.clone();
+        if let Some(name) = remove {
+            file.accounts.remove(file.account_index(name)?);
+        }
+        let others = file
             .accounts
             .iter()
             .any(|a| a.role.has_key_access() && !a.name.eq_ignore_ascii_case(&access.account));
         if others {
             return Ok(Renewal::Shared);
         }
-        let idx = self.file.account_index(&access.account)?;
+        let idx = file.account_index(&access.account)?;
         let new = Unlocked {
             kek: Secret::new(rng::random_array::<32>()?),
         };
-        let mut file = self.file.clone();
-        let a = &self.file.accounts[idx];
+        let a = file.accounts[idx].clone();
+        if params.is_some() {
+            check_credential_policy(credential)?;
+        }
         let factor =
-            if a.requires_key_file() {
+            if let Some(f) = key_file {
+                f
+            } else if a.requires_key_file() {
                 Some(self.key_file.as_ref().ok_or_else(|| {
                     Error::Policy("falta el archivo de clave de la cuenta".into())
                 })?)
@@ -1235,7 +1262,7 @@ impl Keystore {
             &a.name,
             a.role,
             credential,
-            a.kdf.params,
+            params.unwrap_or(a.kdf.params),
             Some(&new),
             a.created_unix,
             factor,
@@ -1248,7 +1275,7 @@ impl Keystore {
             }
         }
 
-        let _turn = WriteLock::acquire(&self.home)?;
+        let turn = WriteLock::acquire(&self.home)?;
         self.check_unchanged()?;
         let from = self.message_store(old)?;
         from.finish_renewal()?;
@@ -1259,6 +1286,15 @@ impl Keystore {
         from.stage_renewal(&to, label_of)?;
         self.commit_in_turn(None, Some(file))?;
         let _ = to.finish_renewal();
+        // El turno no es reentrante, y guardar el contador lo pide.
+        drop(turn);
+        if params.is_some() || key_file.is_some() {
+            // El contador de intentos pertenece a la credencial anterior.
+            let _ = self.save_auth_state(&access.account, AuthState::default());
+        }
+        if let Some(name) = remove {
+            let _ = self.forget_attempts(name);
+        }
         Ok(Renewal::Renewed)
     }
 
@@ -1270,9 +1306,16 @@ impl Keystore {
         ))
     }
 
-    /// Espera su turno para probar una credencial.
+    /// Espera su turno para probar una credencial. Si otro programa no lo suelta,
+    /// devuelve `Policy`.
     pub fn attempt_turn(&self) -> Result<WriteLock> {
-        WriteLock::acquire_named(&self.home, ATTEMPT_LOCK_FILE)
+        let turn = WriteLock::acquire_within(&self.home, ATTEMPT_LOCK_FILE, ATTEMPT_WAIT)?;
+        turn.ok_or_else(|| {
+            Error::Policy(
+                "otro CRYPTON está usando este almacén y no termina: ciérralo y vuelve a probar"
+                    .into(),
+            )
+        })
     }
 
     /// Elimina una cuenta. Nunca deja el almacén sin administrador. Quien la usaba
@@ -1287,15 +1330,17 @@ impl Keystore {
             ));
         }
         self.commit_file(file)?;
+        self.forget_attempts(&removed.name)?;
+        Ok(removed)
+    }
+
+    fn forget_attempts(&self, account: &str) -> Result<()> {
+        let _turn = WriteLock::acquire(&self.home)?;
         let mut states = self.auth_states()?;
-        if states
-            .accounts
-            .remove(&removed.name.to_lowercase())
-            .is_some()
-        {
+        if states.accounts.remove(&account.to_lowercase()).is_some() {
             self.save_auth_states(&states)?;
         }
-        Ok(removed)
+        Ok(())
     }
 
     /// Cambia la credencial de la cuenta autenticada en `access` (RF-16):
@@ -1604,6 +1649,9 @@ impl Keystore {
     /// para poder revocar la identidad aunque se pierdan las claves o la
     /// credencial. Quien lo obtenga puede revocar la identidad, pero no
     /// suplantarla ni descifrar nada.
+    ///
+    /// También sirve para una ya sustituida, si después se descubre que le robaron
+    /// la clave: los contactos dejan de fiarse de ella y aquí sigue descifrando.
     pub fn revocation_certificate(
         &self,
         unlocked: &Unlocked,
@@ -1612,7 +1660,7 @@ impl Keystore {
         now: u64,
     ) -> Result<RevocationRecord> {
         let idx = self.find_identity(fp)?;
-        if !self.file.identities[idx].trust.is_active() {
+        if !self.file.identities[idx].trust.can_decrypt() {
             return Err(Error::IdentityRevoked(fp.display_short()));
         }
         if reason == RevocationReason::Superseded {
@@ -1744,6 +1792,12 @@ impl Keystore {
         let new = change
             .verify(&self.contacts.contacts[i].document.verify()?)?
             .fingerprint();
+        if self.find_identity(&new).is_ok() {
+            return Err(Error::Policy(
+                "ese cambio presenta como sucesora una identidad tuya: no se ha aplicado. Pregunta a ese contacto, por otro medio, qué ha enviado"
+                    .into(),
+            ));
+        }
         if self.contacts.known_revoked(&new) {
             return Err(Error::IdentityRevoked(new.display_short()));
         }
@@ -1829,8 +1883,8 @@ impl Keystore {
 
     /// Aplica un registro de revocación recibido. Verifica la firma con la
     /// clave de la identidad revocada. Idempotente si ya estaba revocada, salvo
-    /// que constara como sustituida y ahora se sepa que está comprometida: deja
-    /// de valer también la sucesora que firmó.
+    /// que constara como sustituida y ahora se sepa que está comprometida o de
+    /// baja: deja de valer también la sucesora que firmó.
     pub fn apply_revocation(&mut self, record: RevocationRecord) -> Result<Fingerprint> {
         let fp = record.fingerprint()?;
         if let Some(i) = self.find_contact(&fp) {
@@ -2268,6 +2322,30 @@ impl Keystore {
         };
         ks.save_new()?;
         Ok(ks)
+    }
+}
+
+/// Lo que cambia de una cuenta al renovar la clave del almacén.
+#[derive(Debug)]
+pub struct AccessChange<'a> {
+    /// La que tendrá la cuenta: la misma, si no se cambia.
+    pub credential: &'a Credential,
+    /// Con una credencial nueva, sus parámetros.
+    pub params: Option<Argon2Params>,
+    /// `Some(None)` quita el archivo de clave.
+    pub key_file: Option<Option<&'a KeyFile>>,
+    /// Otra cuenta que se elimina a la vez.
+    pub remove: Option<&'a str>,
+}
+
+impl<'a> AccessChange<'a> {
+    pub fn none(credential: &'a Credential) -> Self {
+        Self {
+            credential,
+            params: None,
+            key_file: None,
+            remove: None,
+        }
     }
 }
 
@@ -3423,5 +3501,91 @@ mod tests {
         let r = b.import_revocation_list(&list, 100).unwrap();
         assert_eq!((r.newly_revoked.len(), r.unknown_entries), (0, 0));
         assert_eq!(state(&b), before);
+    }
+
+    #[test]
+    fn renewal_works_with_a_v0_keystore_and_a_token() {
+        use crypton_testkit::SimToken;
+        let d = tempfile::tempdir().unwrap();
+        let c = cred("credencial-v0");
+        let params = Profile::Minimal.argon2();
+        let salt = [7u8; 16];
+        let kek = kdf::argon2id(c.as_bytes(), &salt, &params).unwrap();
+        let keys = IdentityKeys::generate_v0();
+        let fp = keys.fingerprint();
+        let doc = IdentityDocument::issue(&keys, "Ana", 1).unwrap();
+        let v0 = serde_json::json!({
+            "format": KEYSTORE_FORMAT_V0, "profile": "minimal",
+            "kdf": {"algorithm": "argon2id", "params": params, "salt": hex::encode(salt)},
+            "check": seal(kek.expose(), CHECK_AAD, CHECK_PLAINTEXT).unwrap(),
+            "identities": [{"document": doc, "trust": {"state": "active"},
+                "sealed_keys": seal(kek.expose(), &identity_aad(&fp), keys.to_secret_bytes().expose()).unwrap()}],
+        });
+        std::fs::write(d.path().join(KEYSTORE_FILE), v0.to_string()).unwrap();
+        let mut ks = Keystore::open(d.path()).unwrap();
+        let access = ks.unlock_account("admin", &c).unwrap();
+        // Una conversación guardada con la clave del v0.
+        let old = ks.messages(access.keys().unwrap()).unwrap();
+        old.commit(&old.name_for(b"x"), None, b"uno", &[], &Default::default())
+            .unwrap();
+        // Una identidad en un token, que no debe tocarse ni hacer falta.
+        ks.connect_token(Arc::new(SimToken::new("SIM-1"))).unwrap();
+        let t = ks
+            .create_token_identity(access.keys().unwrap(), "SIM-1", "Tok", 1)
+            .unwrap()
+            .fingerprint();
+        ks.disconnect_token("SIM-1");
+        let new = cred("credencial-nueva");
+        let label = |_: &[u8]| Some(b"x".to_vec());
+        assert_eq!(
+            ks.renew_master(
+                &access,
+                AccessChange {
+                    params: Some(params),
+                    ..AccessChange::none(&new)
+                },
+                &label
+            )
+            .unwrap(),
+            Renewal::Renewed
+        );
+        let ks = Keystore::open(d.path()).unwrap();
+        let u = ks.unlock(&new).unwrap();
+        assert_ne!(u.kek.expose(), kek.expose(), "clave nueva");
+        assert_eq!(ks.identity_keys(&u, &fp).unwrap().fingerprint(), fp);
+        assert!(ks
+            .identities()
+            .iter()
+            .any(|i| i.token() == Some("SIM-1") && i.document.fingerprint().unwrap() == t));
+        let s = ks.messages(&u).unwrap();
+        assert_eq!(
+            s.load(&s.name_for(b"x"))
+                .unwrap()
+                .unwrap()
+                .data
+                .expose()
+                .as_slice(),
+            b"uno"
+        );
+        // Nada en disco se abre ya con la clave antigua.
+        for i in ks.identities() {
+            if let Custody::Sealed(b) = &i.custody {
+                assert!(unseal(
+                    kek.expose(),
+                    &identity_aad(&i.document.fingerprint().unwrap()),
+                    b
+                )
+                .is_err());
+            }
+        }
+        assert!(ks
+            .messages(&Unlocked {
+                kek: Secret::new(*kek.expose())
+            })
+            .unwrap()
+            .load_all()
+            .unwrap()
+            .0
+            .is_empty());
     }
 }

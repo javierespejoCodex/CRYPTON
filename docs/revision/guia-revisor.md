@@ -5,7 +5,8 @@ Fecha: 2026-12-23. Para quien revise CRYPTON sin conocerlo. Reúne en una sola r
 CRYPTON es un proyecto personal de aprendizaje, hecho en gran parte con IA bajo la dirección del autor. **Nadie ajeno lo ha revisado.** Se busca
 una opinión crítica, no una certificación. Decir «esto no está listo» es un resultado útil.
 
-**Qué revisar:** el *commit* que indique el autor al encargarla. Anótalo en el § 7.
+**Qué revisar:** el *commit* que indique el autor al encargarla. Anótalo en el § 7. Si nadie indica
+otro, el de la última etiqueta publicada (`git checkout v<versión>`), con los cambios de su apartado del [CHANGELOG](../../CHANGELOG.md).
 
 ## 1. Qué es
 

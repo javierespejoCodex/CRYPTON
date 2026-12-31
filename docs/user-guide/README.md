@@ -1,6 +1,6 @@
 # Guía de uso de CRYPTON
 
-> Versión 1.1. No es un producto certificado: lee antes los [límites](../threat-model/README.md).
+> Versión 1.5.1. No es un producto certificado: lee antes los [límites](../threat-model/README.md).
 
 ## 0. Si vienes de la versión 1.0.0
 
@@ -293,6 +293,7 @@ crypton message notice Luis --file ana.cambio.json -o n.crp   # enviar una revoc
 crypton message apply-notice <id>                         # aplicar el que has recibido
 crypton message close Luis -o fin.crp                     # cerrar la conversación en los dos equipos
 crypton message forget Luis                               # borrarla solo en este
+crypton message discard-damaged                           # borrar las dañadas, que no se pueden abrir
 ```
 
 ### Grupos
@@ -363,9 +364,9 @@ resultado y, como mucho, una huella corta o un contador. Nunca rutas, contenido 
 
 ## 10. Aplicación de escritorio
 
-**Instalar en Windows:** ejecuta `CRYPTON-<versión>-windows-x86_64-setup.exe`. Se instala para tu
-usuario, sin permisos de administrador, con acceso en el menú Inicio. Desinstalarla **no borra**
-tu almacén de claves (`%APPDATA%\CRYPTON`). Mientras los ejecutables no estén firmados, Windows
+**Abrirla en Windows:** descomprime el paquete y abre `bin\windows-x86_64\crypton-desktop.exe`. No hay
+instalador publicado. Si la usas sin una carpeta de datos propia, tu almacén de claves queda en
+`%APPDATA%\CRYPTON`. Mientras los ejecutables no estén firmados, Windows
 puede avisar de «editor desconocido» ([firma de código](../revision/firma-de-codigo.md)).
 
 ```powershell

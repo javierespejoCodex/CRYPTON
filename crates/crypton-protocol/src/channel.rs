@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     Body, Card, Content, Envelope, KeyId, OfferedKey, ProtocolError, ReceptionKey, Result,
-    MAX_ACKS, MAX_LIVE_KEYS, MAX_VALIDITY_SECS, TARGET_KEYS,
+    MAX_ACKS, MAX_CLOCK_SKEW_SECS, MAX_LIVE_KEYS, MAX_VALIDITY_SECS, TARGET_KEYS,
 };
 
 const FORMAT: &str = "crypton-channel/v1";
@@ -23,7 +23,7 @@ const MAX_STREAMS: usize = 4;
 /// Tramos (primero, último) de mensajes que faltan.
 type Gaps = Vec<(u64, u64)>;
 /// Tramos de mensajes sin recibir que se recuerdan por serie.
-const MAX_GAPS: usize = 64;
+pub const MAX_GAPS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +50,15 @@ struct Stream {
     highest: u64,
     /// Lo que falta por debajo de `highest`.
     gaps: Gaps,
+}
+
+/// Una clave ajena sirve si no ha caducado ni la creó un reloj muy adelantado: el
+/// otro pudo corregirlo y ya no tenerla.
+fn usable(k: &OfferedKey, now: u64) -> bool {
+    let latest = now
+        .saturating_add(MAX_VALIDITY_SECS)
+        .saturating_add(MAX_CLOCK_SKEW_SECS);
+    k.expires > now && k.expires <= latest
 }
 
 impl Stream {
@@ -130,12 +139,15 @@ pub struct Received {
     pub content: Content,
     /// Mensajes propios que confirma: ya no están pendientes.
     pub acknowledged: Vec<[u8; 32]>,
-    /// Mensajes anteriores de esta serie que no han llegado.
+    /// Mensajes anteriores de esta serie que no han llegado. A partir de
+    /// [`MAX_GAPS`] puede que sean más.
     pub missing: u64,
     /// Con un cierre: mensajes propios que se quedan sin confirmar.
     pub unconfirmed: usize,
     /// La fecha es posterior al reloj de este equipo.
     pub from_the_future: bool,
+    /// Traía claves fechadas tan adelante que no se han guardado.
+    pub keys_ignored: bool,
 }
 
 /// Conversación con un contacto: claves, contadores y acuses. Contiene claves
@@ -207,7 +219,7 @@ impl Channel {
 
     /// Mensajes que se pueden enviar antes de recibir claves nuevas.
     pub fn messages_left(&self, now: u64) -> usize {
-        self.peer_keys.iter().filter(|k| k.expires > now).count()
+        self.peer_keys.iter().filter(|k| usable(k, now)).count()
     }
 
     /// ¿Es para esta conversación un sobre con esta clave?
@@ -315,12 +327,12 @@ impl Channel {
         Ok(added)
     }
 
-    /// Ignora las repetidas, las gastadas y las caducadas.
+    /// Ignora las repetidas, las gastadas, las caducadas y las muy adelantadas.
     fn add_peer_keys(&mut self, keys: Vec<OfferedKey>, now: u64) -> usize {
         let mut added = 0;
         for k in keys {
             let id = k.id();
-            if k.expires > now
+            if usable(&k, now)
                 && !self.spent.contains_key(&id)
                 && self.peer_keys.iter().all(|o| o.id() != id)
             {
@@ -353,8 +365,13 @@ impl Channel {
         // La que más tarde caduca: es la más nueva, y la que con más seguridad
         // conserva el otro.
         let i = (0..self.peer_keys.len())
+            .filter(|i| usable(&self.peer_keys[*i], now))
             .max_by_key(|i| self.peer_keys[*i].expires)
-            .ok_or(ProtocolError::NoKeys)?;
+            .ok_or(if self.peer_keys.is_empty() {
+                ProtocolError::NoKeys
+            } else {
+                ProtocolError::FromTheFuture
+            })?;
         let key = self.peer_keys.remove(i);
         self.spent.insert(key.id(), key.expires);
 
@@ -539,6 +556,10 @@ impl Channel {
             }
         }
         self.purge(now);
+        let keys_ignored = body
+            .new_keys
+            .iter()
+            .any(|k| k.expires > now && !usable(k, now));
         self.add_peer_keys(body.new_keys, now);
         if body.content.wants_ack() {
             self.owe(message);
@@ -556,6 +577,7 @@ impl Channel {
             missing,
             unconfirmed,
             from_the_future: body.created > now,
+            keys_ignored,
         })
     }
 

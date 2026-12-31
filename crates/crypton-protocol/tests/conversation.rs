@@ -665,3 +665,44 @@ fn new_cards_retire_only_the_oldest_undelivered_keys() {
         before[3 + TARGET_KEYS..]
     );
 }
+
+#[test]
+fn cards_dated_far_ahead_are_refused() {
+    let (a, b) = (Person::new("Ana"), Person::new("Blas"));
+    let (mut ca, mut cb) = (a.channel(&b), b.channel(&a));
+    let day = crypton_types::DAY_SECS;
+    let card = cb.issue_card(&b.keys, NOW + day).unwrap();
+    assert_eq!(
+        ca.import_card(&card, &b.public, NOW).unwrap(),
+        8,
+        "un día vale"
+    );
+    let card = cb.issue_card(&b.keys, NOW + day + 1).unwrap();
+    assert_eq!(
+        ca.import_card(&card, &b.public, NOW),
+        Err(ProtocolError::FromTheFuture)
+    );
+    // Si es el reloj propio el que se retrasa, las claves no se pierden.
+    let behind = NOW - 30 * day;
+    assert_eq!(ca.messages_left(behind), 0);
+    assert!(matches!(
+        ca.prepare(Content::text("x"), behind),
+        Err(ProtocolError::FromTheFuture)
+    ));
+    assert_eq!(ca.messages_left(NOW), 8);
+}
+
+#[test]
+fn keys_dated_far_ahead_are_not_kept() {
+    let (a, b) = (Person::new("Ana"), Person::new("Blas"));
+    let (mut ca, mut cb) = (a.channel(&b), b.channel(&a));
+    let card = ca.issue_card(&a.keys, NOW).unwrap();
+    cb.import_card(&card, &a.public, NOW).unwrap();
+    let ahead = NOW + 60 * crypton_types::DAY_SECS;
+    let f = send(&mut cb, &b, &a, Content::text("hola"), ahead).unwrap();
+    let Outcome::New(r) = receive(&mut ca, &a, &f, NOW).unwrap() else {
+        panic!()
+    };
+    assert!(r.from_the_future && r.keys_ignored, "se lee, pero se avisa");
+    assert_eq!(ca.messages_left(NOW), 0);
+}

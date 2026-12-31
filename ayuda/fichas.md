@@ -241,6 +241,7 @@ claves: renovar, revocar, rotar, caducar, identidad nueva, anular
 frases: anular mi identidad | me han robado las claves | caduca la identidad
 - *Renovar…* cambia tu identidad por una nueva, avalada por la anterior. Envía a tus contactos el archivo del cambio; lo que recibiste antes se sigue abriendo.
 - *Revocar…* la anula para siempre. Úsalo si te han robado las claves: esa identidad ya no abrirá ni lo antiguo.
+- *Me robaron la clave…* aparece en una identidad ya renovada. Crea un aviso para que tus contactos dejen de fiarse de la antigua.
 Las dos están en **Identidades**.
 
 # Qué es CRYPTON y para qué sirve
@@ -331,6 +332,8 @@ claves: mensaje ya abierto, ya se había recibido, caducado, conversación cerra
 frases: ese mensaje ya se había abierto | no puedo abrir el mensaje | el mensaje ha caducado | me sale error al abrir un mensaje
 - **Ya se había abierto:** cada mensaje se abre una sola vez. Si lo conservaste, está en la conversación.
 - **Va dirigido a otra identidad:** en un grupo, te han dado el archivo de otra persona.
+- **Lleva una fecha futura:** el reloj de uno de los dos ordenadores va mal. Corregidlo y, si era el de la otra persona, pídele una tarjeta nueva.
+- **Conversaciones dañadas:** en **Mensajes**, pulsa *Borrar las dañadas…* y pide una tarjeta nueva a esos contactos.
 - **La clave no existe o ha caducado:** pasaron más de 90 días, se cerró la conversación o es de otra instalación. Entrega una tarjeta nueva y pide que te lo vuelvan a escribir.
 
 # He perdido el archivo de un mensaje enviado

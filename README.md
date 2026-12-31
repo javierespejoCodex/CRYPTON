@@ -1,7 +1,11 @@
 # CRYPTON
 
-Plataforma criptográfica modular, portable y *offline-first*.
-**Versión 1.5.0 — sexta versión entregable: archivos cifrados, medio USB portable, mensajes en archivos y Guardian (etapas 1 a 4).**
+**Cifra archivos y mensajes para que solo los abran las personas que elijas.** Funciona en tu ordenador o desde un USB, sin conexión y sin
+cuentas en internet. Es un proyecto para aprender, **sin auditar**: no lo uses con datos reales.
+
+![Pantalla de identidades de CRYPTON, con nombres inventados](docs/ui/captura.png)
+
+**Versión 1.5.1 — sexta versión entregable: archivos cifrados, medio USB portable, mensajes en archivos y Guardian (etapas 1 a 4).**
 Qué cambia y cómo actualizar: [CHANGELOG.md](CHANGELOG.md).
 
 > **No es un producto certificado.** No está autorizado para tratar información clasificada, no

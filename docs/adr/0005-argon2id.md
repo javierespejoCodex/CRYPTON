@@ -11,7 +11,7 @@ perfil, guardados en el almacén al crearlo:
 | desktop, portable | 64 MiB | 3 | 1 |
 | minimal | 19 MiB | 2 | 1 |
 
-El lector rechaza parámetros fuera de [8 MiB, 1 GiB] × [1, 64] × [1, 16] para evitar que un
+El lector rechaza parámetros fuera de [8 MiB, 256 MiB] × [1, 64] × [1, 16], con memoria × iteraciones de 1 GiB como mucho, para evitar que un
 almacén manipulado provoque una denegación de servicio.
 
 ## Pendiente

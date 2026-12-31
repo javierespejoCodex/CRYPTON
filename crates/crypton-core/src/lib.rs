@@ -20,7 +20,7 @@ use crypton_format::{
 use crypton_identity::{
     fingerprint_of, IdentityDocument, KeyToken, PrivateIdentity, RevocationList, RevocationRecord,
 };
-use crypton_keystore::{Access, Keystore, ReceivedIdentity, Renewal, Unlocked};
+use crypton_keystore::{Access, AccessChange, Keystore, ReceivedIdentity, Renewal, Unlocked};
 use crypton_storage::{AtomicOutput, BulkWriter, EventLog, Outcome};
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,7 @@ pub use crypton_types::{
 pub use messages::{
     ConversationState, ConversationSummary, Conversations, GroupEdit, GroupInfo, GroupMember,
     GroupPerson, GroupReport, GroupStatus, GroupSummary, MessageDraft, MessageReceived,
-    MessageReport, MessageView, NoticeApplied, PendingMessage, StoredMessage,
+    MessageReport, MessageView, NoticeApplied, PendingMessage, StoredMessage, MISSING_AT_LEAST,
 };
 
 /// Resumen de una identidad (propia o contacto).
@@ -231,6 +231,8 @@ pub struct RevocationListReport {
     pub issued_at_unix: u64,
     pub sequence: u64,
     pub newly_revoked: Vec<IdentitySummary>,
+    /// Como en [`RevocationApplied`].
+    pub distrusted: Vec<IdentitySummary>,
     pub unknown_entries: usize,
 }
 
@@ -238,9 +240,10 @@ pub struct RevocationListReport {
 #[derive(Debug, Clone)]
 pub struct RevocationApplied {
     pub identity: IdentitySummary,
-    /// La identidad nueva que había anunciado: la firma que la avalaba pudo ser
-    /// de quien robó la clave. Sigue activa, pero hay que comprobar su huella.
-    pub distrusted: Option<IdentitySummary>,
+    /// Las identidades nuevas que había anunciado, directamente o en cadena: la
+    /// firma que las avalaba pudo no ser de su titular. Siguen activas, pero hay
+    /// que comprobar su huella.
+    pub distrusted: Vec<IdentitySummary>,
 }
 
 /// Estado de la carpeta de datos `home` y de su registro. No abre el almacén.
@@ -728,7 +731,9 @@ impl Crypton {
                     role: a.role,
                     created_unix: a.created_unix,
                     failed_attempts: st.failed_attempts,
-                    locked_until_unix: (st.locked_until_unix > now).then_some(st.locked_until_unix),
+                    locked_until_unix: Some(self.policy.wait(&st, now))
+                        .filter(|w| *w > 0)
+                        .map(|w| now + w),
                     key_file: a.requires_key_file(),
                 }
             })
@@ -756,10 +761,21 @@ impl Crypton {
         } else {
             "keyfile.remove"
         };
-        match self
-            .keystore
-            .set_account_key_file(&access.account, credential, new)
-        {
+        let change = AccessChange {
+            key_file: Some(new.as_ref()),
+            ..AccessChange::none(credential)
+        };
+        let renewal = self.renew_master(&access, change);
+        let done = match renewal {
+            Ok(()) => {
+                self.keystore.set_key_file(new);
+                Ok(())
+            }
+            Err(_) => self
+                .keystore
+                .set_account_key_file(&access.account, credential, new),
+        };
+        match done {
             Ok(()) => {
                 self.event(
                     event,
@@ -767,7 +783,7 @@ impl Crypton {
                     Some(&format!("account={}", access.account)),
                 );
                 self.note_credential_change();
-                Ok(self.renew_master(&access, credential))
+                Ok(renewal.err().flatten())
             }
             Err(e) => {
                 self.event(event, Outcome::Failed, None);
@@ -776,17 +792,22 @@ impl Crypton {
         }
     }
 
-    /// Renueva la clave del almacén. Si no se puede, devuelve por qué: lo que se
-    /// pidió ya está hecho, pero protege menos.
-    fn renew_master(&mut self, access: &Access, credential: &Credential) -> Option<String> {
+    /// Hace `change` y renueva la clave del almacén en un solo guardado. Si no se
+    /// puede, no cambia nada y `Err` dice por qué (vacío si no hacía falta
+    /// renovar): queda hacer el cambio sin renovarla, que protege menos.
+    fn renew_master(
+        &mut self,
+        access: &Access,
+        change: AccessChange<'_>,
+    ) -> std::result::Result<(), Option<String>> {
         let r = self
             .keystore
-            .renew_master(access, credential, &messages::label_of);
-        match r {
+            .renew_master(access, change, &messages::label_of);
+        Err(match r {
             Ok(Renewal::NotNeeded) => None,
             Ok(Renewal::Renewed) => {
                 self.event("master.renew", Outcome::Ok, None);
-                None
+                return Ok(());
             }
             Ok(Renewal::Shared) => Some(
                 "otras cuentas usan la misma clave del almacén y no se ha podido renovar: quien tenga una credencial anterior y una copia antigua podría abrir también lo nuevo. Se renueva sola al eliminar las demás cuentas"
@@ -798,7 +819,7 @@ impl Crypton {
                     "no se ha podido renovar la clave del almacén ({e}): vuelve a cambiar la credencial"
                 ))
             }
-        }
+        })
     }
 
     fn account_summary(&self, name: &str) -> Result<AccountSummary> {
@@ -931,7 +952,21 @@ impl Crypton {
     ) -> Result<(AccountSummary, Option<String>)> {
         let summary = self.account_summary(name)?;
         let access = self.authorize(credential, Operation::ManageAccounts)?;
-        self.keystore.remove_account(name)?;
+        let mut warning = None;
+        let mut done = false;
+        if summary.role.has_key_access() {
+            let change = AccessChange {
+                remove: Some(name),
+                ..AccessChange::none(credential)
+            };
+            match self.renew_master(&access, change) {
+                Ok(()) => done = true,
+                Err(why) => warning = why,
+            }
+        }
+        if !done {
+            self.keystore.remove_account(name)?;
+        }
         self.event(
             "account.remove",
             Outcome::Ok,
@@ -944,11 +979,6 @@ impl Crypton {
         {
             self.account = None;
         }
-        let warning = summary
-            .role
-            .has_key_access()
-            .then(|| self.renew_master(&access, credential))
-            .flatten();
         Ok((summary, warning))
     }
 
@@ -1322,13 +1352,14 @@ impl Crypton {
         credential: &Credential,
         selector: &str,
         reason: RevocationReason,
-    ) -> Result<IdentitySummary> {
+    ) -> Result<RevocationApplied> {
         let id = self.resolve(selector)?;
         if id.local {
             return Err(Error::Policy(
                 "es una identidad propia: usa su revocación firmada".into(),
             ));
         }
+        let before = self.identities();
         let access = self.authorize(credential, Operation::RevokeContact)?;
         match self
             .keystore
@@ -1340,7 +1371,10 @@ impl Crypton {
                     Outcome::Ok,
                     Some(&id.fingerprint.display_short()),
                 );
-                self.resolve(&id.fingerprint.to_hex())
+                Ok(RevocationApplied {
+                    identity: self.resolve(&id.fingerprint.to_hex())?,
+                    distrusted: self.distrusted(&before, &[id.fingerprint]),
+                })
             }
             Err(e) => {
                 self.event("contact.revoke", Outcome::Failed, None);
@@ -1364,28 +1398,70 @@ impl Crypton {
         }
         let rec: RevocationRecord =
             crypton_storage::read_json_str(record_json, "registro de revocación")?;
-        // Si constaba como sustituida, a quién avaló.
-        let vouched = rec.fingerprint().ok().and_then(|fp| {
-            let ids = self.identities();
-            let next = ids.iter().find(|i| i.fingerprint == fp)?.successor?;
-            ids.into_iter()
-                .find(|i| i.fingerprint == next && i.trust.is_active())
-        });
+        let before = self.identities();
         match self.keystore.apply_revocation(rec) {
             Ok(fp) => {
                 self.event("revocation.import", Outcome::Ok, Some(&fp.display_short()));
-                let identity = self.resolve(&fp.to_hex())?;
-                let distrusted = vouched.filter(|_| identity.successor.is_none());
                 Ok(RevocationApplied {
-                    identity,
-                    distrusted,
+                    identity: self.resolve(&fp.to_hex())?,
+                    distrusted: self.distrusted(&before, &[fp]),
                 })
             }
             Err(e) => {
                 self.event("revocation.import", Outcome::Denied, None);
-                Err(e)
+                Err(match e {
+                    // Sin su documento no se puede comprobar la firma, y anotarla
+                    // sin más permitiría vetar a cualquiera.
+                    Error::IdentityNotFound(who) => Error::IdentityNotFound(format!(
+                        "{who}: esta revocación NO queda anotada. Guarda el archivo y aplícalo otra vez si importas a ese contacto"
+                    )),
+                    e => e,
+                })
             }
         }
+    }
+
+    /// Las identidades activas que en `before` avalaba alguna de `revoked`, aunque
+    /// fuera a través de otras, y que ya no constan como comprobadas.
+    fn distrusted(
+        &self,
+        before: &[IdentitySummary],
+        revoked: &[Fingerprint],
+    ) -> Vec<IdentitySummary> {
+        let now = self.identities();
+        let mut out: Vec<IdentitySummary> = vec![];
+        for start in revoked {
+            // La revocación pudo no cambiar nada: entonces sigue avalando.
+            if now
+                .iter()
+                .any(|i| i.fingerprint == *start && i.successor.is_some())
+            {
+                continue;
+            }
+            let mut at = *start;
+            // Con un tope, por si unos registros se apuntaran entre sí.
+            for _ in 0..before.len() {
+                let next = before
+                    .iter()
+                    .find(|i| i.fingerprint == at)
+                    .and_then(|i| i.successor);
+                let Some(next) = next else { break };
+                at = next;
+                out.extend(
+                    now.iter()
+                        .filter(|i| {
+                            i.fingerprint == next
+                                && i.trust.is_active()
+                                && !i.verified
+                                && !i.local
+                                && out.iter().all(|o| o.fingerprint != next)
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        out
     }
 
     // ---- contenedores --------------------------------------------------
@@ -1729,7 +1805,7 @@ impl Crypton {
         require_trusted_signature: bool,
     ) -> Result<DecryptReport> {
         let unlocked = self.unlock_for(credential, Operation::Decrypt)?;
-        let res = (|| -> Result<(PathBuf, crypton_format::DecryptSummary, Vec<String>)> {
+        let res = (|| -> Result<(PathBuf, crypton_format::DecryptSummary, DecryptReport)> {
             let mut out = AtomicOutput::create(output, overwrite)?;
             let summary = {
                 let mut w = BulkWriter::new(out.file(), self.profile().write_size());
@@ -1750,11 +1826,21 @@ impl Crypton {
             if crypton_platform::is_from_internet(input) {
                 out.mark_from_internet();
             }
-            let path = out.commit()?;
-            Ok((path, summary, warnings))
+            let mut report = DecryptReport {
+                unfinished: 0,
+                output: output.to_path_buf(),
+                recipient: self.resolve(&summary.recipient.to_hex())?,
+                signature: status,
+                plaintext_len: summary.plaintext_len,
+                blocks: summary.blocks,
+                warnings,
+            };
+            // Lo último: después no puede fallar nada.
+            report.output = out.commit()?;
+            Ok((report.output.clone(), summary, report))
         })();
         match res {
-            Ok((path, s, warnings)) => {
+            Ok((path, s, report)) => {
                 self.event(
                     "decrypt",
                     Outcome::Ok,
@@ -1767,12 +1853,7 @@ impl Crypton {
                 Ok(DecryptReport {
                     unfinished: crypton_storage::abandoned_temps(output_folder(&path))
                         .map_or(0, |v| v.len()),
-                    output: path,
-                    recipient: self.resolve(&s.recipient.to_hex())?,
-                    signature: self.signature_status(s.signer),
-                    plaintext_len: s.plaintext_len,
-                    blocks: s.blocks,
-                    warnings,
+                    ..report
                 })
             }
             Err(e) => {
@@ -1958,11 +2039,20 @@ impl Crypton {
         }
         let access = self.authorize(current, Operation::ChangeOwnCredential)?;
         let params = self.profile().argon2();
-        match self.keystore.change_credential(&access, new, params) {
-            Ok(_) => {
+        let change = AccessChange {
+            params: Some(params),
+            ..AccessChange::none(new)
+        };
+        let renewal = self.renew_master(&access, change);
+        let done = match renewal {
+            Ok(()) => Ok(()),
+            Err(_) => self.keystore.change_credential(&access, new, params),
+        };
+        match done {
+            Ok(()) => {
                 self.event("credential.change", Outcome::Ok, None);
                 self.note_credential_change();
-                Ok(self.renew_master(&access, new))
+                Ok(renewal.err().flatten())
             }
             Err(e) => {
                 self.event("credential.change", Outcome::Failed, None);
@@ -2276,6 +2366,7 @@ impl Crypton {
     pub fn import_revocation_list(&mut self, list_json: &str) -> Result<RevocationListReport> {
         let list: RevocationList =
             crypton_storage::read_json_str(list_json, "lista de revocación")?;
+        let before = self.identities();
         match self.keystore.import_revocation_list(&list, now_unix()) {
             Ok(r) => {
                 self.event(
@@ -2297,6 +2388,7 @@ impl Crypton {
                         .iter()
                         .filter_map(|fp| self.resolve(&fp.to_hex()).ok())
                         .collect(),
+                    distrusted: self.distrusted(&before, &r.newly_revoked),
                     unknown_entries: r.unknown_entries,
                 })
             }

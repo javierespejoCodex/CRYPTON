@@ -677,13 +677,15 @@ fn run(cli: Cli) -> Result<(), Error> {
                 return Ok(());
             }
             let cred = ctx.credential_for(&c)?;
-            let id = c.revoke_contact(&cred, &id.fingerprint.to_hex(), reason)?;
+            let r = c.revoke_contact(&cred, &id.fingerprint.to_hex(), reason)?;
+            let id = &r.identity;
             println!(
                 "Contacto revocado: {} ({}) → {}",
                 id.name,
                 id.fingerprint.display_short(),
                 id.trust
             );
+            print_distrusted(&r.distrusted);
             println!("Para que otras instalaciones lo apliquen: crypton revocation issue --as <identidad>");
         }
 
@@ -697,7 +699,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 id.fingerprint.display_short(),
                 id.trust
             );
-            print_distrusted(&r);
+            print_distrusted(&r.distrusted);
             if let Some(next) = id.successor {
                 println!(
                     "Su sucesora firmada es {next}. Importa su documento con `crypton contact import`."
@@ -959,7 +961,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             let cert = c.revocation_certificate(&cred, &selector, reason)?;
             crypton_api::write_whole(&output, cert, false)?;
             println!("Certificado de revocación guardado en {}", output.display());
-            println!("La identidad sigue activa. Guarda el archivo fuera de este equipo: quien lo tenga puede revocarla.");
+            if c.resolve(&selector).is_ok_and(|i| i.trust.is_active()) {
+                println!("La identidad sigue activa. Guarda el archivo fuera de este equipo: quien lo tenga puede revocarla.");
+            } else {
+                println!("Envíalo a tus contactos: dejarán de fiarse de la identidad antigua y de la que avaló hasta comprobar su huella. Aquí sigue descifrando lo antiguo.");
+            }
         }
 
         Cmd::Credential(CredentialCmd::Change) => {
@@ -1335,10 +1341,10 @@ fn run(cli: Cli) -> Result<(), Error> {
     Ok(())
 }
 
-fn print_distrusted(r: &crypton_api::RevocationApplied) {
-    if let Some(new) = &r.distrusted {
+fn print_distrusted(distrusted: &[crypton_api::IdentitySummary]) {
+    for new in distrusted {
         println!(
-            "Aviso: ⚠ la identidad nueva de «{}» ({}) la anunció una clave que pudo estar robada: \
+            "Aviso: ⚠ la identidad nueva de «{}» ({}) la avaló una clave que ya no es de fiar: \
              compara su huella con esa persona antes de cifrarle nada",
             new.name,
             new.fingerprint.display_short()
@@ -1383,6 +1389,7 @@ fn print_revocation_list(r: &RevocationListReport) {
             id.trust
         );
     }
+    print_distrusted(&r.distrusted);
     if r.newly_revoked.is_empty() {
         println!("Ninguna identidad conocida cambia de estado.");
     }

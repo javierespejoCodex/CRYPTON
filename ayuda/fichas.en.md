@@ -241,6 +241,7 @@ claves: renew, revoke, rotate, expire, new identity, cancel, invalidate
 frases: cancel my identity | my keys were stolen | does the identity expire
 - *Renew…* replaces your identity with a new one, vouched for by the previous one. Send your contacts the change file; what you received before still opens.
 - *Revoke…* cancels it forever. Use it if your keys were stolen: that identity will no longer open even old files.
+- *My key was stolen…* appears on an identity you have already renewed. It creates a notice so that your contacts stop trusting the old one.
 Both are in **Identities**.
 
 # What CRYPTON is and what it is for
@@ -331,6 +332,8 @@ claves: message already opened, already received, expired, conversation closed, 
 frases: that message had already been opened | I cannot open the message | the message has expired | I get an error opening a message
 - **Already opened:** each message opens only once. If you kept it, it is in the conversation.
 - **Addressed to another identity:** in a group, you were given another person's file.
+- **It is dated in the future:** the clock of one of the two computers is wrong. Correct it and, if it was the other person's, ask them for a new card.
+- **Damaged conversations:** in **Messages**, press *Delete the damaged ones…* and ask those contacts for a new card.
 - **The key does not exist or has expired:** more than 90 days passed, the conversation was closed or it belongs to another installation. Hand over a new card and ask them to write it again.
 
 # I lost the file of a message I sent

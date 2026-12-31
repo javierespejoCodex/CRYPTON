@@ -19,6 +19,8 @@ pub(super) struct FingerprintDialog {
     pub claim: String,
     /// Comparada de viva voz, sin escribir nada.
     pub spoken: bool,
+    /// Se han pedido las palabras de un contacto sin comprobar.
+    pub shown: bool,
 }
 
 impl FingerprintDialog {
@@ -27,6 +29,7 @@ impl FingerprintDialog {
             fingerprint,
             claim: String::new(),
             spoken: false,
+            shown: false,
         }
     }
 }
@@ -52,6 +55,10 @@ impl CryptonApp {
         // Marcar o desmarcar y, si se escribió, lo que hay que comparar.
         let mut mark: Option<(bool, Option<String>)> = None;
         let hex = fp.to_hex();
+        // Primero lo que diga la otra persona: con la respuesta a la vista, basta
+        // copiarla para que coincida.
+        let to_check = !id.local && !id.verified && id.trust.is_active();
+        let hidden = to_check && admin && !d.shown;
         modal(tr("Huella de la identidad")).show(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 110.0).max(160.0))
@@ -62,34 +69,36 @@ impl CryptonApp {
                         ui.label(trust_text(&id.trust));
                     });
                     ui.add_space(4.0);
-                    ui.horizontal_top(|ui| {
-                        theme::qr(ui, &hex.to_uppercase(), 132.0)
-                            .on_hover_text(tr("La huella completa: al leerlo con un móvil se puede enviar como texto."));
-                        ui.vertical(|ui| {
-                            theme::hint(ui, tr("En palabras, para leerlas en voz alta por filas:"));
-                            for (n, row) in fp.words().chunks(4).enumerate() {
-                                ui.label(
-                                    RichText::new(format!("{}  {}", n + 1, row.join(" ")))
-                                        .monospace()
-                                        .strong()
-                                        .color(theme::ink()),
-                                );
-                            }
+                    if !hidden {
+                        ui.horizontal_top(|ui| {
+                            theme::qr(ui, &hex.to_uppercase(), 132.0)
+                                .on_hover_text(tr("La huella completa: al leerlo con un móvil se puede enviar como texto."));
+                            ui.vertical(|ui| {
+                                theme::hint(ui, tr("En palabras, para leerlas en voz alta por filas:"));
+                                for (n, row) in fp.words().chunks(4).enumerate() {
+                                    ui.label(
+                                        RichText::new(format!("{}  {}", n + 1, row.join(" ")))
+                                            .monospace()
+                                            .strong()
+                                            .color(theme::ink()),
+                                    );
+                                }
+                            });
                         });
-                    });
-                    let grouped: Vec<&str> = (0..hex.len()).step_by(8).map(|i| &hex[i..i + 8]).collect();
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(grouped.join(" "))
-                                .monospace()
-                                .small()
-                                .color(theme::muted()),
-                        )
-                        .wrap()
-                        .selectable(true),
-                    );
-                    if ui.small_button(tr("Copiar huella completa")).clicked() {
-                        ctx.copy_text(hex.clone());
+                        let grouped: Vec<&str> = (0..hex.len()).step_by(8).map(|i| &hex[i..i + 8]).collect();
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(grouped.join(" "))
+                                    .monospace()
+                                    .small()
+                                    .color(theme::muted()),
+                            )
+                            .wrap()
+                            .selectable(!to_check),
+                        );
+                        if !to_check && ui.small_button(tr("Copiar huella completa")).clicked() {
+                            ctx.copy_text(hex.clone());
+                        }
                     }
                     ui.separator();
 
@@ -143,6 +152,10 @@ impl CryptonApp {
                                 Level::Error,
                                 tr("Todavía no coincide. Si ya está completa, no es la misma identidad: no le cifres nada."),
                             );
+                        } else if hidden {
+                            if ui.button(tr("Prefiero comparar las palabras de viva voz")).clicked() {
+                                d.shown = true;
+                            }
                         } else {
                             ui.checkbox(
                                 &mut d.spoken,

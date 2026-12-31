@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crypton_api::{
     Conversations, Credential, Crypton, Error, Fingerprint, GroupEdit, GroupReport, GroupSummary,
-    MessageDraft, MessageReceived, MessageReport, MessageView, NoticeApplied, RevocationApplied,
-    RevocationListReport, Secret,
+    IdentitySummary, MessageDraft, MessageReceived, MessageReport, MessageView, NoticeApplied,
+    RevocationApplied, RevocationListReport, Secret,
 };
 
 use crate::i18n::{self, tr, trf};
@@ -65,6 +65,8 @@ pub enum Action {
         me: Fingerprint,
         peer: Fingerprint,
     },
+    /// Borrar las conversaciones que no se pueden abrir.
+    DiscardDamaged,
     GroupCreate {
         me: Fingerprint,
         name: String,
@@ -107,9 +109,10 @@ impl Action {
             Action::Receive { .. } | Action::Read { .. } => tr("Abriendo el mensaje…"),
             Action::SaveAttachment { .. } => tr("Guardando el adjunto…"),
             Action::ApplyNotice { .. } => tr("Comprobando el aviso…"),
-            Action::Keep { .. } | Action::Delete { .. } | Action::Forget { .. } => {
-                tr("Actualizando las conversaciones…")
-            }
+            Action::Keep { .. }
+            | Action::Delete { .. }
+            | Action::Forget { .. }
+            | Action::DiscardDamaged => tr("Actualizando las conversaciones…"),
             Action::GroupSend { .. } => tr("Cifrando el mensaje para cada miembro…"),
             Action::GroupCards { .. } => tr("Creando una tarjeta para cada miembro…"),
             Action::GroupCreate { .. }
@@ -228,6 +231,10 @@ pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome
             c.delete_conversation(cred, &me, &peer)?;
             MailDone::Note(tr("Conversación borrada de este equipo.").into())
         }
+        Action::DiscardDamaged => {
+            let n = c.discard_damaged_conversations(cred)?;
+            MailDone::Note(trf("Conversaciones dañadas borradas: {}.", &[&n]))
+        }
         Action::GroupCreate { me, name, members } => {
             MailDone::GroupSaved(c.create_group(cred, Some(&me.to_hex()), &name, &members)?)
         }
@@ -257,7 +264,7 @@ pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome
 fn applied(done: NoticeApplied) -> Outcome {
     match done {
         NoticeApplied::Revoked(r) => revocation_applied(&r),
-        NoticeApplied::RevocationList(r) => Outcome::Message(list_applied(&r)),
+        NoticeApplied::RevocationList(r) => list_applied(&r),
         NoticeApplied::IdentityChange(r) => Outcome::ContactImported(r),
     }
 }
@@ -272,22 +279,30 @@ pub fn revocation_applied(r: &RevocationApplied) -> Outcome {
             &i18n::trust(&id.trust),
         ],
     );
-    match &r.distrusted {
-        Some(new) => Outcome::MessageAndWarning(
-            done,
-            trf(
-                "La identidad nueva de «{}» ({}) la anunció una clave que pudo estar robada. Compara su huella con esa persona antes de cifrarle nada.",
-                &[&new.name, &new.fingerprint.display_short()],
-            ),
-        ),
-        None => Outcome::Message(done),
+    with_distrusted(done, &r.distrusted)
+}
+
+/// Añade el aviso sobre las identidades que avaló una clave que ya no vale.
+pub fn with_distrusted(done: String, distrusted: &[IdentitySummary]) -> Outcome {
+    if distrusted.is_empty() {
+        return Outcome::Message(done);
     }
+    let warnings: Vec<String> = distrusted
+        .iter()
+        .map(|new| {
+            trf(
+                "La identidad nueva de «{}» ({}) la avaló una clave que ya no es de fiar. Compara su huella con esa persona antes de cifrarle nada.",
+                &[&new.name, &new.fingerprint.display_short()],
+            )
+        })
+        .collect();
+    Outcome::MessageAndWarning(done, warnings.join(" "))
 }
 
 /// Resumen de una lista de revocación aplicada.
-pub fn list_applied(r: &RevocationListReport) -> String {
+pub fn list_applied(r: &RevocationListReport) -> Outcome {
     let revoked: Vec<&str> = r.newly_revoked.iter().map(|i| i.name.as_str()).collect();
-    trf(
+    let done = trf(
         "Lista n.º {} de «{}» aplicada. {}",
         &[
             &r.sequence,
@@ -298,5 +313,6 @@ pub fn list_applied(r: &RevocationListReport) -> String {
                 trf("Revocadas: {}.", &[&revoked.join(", ")])
             },
         ],
-    )
+    );
+    with_distrusted(done, &r.distrusted)
 }

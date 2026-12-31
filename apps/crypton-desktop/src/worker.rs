@@ -650,7 +650,14 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
                 RevocationReason::Compromised,
             )?;
             crypton_api::write_whole(&path, cert, true)?;
-            Ok(Outcome::Message(trf("Certificado de revocación guardado en {}. La identidad sigue activa; guarda el archivo fuera de este equipo.", &[&path.display()])))
+            let active = c
+                .resolve(&fingerprint.to_hex())
+                .is_ok_and(|i| i.trust.is_active());
+            Ok(Outcome::Message(if active {
+                trf("Certificado de revocación guardado en {}. La identidad sigue activa; guarda el archivo fuera de este equipo.", &[&path.display()])
+            } else {
+                trf("Aviso de clave robada guardado en {}. Envíalo a tus contactos: dejarán de fiarse de la identidad antigua y de la que avaló hasta comprobar su huella. Aquí sigue descifrando lo antiguo.", &[&path.display()])
+            }))
         }
         Job::Unlock {
             account,
@@ -730,8 +737,10 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             fingerprint,
             reason,
         } => {
-            let id = c.revoke_contact(&credential, &fingerprint.to_hex(), reason)?;
-            Ok(Outcome::Message(trf("Contacto «{}» revocado ({}). Emite una lista de revocación para que otras instalaciones lo apliquen.", &[&id.name, &i18n::trust(&id.trust)])))
+            let r = c.revoke_contact(&credential, &fingerprint.to_hex(), reason)?;
+            let id = &r.identity;
+            let done = trf("Contacto «{}» revocado ({}). Emite una lista de revocación para que otras instalaciones lo apliquen.", &[&id.name, &i18n::trust(&id.trust)]);
+            Ok(mail::with_distrusted(done, &r.distrusted))
         }
         Job::AddAccount {
             credential,
@@ -801,7 +810,7 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         }
         Job::ImportRevocationList { path } => {
             let r = c.import_revocation_list(&crypton_api::read_document(&path)?)?;
-            Ok(Outcome::Message(mail::list_applied(&r)))
+            Ok(mail::list_applied(&r))
         }
         Job::Mail { credential, action } => mail::run(c, &credential, action),
         Job::Diagnose { credential } => c.diagnose(&credential).map(Outcome::Diagnosed),

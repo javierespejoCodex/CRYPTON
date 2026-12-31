@@ -744,3 +744,107 @@ fn oversized_documents_are_refused() {
         String::from_utf8_lossy(&o.stderr)
     );
 }
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let d = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_dir(&e.path(), &d);
+        } else {
+            std::fs::copy(e.path(), d).unwrap();
+        }
+    }
+}
+
+/// Un corte en cualquier momento del cambio de credencial deja o todo lo
+/// anterior o todo lo nuevo, con sus identidades y conversaciones.
+#[test]
+fn an_interrupted_credential_change_leaves_all_or_nothing() {
+    const OLD: &str = "credencial-uno";
+    const NEW: &str = "credencial-dos";
+    let d = tempfile::tempdir().unwrap();
+    let p = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+    let (ana, blas) = (d.path().join("ana"), d.path().join("blas"));
+    for (home, name, doc) in [(&ana, "Ana", "a.json"), (&blas, "Blas", "b.json")] {
+        ok(crypton(home, &["init"], Some(OLD)));
+        ok(crypton(
+            home,
+            &["identity", "create", "--name", name],
+            Some(OLD),
+        ));
+        ok(crypton(
+            home,
+            &["identity", "export", name, "-o", &p(doc)],
+            None,
+        ));
+    }
+    ok(crypton(
+        &ana,
+        &["contact", "import", &p("b.json")],
+        Some(OLD),
+    ));
+    ok(crypton(
+        &ana,
+        &["message", "card", "Blas", "-o", &p("t.crp")],
+        Some(OLD),
+    ));
+    std::fs::write(p("doc.txt"), "datos").unwrap();
+    ok(crypton(
+        &ana,
+        &["encrypt", &p("doc.txt"), "--to", "Ana", "-o", &p("doc.crp")],
+        Some(OLD),
+    ));
+
+    let change = |home: &Path| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_crypton"))
+            .arg("--home")
+            .arg(home)
+            .args(["--profile", "minimal", "--credential-stdin"])
+            .args(["credential", "change"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.as_mut().unwrap(), "{OLD}\n{NEW}").unwrap();
+        drop(child.stdin.take());
+        child
+    };
+    let whole = d.path().join("entero");
+    copy_dir(&ana, &whole);
+    let start = std::time::Instant::now();
+    assert!(change(&whole).wait().unwrap().success());
+    let took = start.elapsed();
+
+    const CUTS: u32 = 12;
+    let mut done = 0;
+    for i in 0..CUTS {
+        let home = d.path().join(format!("corte{i}"));
+        copy_dir(&ana, &home);
+        let mut child = change(&home);
+        std::thread::sleep(took * (i + 1) / CUTS);
+        let _ = child.kill();
+        child.wait().unwrap();
+
+        let works = |c| {
+            crypton(&home, &["verify", &p("doc.crp")], Some(c))
+                .status
+                .success()
+        };
+        let (old, new) = (works(OLD), works(NEW));
+        assert!(old != new, "corte {i}: antigua {old}, nueva {new}");
+        done += u32::from(new);
+        let o = crypton(
+            &home,
+            &["message", "list"],
+            Some(if new { NEW } else { OLD }),
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let out = ok(o);
+        assert!(out.contains("Blas"), "corte {i}: {out}");
+        assert!(!format!("{out}{err}").contains("dañadas"), "corte {i}");
+    }
+    eprintln!("{done} de {CUTS} cortes, ya con la credencial nueva");
+}

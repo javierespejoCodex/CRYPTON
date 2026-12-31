@@ -29,7 +29,10 @@ Un par X-Wing que el destinatario crea para **un contacto y un solo mensaje**. S
 * Quien la usa para enviar la descarta **antes** de escribir el contenedor. Nunca cifra dos mensajes con la misma.
 * Las claves del otro ya gastadas se recuerdan hasta 90 días después de que caduquen, por si se corrige el reloj, y no se
   vuelven a aceptar de una tarjeta. Al cerrar cuentan como gastadas todas las suyas. Al borrar una conversación se
-  conservan sus identificadores (`H(clave)`), sellados y sin decir de quién eran, hasta que caducan (como mucho 90 días).
+  conservan sus identificadores (`H(clave)`), sellados y sin decir de quién eran, el mismo plazo: como
+  mucho 181 días en total. Se consultan con cualquier tarjeta, aunque ya haya otra conversación empezada.
+* No se usa ni se guarda una clave del otro que caduque a más de 91 días: la creó un reloj adelantado, y al corregirlo pudo
+  borrarla. Si llega en un mensaje, el mensaje se lee y se avisa.
 
 ## 3. Tarjeta
 
@@ -42,7 +45,7 @@ tarjeta = cuerpo ‖ Ed25519(sk_de, "CRYPTON/MSG/0.1/card" ‖ H(cuerpo))
 ```
 
 Se acepta si la firma es de un contacto conocido y activo, `huella_para` es una identidad propia, no ha caducado y la
-validez no pasa de 90 días. Las claves ya usadas se ignoran. La tarjeta no es secreta, pero revela quién se
+validez no pasa de 90 días, ni está fechada más de un día en el futuro. Las claves ya usadas se ignoran. La tarjeta no es secreta, pero revela quién se
 comunica con quién: conviene enviarla cifrada.
 
 ## 4. Mensaje
@@ -103,7 +106,7 @@ Cualquier fallo descarta el archivo, sin responder y sin mostrar el contenido. E
 3. El firmante es el contacto para el que se creó esa clave, no está revocado y coincide con la huella del
    remitente. La huella del destinatario es la propia. La clave usada es la misma en las dos capas.
 4. No ha caducado. No se rechaza por estar fechado en el futuro, porque un equipo sin red puede tener mal el reloj; se avisa.
-5. El contador no se ha visto en esa serie. Se recuerdan las 4 últimas series. Se admiten huecos y desorden, y se avisa de los que falten, también al recibir un acuse o un cierre.
+5. El contador no se ha visto en esa serie. Se recuerdan las 4 últimas series. Se admiten huecos y desorden, y se avisa de los que falten, también al recibir un acuse o un cierre. Se guardan 64 huecos: a partir de ahí se dice «al menos».
 6. El cuerpo ocupa exactamente lo declarado y el relleno son ceros. El contenido de un aviso es UTF-8.
 
 Después, en **una sola escritura**: guardar el mensaje sellado como «sin cerrar», borrar la clave privada, anotar el
@@ -141,7 +144,8 @@ reglas anteriores. No hay claves de grupo ni estado común. El cuerpo es el de u
   copia es independiente: si falla la escritura de una, se indica cuál y se vuelve a exportar (§ 5).
 * **Recibir.** La lista se compara con la que hay guardada (identificador, nombre, miembros y si quien escribe es uno de ellos)
   y las diferencias se muestran. **Nunca cambia la guardada sin que el usuario lo pida.** Las renovaciones de identidad ya
-  importadas cuentan como la misma persona.
+  importadas cuentan como la misma persona, pero se guarda la que eligió el usuario: si la nueva deja de ser de fiar, el grupo vuelve a
+  la elegida y no se envía hasta corregirlo.
 * **Código del mensaje** = `H("CRYPTON/MSG/0.1/group" ‖ bloque ‖ H(texto) ‖ a (1) ‖ a × (H(nombre) ‖ H(contenido)))`, con `a` adjuntos.
   Es igual en todas las copias. Si dos miembros comparan los suyos por otro medio y difieren, no recibieron lo mismo.
 * Una copia perdida solo afecta a su destinatario: el aviso de huecos y el reenvío son los de su conversación.

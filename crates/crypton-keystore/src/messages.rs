@@ -228,10 +228,10 @@ impl MessageStore {
         Ok(names)
     }
 
-    /// Todas las conversaciones que se pueden abrir y cuántas están dañadas: una
-    /// no debe impedir usar las demás.
-    pub fn load_all(&self) -> Result<(Vec<Record>, usize)> {
-        let (mut records, mut damaged) = (vec![], 0);
+    /// Todas las conversaciones que se pueden abrir y los nombres de las dañadas:
+    /// una no debe impedir usar las demás.
+    pub fn load_all(&self) -> Result<(Vec<Record>, Vec<String>)> {
+        let (mut records, mut damaged) = (vec![], vec![]);
         for file in self.file_names()? {
             let Some(name) = file.strip_suffix(&format!(".{STATE_EXT}")) else {
                 continue;
@@ -239,7 +239,7 @@ impl MessageStore {
             match self.load(name) {
                 Ok(Some(r)) => records.push(r),
                 Ok(None) => {}
-                Err(Error::Corrupt(_)) => damaged += 1,
+                Err(Error::Corrupt(_)) => damaged.push(name.to_owned()),
                 Err(e) => return Err(e),
             }
         }
@@ -353,7 +353,8 @@ impl MessageStore {
     pub fn discard_damaged(&self, name: &str) -> Result<()> {
         let _turn = WriteLock::acquire(&self.home)?;
         self.check_accounts()?;
-        remove(&self.dir.join(format!("{name}.{STATE_EXT}")))
+        remove(&self.dir.join(format!("{name}.{STATE_EXT}")))?;
+        self.sweep(name, &BTreeSet::new())
     }
 
     /// Borra una conversación entera.
@@ -507,7 +508,8 @@ mod tests {
         let access = ks.unlock_account("admin", &cred).unwrap();
         let label = |_: &[u8]| Some(b"ana".to_vec());
         assert_eq!(
-            ks.renew_master(&access, &cred, &label).unwrap(),
+            ks.renew_master(&access, crate::AccessChange::none(&cred), &label)
+                .unwrap(),
             crate::Renewal::Renewed
         );
         let new = store(dir.path());
@@ -611,12 +613,12 @@ mod tests {
         let path = |n: &str| s.dir.join(format!("{n}.conv"));
         std::fs::copy(path(&a), path(&b)).unwrap();
         let (good, damaged) = s.load_all().unwrap();
-        assert_eq!((good.len(), damaged), (1, 1));
+        assert_eq!((good.len(), damaged.len()), (1, 1));
         let mut raw = std::fs::read(path(&a)).unwrap();
         *raw.last_mut().unwrap() ^= 1;
         std::fs::write(path(&a), &raw).unwrap();
         std::fs::write(path(&b), b"CRPL").unwrap();
-        assert_eq!(s.load_all().unwrap().1, 2);
+        assert_eq!(s.load_all().unwrap().1.len(), 2);
     }
 
     #[test]

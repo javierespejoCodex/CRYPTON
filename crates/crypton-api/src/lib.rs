@@ -19,7 +19,7 @@ pub use crypton_core::{
     RevocationReason, RevocationStatus, RevokedBy, Role, RotationReport, Secret, Session,
     SessionCredential, SessionState, SignatureStatus, StorageHealth, StoredMessage, Strength,
     TextReport, TrustState, VerifyReport, DAY_SECS, DEFAULT_ADMIN_ACCOUNT, MAX_TEXT_LEN,
-    MIN_CREDENTIAL_LEN,
+    MIN_CREDENTIAL_LEN, MISSING_AT_LEAST,
 };
 
 /// Guardian (ADR-0024): diagnóstico por reglas, sin acceso a claves.

@@ -66,6 +66,13 @@ fn access_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         });
     ui.add_space(8.0);
     ui.label(
+        RichText::new(tr(
+            "Proyecto de aprendizaje, sin auditar: no lo uses con datos reales.",
+        ))
+        .small()
+        .color(theme::warn()),
+    );
+    ui.label(
         RichText::new(tr("Úsalo solo en equipos de confianza."))
             .small()
             .color(theme::muted()),
@@ -103,17 +110,6 @@ impl CryptonApp {
                     theme::kv(ui, tr("Carpeta de datos"), self.home.display().to_string());
                 });
                 ui.add_space(3.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(tr("Perfil de ejecución:"));
-                    for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
-                        ui.radio_value(&mut self.init_profile, p, p.name());
-                    }
-                });
-                theme::hint(
-                    ui,
-                    tr("El perfil ajusta la protección de la credencial y el tamaño de bloque al tipo de equipo."),
-                );
-                ui.add_space(3.0);
                 let usable = new_credential_fields(
                     ui,
                     &mut self.cred_input,
@@ -129,6 +125,20 @@ impl CryptonApp {
                     Level::Warn,
                     tr("Se creará la cuenta «admin». Si pierdes su credencial y no hay otra cuenta de administrador, las claves no se pueden recuperar."),
                 );
+                egui::CollapsingHeader::new(tr("Opciones avanzadas"))
+                    .id_salt("init-advanced")
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr("Perfil de ejecución:"));
+                            for p in [Profile::Desktop, Profile::Portable, Profile::Minimal] {
+                                ui.radio_value(&mut self.init_profile, p, p.name());
+                            }
+                        });
+                        theme::hint(
+                            ui,
+                            tr("El perfil ajusta la protección de la credencial y el tamaño de bloque al tipo de equipo."),
+                        );
+                    });
                 ui.add_space(4.0);
                 let enabled = usable && self.idle();
                 if ui

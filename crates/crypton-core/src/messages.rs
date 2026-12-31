@@ -19,7 +19,12 @@ use crypton_keystore::messages::{MessageStore, Piece, Revision};
 use crypton_keystore::Unlocked;
 use crypton_protocol::{
     Attachment, Body, Card, Channel, Content, Envelope, KeyId, Lookup, State, MAX_BODY_LEN,
+    MAX_GAPS, MAX_VALIDITY_SECS,
 };
+
+/// A partir de tantos mensajes sin llegar, puede que falten más de los que dice.
+pub const MISSING_AT_LEAST: u64 = MAX_GAPS as u64;
+
 use crypton_storage::{AtomicOutput, Outcome};
 use crypton_types::{Credential, Error, Fingerprint, Result, Secret};
 use serde::{Deserialize, Serialize};
@@ -79,8 +84,9 @@ fn sent_piece(id: &str) -> String {
     format!("s{}", &id[..32])
 }
 
-/// Claves de otros ya gastadas en conversaciones que se borraron, hasta que
-/// caducan. Solo sus resúmenes: no dicen de quién eran.
+/// Claves de otros ya gastadas en conversaciones que se borraron, hasta un plazo
+/// después de que caduquen, como en una conversación viva: el reloj pudo saltar.
+/// Solo sus resúmenes: no dicen de quién eran.
 #[derive(Default)]
 struct Spent {
     revision: Option<Revision>,
@@ -95,6 +101,10 @@ struct StoredSpent {
 }
 
 impl Spent {
+    fn keep(expires: u64, now: u64) -> bool {
+        expires.saturating_add(MAX_VALIDITY_SECS) > now
+    }
+
     const FORMAT: &'static str = "crypton-spent/v1";
     /// Las etiquetas de las conversaciones miden 64 bytes: no pueden coincidir.
     const LABEL: &'static [u8] = b"gastadas";
@@ -130,7 +140,7 @@ impl Spent {
         };
         let mut keys = Self::parse(r.data.expose())
             .ok_or_else(|| Error::Corrupt("claves gastadas guardadas".into()))?;
-        keys.retain(|(_, e)| *e > now);
+        keys.retain(|(_, e)| Self::keep(*e, now));
         Ok(Self {
             revision: Some(r.revision),
             keys,
@@ -168,7 +178,7 @@ impl Spent {
         now: u64,
     ) -> Result<()> {
         let mut all = Self::load(store, now)?;
-        for (k, e) in keys.filter(|(_, e)| *e > now) {
+        for (k, e) in keys.filter(|(_, e)| Self::keep(*e, now)) {
             if !all.keys.iter().any(|(o, _)| *o == k) {
                 all.keys.push((k, e));
             }
@@ -176,10 +186,10 @@ impl Spent {
         all.save(store)
     }
 
-    /// Borra las caducadas.
+    /// Borra las que ya no hace falta recordar.
     fn tidy(store: &MessageStore, now: u64) -> Result<()> {
         let all = Self::load(store, 0)?;
-        if all.keys.iter().any(|(_, e)| *e <= now) {
+        if all.keys.iter().any(|(_, e)| !Self::keep(*e, now)) {
             Self::load(store, now)?.save(store)?;
         }
         Ok(())
@@ -451,13 +461,23 @@ struct Ready {
 
 impl Crypton {
     fn load_conversations(&self, store: &MessageStore) -> Result<(Vec<Conversation>, usize)> {
+        let (list, damaged) = self.load_all_conversations(store)?;
+        Ok((list, damaged.len()))
+    }
+
+    /// También los nombres de las que no se pueden abrir.
+    fn load_all_conversations(
+        &self,
+        store: &MessageStore,
+    ) -> Result<(Vec<Conversation>, Vec<String>)> {
         let (records, mut damaged) = store.load_all()?;
         let mut list = vec![];
         let others = [Groups::record_name(store), Spent::record_name(store)];
         for r in records.into_iter().filter(|r| !others.contains(&r.name)) {
+            let name = r.name.clone();
             match Conversation::decode(r.name, r.revision, r.data.expose()) {
                 Ok(c) => list.push(c),
-                Err(_) => damaged += 1,
+                Err(_) => damaged.push(name),
             }
         }
         Ok((list, damaged))
@@ -639,8 +659,18 @@ impl Crypton {
         out.file().write_all(file)?;
         out.file().sync_all()?;
         r.conversation.save(&r.store, new)?;
+        let closed = r.conversation.channel.state() == State::Closed;
+        let output = out.commit().map_err(|e| {
+            if closed {
+                Error::Message(format!(
+                    "la conversación ya está cerrada, pero no se ha podido escribir el aviso ({e}): díselo a ese contacto por otro medio"
+                ))
+            } else {
+                e
+            }
+        })?;
         Ok(MessageReport {
-            output: out.commit()?,
+            output,
             messages_left: r.conversation.channel.messages_left(now_unix()),
             peer: r.peer,
             warnings: r.warnings,
@@ -947,6 +977,12 @@ impl Crypton {
                             .into(),
                     );
                 }
+                if received.keys_ignored {
+                    warnings.push(
+                        "sus claves nuevas llevan una fecha muy adelantada y no se han guardado: cuando corrija su reloj, pídele una tarjeta"
+                            .into(),
+                    );
+                }
                 if groups.is_err() {
                     warnings.push("no se pueden abrir tus grupos guardados: están dañados".into());
                 }
@@ -994,10 +1030,9 @@ impl Crypton {
         }
         let public = self.document_of(&issuer)?.verify()?;
         let mut c = self.conversation(store, me, &issuer)?;
-        if c.revision.is_none() {
-            // Puede ser una tarjeta de una conversación que se borró.
-            c.channel.forbid_keys(Spent::load(store, now)?.keys);
-        }
+        // Puede ser una tarjeta de una conversación que se borró, aunque ya haya
+        // otra empezada.
+        c.channel.forbid_keys(Spent::load(store, now)?.keys);
         c.channel.import_card(card, &public, now)?;
         let messages_left = c.channel.messages_left(now);
         if messages_left == 0 {
@@ -1174,6 +1209,28 @@ impl Crypton {
             c.save(store, &[])?;
             Ok(true)
         })
+    }
+
+    /// Borra las conversaciones que no se pueden abrir y devuelve cuántas eran. No
+    /// se sabe con quién eran, y se olvidan sus claves gastadas: después hace falta
+    /// una tarjeta nueva, no una de antes.
+    pub fn discard_damaged_conversations(&self, credential: &Credential) -> Result<usize> {
+        let unlocked = self.unlock_for(credential, Operation::Messages)?;
+        let store = self.keystore.messages(&unlocked)?;
+        let groups = Groups::record_name(&store);
+        let (_, mut damaged) = self.load_all_conversations(&store)?;
+        damaged.retain(|n| *n != groups);
+        for name in &damaged {
+            store.discard_damaged(name)?;
+        }
+        if !damaged.is_empty() {
+            self.event(
+                "message.discard-damaged",
+                Outcome::Ok,
+                Some(&format!("count={}", damaged.len())),
+            );
+        }
+        Ok(damaged.len())
     }
 
     /// Borra una conversación entera, con sus claves y mensajes, sin avisar.
@@ -1376,4 +1433,29 @@ fn view(
         notice,
         group,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crypton_testkit::{credential, tempdir};
+
+    /// Como en una conversación viva: si el reloj salta y se corrige, las claves
+    /// gastadas de una borrada siguen constando.
+    #[test]
+    fn a_clock_jump_does_not_forget_spent_keys() {
+        let dir = tempdir().unwrap();
+        let c = credential("una-credencial-larga");
+        let ks =
+            crypton_keystore::Keystore::create(dir.path(), crate::Profile::Minimal, &c).unwrap();
+        let store = ks.messages(&ks.unlock(&c).unwrap()).unwrap();
+        let (now, day) = (1_800_000_000, crate::DAY_SECS);
+        let key = (KeyId::from_bytes([7; 32]), now + 90 * day);
+        let count = |at| Spent::load(&store, at).unwrap().keys.len();
+        Spent::remember(&store, [key].into_iter(), now).unwrap();
+        Spent::tidy(&store, now + 120 * day).unwrap();
+        assert_eq!(count(now), 1);
+        Spent::tidy(&store, now + 181 * day).unwrap();
+        assert_eq!(count(now), 0, "tampoco para siempre");
+    }
 }

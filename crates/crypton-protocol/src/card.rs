@@ -7,7 +7,9 @@ use crypton_identity::{PrivateIdentity, PublicIdentity};
 use crypton_types::Fingerprint;
 
 use crate::wire::Reader;
-use crate::{OfferedKey, ProtocolError, Result, MAX_VALIDITY_SECS, TARGET_KEYS, VERSION};
+use crate::{
+    OfferedKey, ProtocolError, Result, MAX_CLOCK_SKEW_SECS, MAX_VALIDITY_SECS, TARGET_KEYS, VERSION,
+};
 
 const MAGIC: &[u8; 4] = b"CRPC";
 const DOMAIN: &[u8] = b"CRYPTON/MSG/0.1/card";
@@ -96,6 +98,10 @@ impl Card {
             return Err(ProtocolError::WrongRecipient);
         }
         check_validity(created, expires, now)?;
+        // Sus claves se usarían antes que otras más nuevas, y durante años.
+        if created > now.saturating_add(MAX_CLOCK_SKEW_SECS) {
+            return Err(ProtocolError::FromTheFuture);
+        }
         let keys = publics
             .iter()
             .map(|p| OfferedKey::new(p, expires))

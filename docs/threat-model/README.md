@@ -59,9 +59,9 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
 | Credencial previsible | Se rechazan las más usadas, secuencias y repeticiones; medidor y frase sugerida al azar (56 bits). La estimación es orientativa | IT |
-| Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra. Si una sustituida resulta comprometida, su sucesora pierde la marca de comprobada y se avisa. Las revocadas se recuerdan aunque no sean contactos | ST-13, `revision_1_4_1.rs` |
+| Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra. Si una sustituida resulta comprometida o dada de baja, sus sucesoras pierden la marca heredada y se avisa. Las de una lista se recuerdan aunque no sean contactos; un registro suelto de un desconocido no, porque su firma no se puede comprobar, y se dice | ST-13, `revision_1_4_1.rs`, `revision_1_5_0.rs` |
 | Pérdida de claves o de la credencial (R08) | Copia sellada comprobable, certificado de revocación anticipado y rotación con sucesora firmada (ADR-0011) | IT |
-| Credencial expuesta | Cambio de credencial: sal, clave de cuenta y KEK nuevas. Con la credencial antigua y una copia antigua no se abre lo creado después. No se renueva la KEK si la comparten varias cuentas: se avisa | `revision_1_4_1.rs` |
+| Credencial expuesta | Cambio de credencial: sal, clave de cuenta y KEK nuevas, en un solo guardado. Con la credencial antigua y una copia antigua no se abre lo creado después. No se renueva la KEK si la comparten varias cuentas: se avisa | `revision_1_4_1.rs` |
 | Suplantación del remitente | Firma Ed25519 opcional de cabecera y bloques, cifrada y ligada al contenedor (ADR-0012, ADR-0016) | IT, ST |
 | Saber para quién es un contenedor o relacionar dos | Entradas de destinatario anónimas y barajadas (CRP 1.0); número de destinatarios ocultable | IT |
 | Revocación falsificada | Registro firmado por la propia identidad, o lista firmada por una autoridad de confianza | IT, fuzzing |
@@ -128,7 +128,8 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 * **Verificación de huellas.** Importar un documento autofirmado no prueba a quién pertenece:
   compara la huella con su titular por un canal independiente.
 * **Identidades sustituidas.** Una identidad rotada (`superseded`) sigue descifrando lo antiguo.
-  Si se sospecha compromiso hay que revocar como `compromised`, no rotar.
+  Si se sospecha compromiso hay que revocar como `compromised`, no rotar. Si se descubre después de rotar, `revocation-cert`
+  sobre la antigua crea el aviso para los contactos. Hasta que les llegue, la sucesora que hubiera anunciado un ladrón vale.
 * **Certificados anticipados.** Quien obtenga uno puede revocar la identidad (denegación de
   servicio), aunque no suplantarla.
 * **Copias tras cambiar la credencial.** Las copias anteriores siguen abriéndose con la credencial

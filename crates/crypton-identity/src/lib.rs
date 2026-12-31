@@ -410,19 +410,19 @@ impl TrustState {
     }
 
     /// ¿Añade algo saber ahora que se revocó por `reason`? Sí, si estaba activa o
-    /// si constaba como sustituida y en realidad está comprometida: quien robó la
-    /// clave pudo firmar la sustitución.
+    /// si constaba como sustituida y en realidad está comprometida o dada de baja:
+    /// quien tenía la clave pudo firmar la sustitución. Así da igual qué llegue antes.
     pub fn is_worsened_by(&self, reason: RevocationReason) -> bool {
         match self {
             TrustState::Active => true,
             TrustState::Revoked { reason: known, .. } => {
-                *known == RevocationReason::Superseded && reason == RevocationReason::Compromised
+                *known == RevocationReason::Superseded && reason != RevocationReason::Superseded
             }
         }
     }
 
     /// Transición a *Revocada*. Es absorbente: no se puede volver a *Activa* ni
-    /// revocar dos veces, salvo para pasar de sustituida a comprometida.
+    /// revocar dos veces, salvo para pasar de sustituida a comprometida o de baja.
     pub fn revoke(&mut self, reason: RevocationReason, at: u64, who: &Fingerprint) -> Result<()> {
         if !self.is_worsened_by(reason) {
             return Err(Error::IdentityRevoked(who.display_short()));
@@ -1068,8 +1068,11 @@ mod tests {
         let mut s = TrustState::Active;
         s.revoke(RevocationReason::Superseded, 1, &fp).unwrap();
         assert!(!s.is_active());
-        assert!(s.revoke(RevocationReason::Retired, 2, &fp).is_err());
-        // Solo puede empeorar: quien la sustituyó pudo haber robado la clave.
+        assert!(s.revoke(RevocationReason::Superseded, 2, &fp).is_err());
+        // Solo puede empeorar: quien la sustituyó pudo no tener ya derecho a hacerlo.
+        let mut retired = s;
+        retired.revoke(RevocationReason::Retired, 2, &fp).unwrap();
+        assert!(!retired.can_decrypt());
         s.revoke(RevocationReason::Compromised, 2, &fp).unwrap();
         assert!(!s.can_decrypt());
         for reason in [

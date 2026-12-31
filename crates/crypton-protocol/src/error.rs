@@ -14,13 +14,17 @@ pub enum ProtocolError {
     UnknownKey,
     #[error("ha caducado")]
     Expired,
+    #[error("lleva una fecha futura: el reloj de uno de los dos equipos va mal; corrígelo y, si no era el tuyo, pide una tarjeta nueva")]
+    FromTheFuture,
     #[error("lo firma alguien distinto de quien debía")]
     WrongSender,
     #[error("va dirigido a otra identidad")]
     WrongRecipient,
     #[error("las dos capas del mensaje no se corresponden")]
     LayerMismatch,
-    #[error("ese número de mensaje ya se había recibido")]
+    #[error(
+        "ese número de mensaje ya se había recibido o es tan antiguo que ya se daba por perdido"
+    )]
     Repeated,
     #[error("la firma de la tarjeta no es válida")]
     BadSignature,

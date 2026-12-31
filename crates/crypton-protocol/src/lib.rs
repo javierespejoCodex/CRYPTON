@@ -25,7 +25,7 @@ mod wire;
 
 pub use body::{Attachment, Body, Content, Envelope, MAX_ATTACHMENTS, MAX_BODY_LEN, MAX_TEXT_LEN};
 pub use card::Card;
-pub use channel::{Channel, Lookup, Outgoing, Pending, Received, State};
+pub use channel::{Channel, Lookup, Outgoing, Pending, Received, State, MAX_GAPS};
 pub use error::{ProtocolError, Result};
 pub use group::{
     check_group_name, new_group_id, GroupHeader, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LEN,
@@ -34,6 +34,8 @@ pub use keys::{KeyId, OfferedKey, ReceptionKey};
 
 /// Validez máxima de una clave, una tarjeta o un mensaje.
 pub const MAX_VALIDITY_SECS: u64 = 90 * crypton_types::DAY_SECS;
+/// Cuánto puede ir adelantado el reloj del otro para fiarse de sus claves.
+pub const MAX_CLOCK_SKEW_SECS: u64 = crypton_types::DAY_SECS;
 /// Claves que se procura que tenga disponibles el otro.
 pub const TARGET_KEYS: usize = 8;
 /// Claves vivas por contacto, tanto propias como del otro.

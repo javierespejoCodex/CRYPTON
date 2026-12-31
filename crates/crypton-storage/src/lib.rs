@@ -9,7 +9,7 @@
 
 pub use crypton_platform::{new_private_file, read_document};
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -230,6 +230,29 @@ impl WriteLock {
             // el contenido no ha cambiado.
             Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(Self(f)),
             Err(e) => Err(Error::Io(e)),
+        }
+    }
+
+    /// Como `acquire_named`, pero `None` si en `wait` no le llega el turno.
+    pub fn acquire_within(dir: &Path, name: &str, wait: Duration) -> Result<Option<Self>> {
+        let f = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(name))?;
+        let start = std::time::Instant::now();
+        loop {
+            match f.try_lock() {
+                Ok(()) => return Ok(Some(Self(f))),
+                Err(TryLockError::WouldBlock) if start.elapsed() >= wait => return Ok(None),
+                Err(TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::Error(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
+                    return Ok(Some(Self(f)));
+                }
+                Err(TryLockError::Error(e)) => return Err(Error::Io(e)),
+            }
         }
     }
 }

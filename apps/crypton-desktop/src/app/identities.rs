@@ -184,9 +184,16 @@ impl CryptonApp {
                             );
                         }
                     });
+                    // Entera, bastaría copiarla para «comprobar» al contacto.
+                    let to_check = !id.local && !id.verified && id.trust.is_active();
+                    let mut hex = id.fingerprint.to_hex();
+                    if to_check {
+                        hex.truncate(16);
+                        hex.push('…');
+                    }
                     ui.add(
                         egui::Label::new(
-                            RichText::new(id.fingerprint.to_hex())
+                            RichText::new(hex)
                                 .monospace()
                                 .small()
                                 .color(theme::muted()),
@@ -240,6 +247,13 @@ impl CryptonApp {
                                 .clicked()
                             {
                                 action = Some((Target::ExportChange(id.fingerprint), true));
+                            }
+                            if admin && id.local && !id.trust.is_active() && id.trust.can_decrypt() && ui
+                                .small_button(tr("Me robaron la clave…"))
+                                .on_hover_text(tr("Si después de renovarla descubres que alguien tenía la clave antigua: crea un aviso firmado para tus contactos"))
+                                .clicked()
+                            {
+                                action = Some((Target::RevocationCert(id.fingerprint), true));
                             }
                             if !admin || !id.trust.is_active() {
                                 if admin && !id.local && ui.small_button(tr("Eliminar")).clicked() {

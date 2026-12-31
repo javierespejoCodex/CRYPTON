@@ -143,6 +143,14 @@ impl LockoutPolicy {
             .saturating_mul(1u64 << exp)
             .min(self.max_delay_secs)
     }
+
+    /// Lo que falta para poder probar otra vez. Nunca más de lo que toca: el
+    /// reloj pudo ir adelantado al guardarlo.
+    pub fn wait(&self, st: &AuthState, now: u64) -> u64 {
+        st.locked_until_unix
+            .saturating_sub(now)
+            .min(self.delay_after(st.failed_attempts))
+    }
 }
 
 /// Autentica una cuenta aplicando la política de intentos (CU-07 pasos 1–2).
@@ -159,11 +167,15 @@ pub fn authenticate(
     // De uno en uno: si varios procesos probaran a la vez, todos leerían el mismo
     // contador. Si no hay dónde esperar turno (carpeta de solo lectura), se sigue:
     // tampoco se podría guardar el contador.
-    let _turn = ks.attempt_turn().ok();
+    let _turn = match ks.attempt_turn() {
+        Err(e @ Error::Policy(_)) => return Err(e),
+        turn => turn.ok(),
+    };
     let mut st = ks.auth_state(&name)?;
-    if st.locked_until_unix > now {
+    let wait = policy.wait(&st, now);
+    if wait > 0 {
         return Err(Error::Locked {
-            retry_after_secs: st.locked_until_unix - now,
+            retry_after_secs: wait,
         });
     }
     match ks.unlock_account(&name, credential) {

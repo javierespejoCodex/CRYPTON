@@ -1,7 +1,27 @@
 # Changelog
 
-## [Sin publicar]
+## [1.5.1] — 2026-12-31
 
+Corrige los fallos encontrados en una segunda revisión hecha con una IA (no es una auditoría). Los contenedores, los mensajes y el almacén no
+cambian de formato: se actualiza sin hacer nada.
+
+- **Contactos:** un contacto podía enviar un cambio de identidad que nombraba como sucesora una identidad tuya, y dejaba el almacén sin poder
+  usarse. Se rechaza, y un almacén que ya lo sufrió vuelve a servir.
+- **Clave robada:** al dar de baja una identidad, también dejan de ser de fiar todas las que avaló, y se avisa de cada una, venga la revocación de un
+  registro, de una lista o de un administrador. Se puede avisar a los contactos aunque el robo se descubra después de renovar (*Me robaron la clave…*).
+- **Grupos:** si se editaba un grupo después de importar una identidad anunciada por un ladrón, se le seguía enviando tras la revocación.
+- **Cambiar la credencial** y renovar la clave del almacén es ahora un solo guardado: un corte deja todo lo anterior o todo lo nuevo.
+- **Relojes adelantados:** no se aceptan tarjetas con fecha futura ni se guardan claves que el otro pudo borrar al corregir su reloj. Un reloj que salta no
+  olvida las claves gastadas ni bloquea la cuenta más de lo que toca.
+- **Tarjetas antiguas:** se reconocen también si ya se había empezado otra conversación con esa persona.
+- **Conversaciones dañadas:** se pueden borrar desde *Mensajes* o con `crypton message discard-damaged`. Antes impedían volver a hablar con ese contacto.
+- **Mensajes que faltan:** a partir de 64 se dice «al menos», porque los más antiguos dejan de contarse.
+- **Otro CRYPTON que retiene el almacén:** se avisa a los diez segundos en vez de esperar sin fin.
+- **Huellas:** la de un contacto sin comprobar no se enseña hasta que se elige compararla de viva voz, y no se puede copiar: así no se compara consigo misma.
+- **Primera pantalla:** avisa de que no se use con datos reales; el perfil de ejecución pasa a *Opciones avanzadas*.
+- **Aclaración sobre la 1.5.0:** solo recuerda las revocaciones de desconocidos que llegan en una **lista**. Un registro suelto de alguien que no es
+  contacto no se guarda, porque no se puede comprobar; ahora se dice.
+- **No vuelvas a la 1.4.1** con el mismo almacén: además de lo ya dicho, si se había cortado una renovación, podría borrar lo creado entretanto.
 - **Licencia:** se permite compilar, ejecutar y modificar el código en privado, solo para revisarlo. Copiar, publicar y reutilizar sigue sin
   permitirse.
 

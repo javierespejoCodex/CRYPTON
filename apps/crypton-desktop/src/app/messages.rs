@@ -69,10 +69,21 @@ pub(super) struct MailForm {
     saving: Option<(String, usize)>,
     /// Resultado de lo último que se hizo aquí.
     pub result: Option<(Level, String)>,
+    /// Confirmación abierta para borrar las conversaciones dañadas.
+    discard: bool,
     /// Confirmación abierta: cerrar (`true`) o borrar la conversación.
     confirm: Option<bool>,
     /// Hay que borrar el historial de deshacer del editor.
     pub wipe_editor: bool,
+}
+
+/// Cuántos mensajes faltan. Los huecos más antiguos dejan de contarse.
+fn missing_count(n: u64) -> String {
+    if n >= crypton_api::MISSING_AT_LEAST {
+        trf("al menos {}", &[&n])
+    } else {
+        n.to_string()
+    }
 }
 
 impl std::fmt::Debug for MailForm {
@@ -739,6 +750,28 @@ impl CryptonApp {
                         &[&all.damaged],
                     ),
                 );
+                if !self.mail.discard {
+                    if ui
+                        .add_enabled(idle, egui::Button::new(tr("Borrar las dañadas…")).small())
+                        .clicked()
+                    {
+                        self.mail.discard = true;
+                    }
+                } else {
+                    theme::hint(ui, tr("No se sabe con quién eran y no se puede deshacer. Si has restaurado a mano una carpeta antigua, no lo hagas: vuelve a poner la completa. Después, pide a esos contactos una tarjeta nueva; no abras una de antes."));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(idle, egui::Button::new(tr("Borrar las dañadas")).small())
+                            .clicked()
+                        {
+                            self.mail.discard = false;
+                            action = Some(Action::DiscardDamaged);
+                        }
+                        if ui.small_button(tr("Cancelar")).clicked() {
+                            self.mail.discard = false;
+                        }
+                    });
+                }
             }
             if all.list.is_empty() {
                 theme::hint(ui, tr("Ninguna todavía."));
@@ -917,7 +950,7 @@ impl MailForm {
                 );
                 if missing > 0 {
                     text.push(' ');
-                    text.push_str(&trf("Faltan mensajes anteriores suyos: {}.", &[&missing]));
+                    text.push_str(&trf("Faltan mensajes anteriores suyos: {}.", &[&missing_count(missing)]));
                 }
                 (if missing > 0 { Level::Warn } else { Level::Ok }, text)
             }
@@ -934,7 +967,7 @@ impl MailForm {
                     text.push(' ');
                     text.push_str(&trf(
                         "Faltan mensajes suyos que ya no se podrán abrir: {}.",
-                        &[&missing],
+                        &[&missing_count(missing)],
                     ));
                 }
                 if unconfirmed > 0 {
@@ -979,7 +1012,7 @@ impl MailForm {
                 if missing > 0 {
                     notes.push((
                         Level::Warn,
-                        trf("Faltan mensajes anteriores suyos: {}.", &[&missing]),
+                        trf("Faltan mensajes anteriores suyos: {}.", &[&missing_count(missing)]),
                     ));
                 }
                 notes.extend(warnings.iter().map(|w| (Level::Warn, tr_dyn(w))));
