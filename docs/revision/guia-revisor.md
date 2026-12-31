@@ -41,6 +41,8 @@ interesa que no den una falsa seguridad.
 
 ## 3. Compilar y comprobar
 
+La [licencia](../../LICENSE) permite descargar, compilar y modificar el código en privado para revisarlo. No permite publicar ni compartir esas copias.
+
 Hace falta [Rust](https://rustup.rs) estable, 1.89 o posterior. En Windows, también las herramientas de compilación de MSVC; en Linux, las bibliotecas que
 instala [`ci.yml`](../../.github/workflows/ci.yml).
 

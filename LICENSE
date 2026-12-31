@@ -25,13 +25,22 @@ Todos los derechos reservados.
         modificarlos en sus propios equipos o memorias USB, con fines
         personales, educativos o de evaluación, no comerciales;
      c) hacer las copias de esos programas que necesite para su propio uso,
-        incluida una copia de seguridad.
+        incluida una copia de seguridad;
+     d) descargar el código fuente del repositorio oficial y, en privado,
+        compilarlo, ejecutarlo y modificarlo en equipos propios, solo para
+        revisar la Obra: buscar fallos, comprobar cómo funciona o aprender de
+        ella, sin fines comerciales. También puede publicar sus conclusiones
+        con sus propias palabras y enviar al titular los cambios que proponga.
+        Las copias, las versiones modificadas y los programas que resulten no
+        se pueden publicar, compartir con otras personas ni usar para nada
+        más.
    Los archivos que cada persona crea con el programa son suyos: esta
    licencia no da al titular ningún derecho sobre ellos.
 
 3. Qué no se permite
-   Todos los demás derechos quedan reservados. Sin autorización previa y por
-   escrito del titular, queda prohibido:
+   Todos los demás derechos quedan reservados. Fuera de lo que permite el
+   apartado 2, y sin autorización previa y por escrito del titular, queda
+   prohibido:
      a) copiar o reutilizar el código fuente, total o parcialmente, en otros
         proyectos;
      b) modificar, traducir o adaptar la Obra, o crear obras derivadas;

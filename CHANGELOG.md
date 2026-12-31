@@ -1,5 +1,10 @@
 # Changelog
 
+## [Sin publicar]
+
+- **Licencia:** se permite compilar, ejecutar y modificar el código en privado, solo para revisarlo. Copiar, publicar y reutilizar sigue sin
+  permitirse.
+
 ## [1.5.0] — 2026-12-31
 
 Corrige los fallos encontrados en una revisión hecha con una IA (no es una auditoría). Los contenedores y los mensajes no cambian de
