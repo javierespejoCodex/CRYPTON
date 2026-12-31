@@ -15,9 +15,9 @@ persona en su tiempo libre: no hay plazo garantizado ni recompensa. Solo se corr
 
 1. Descarga solo desde [Releases](https://github.com/javierespejoCodex/CRYPTON/releases).
 2. Compara la huella del archivo con la de `SHA256SUMS`:
-   * Windows (PowerShell): `Get-FileHash .\CRYPTON-<versión>-windows-linux.zip`
-   * Linux: `sha256sum CRYPTON-<versión>-windows-linux.zip`
-3. Descomprime en una carpeta vacía y comprueba la firma con una copia de CRYPTON en la que **ya** confíes:
+   * Windows (PowerShell): `Get-FileHash .\CRYPTON-<versión>-windows.zip`
+   * Linux: `sha256sum CRYPTON-<versión>-windows.zip`
+3. Descomprime en una carpeta vacía y comprueba la firma de la carpeta `CRYPTON` que lleva dentro con una copia de CRYPTON en la que **ya** confíes:
 
    ```
    crypton medium verify --root <carpeta> --pubkey 28fac1e87999c25ba4e4c8d161648594b58256d1224db729a0438b4174ce1d41

@@ -23,8 +23,9 @@ se sabe que falla. Si encuentras algo aprovechable, avisa [en privado](SECURITY.
 
 ## Descargar
 
-Los programas para **Windows** y **Linux** (Intel/AMD de 64 bits) están en
-[Releases](https://github.com/javierespejoCodex/CRYPTON/releases), en un solo paquete que se puede llevar en un USB. Cómo abrirlo en
+Los programas para **Windows** (Intel/AMD de 64 bits) están en
+[Releases](https://github.com/javierespejoCodex/CRYPTON/releases), en un paquete que se puede llevar en un USB. Los de **Linux** aún no están
+publicados en esta versión. Cómo abrirlo en
 cada sistema: [guía de uso](docs/user-guide/README.md#abrirlo-en-cada-sistema). Clave pública con la que se firman:
 
 ```
