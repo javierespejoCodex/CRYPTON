@@ -31,6 +31,13 @@ Nota (ADR-0013): con cuentas, `credential change` cambia la credencial de la cue
 vuelve a envolver la KEK del almacén con la clave nueva; las claves privadas ya no se vuelven a
 sellar. El efecto para el usuario es el mismo: la credencial antigua deja de abrir el almacén.
 
+Nota (1.5.0): volver a envolver la misma KEK no bastaba. Quien tuviera la credencial antigua y una copia antigua de
+`keystore.json` sacaba de ahí la KEK, y con ella abría también lo creado después. Ahora cambiar la credencial, poner o
+quitar el archivo de clave y eliminar una cuenta **renuevan la KEK** y vuelven a sellar identidades y conversaciones. Si
+otra cuenta con acceso a las claves comparte la KEK no se puede, porque haría falta su credencial: se avisa, y se renueva
+al eliminarla. Las conversaciones nuevas se preparan en `mensajes.nuevo/`; manda `keystore.json`, así que un corte a medias
+se termina o se descarta la próxima vez.
+
 ## Consecuencias
 * **Positivas:** no hay claves maestras; todo funciona sin conexión; la confianza se transmite
   de una identidad a su sucesora con una firma comprobable.

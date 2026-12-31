@@ -13,6 +13,10 @@ use crate::Result;
 pub struct KeyId(pub(crate) [u8; 32]);
 
 impl KeyId {
+    pub fn from_bytes(id: [u8; 32]) -> Self {
+        Self(id)
+    }
+
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }

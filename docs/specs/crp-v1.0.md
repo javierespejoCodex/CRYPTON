@@ -163,7 +163,9 @@ Lo que el formato pretende garantizar, para que una revisión pueda contrastarlo
   exigiría que ambas validaran el mismo HMAC-SHA-256 de cabecera, es decir, una colisión. Todos
   los que abren un contenedor ven el mismo contenido.
 * **Autoría**, si va firmado: cubre la cabecera entera (también los destinatarios) y todos los
-  bloques. No se puede quitar, trasladar ni reutilizar para otros destinatarios.
+  bloques. No se puede trasladar a otro contenedor ni reutilizar para otros destinatarios.
+  Un destinatario sí puede volver a crear el contenedor **sin firma**: conoce la CEK. Se verá como «sin firma», nunca
+  como firmado por el autor; si la autoría importa, exige la firma.
 
 Límites:
 

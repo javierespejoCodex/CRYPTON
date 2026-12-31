@@ -20,7 +20,7 @@ use crate::{now_unix, Crypton, IdentitySummary};
 
 const FORMAT: &str = "crypton-groups/v1";
 /// Las etiquetas de las conversaciones miden 64 bytes: no pueden coincidir.
-const LABEL: &[u8] = b"grupos";
+pub(super) const LABEL: &[u8] = b"grupos";
 const MAX_GROUPS: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +38,12 @@ struct StoredGroup {
 struct Stored {
     format: String,
     groups: Vec<StoredGroup>,
+}
+
+pub(super) fn is_record(data: &[u8]) -> bool {
+    core::str::from_utf8(data).is_ok_and(|t| {
+        crypton_storage::read_json_str::<Stored>(t, "").is_ok_and(|s| s.format == FORMAT)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -350,7 +356,7 @@ fn free_names(dir: &Path, stem: &str, count: usize) -> Result<Vec<PathBuf>> {
 impl Crypton {
     fn open_groups(&self, credential: &Credential) -> Result<(Unlocked, MessageStore, Groups)> {
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(&unlocked)?;
         let groups = Groups::load(&store, &self.identities())?;
         Ok((unlocked, store, groups))
     }
@@ -402,7 +408,7 @@ impl Crypton {
     /// Grupos de esta instalación.
     pub fn groups(&self, credential: &Credential) -> Result<Vec<GroupSummary>> {
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        self.group_summaries(&self.keystore.messages(&unlocked))
+        self.group_summaries(&self.keystore.messages(&unlocked)?)
     }
 
     /// Crea un grupo aquí. Los demás lo conocen al recibir el primer mensaje.

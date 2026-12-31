@@ -906,19 +906,50 @@ impl MailForm {
                     ),
                 )
             }
-            MessageReceived::Ack { peer, acknowledged } => (
-                Level::Ok,
-                trf(
+            MessageReceived::Ack {
+                peer,
+                acknowledged,
+                missing,
+            } => {
+                let mut text = trf(
                     "«{}» confirma mensajes tuyos: {}.",
                     &[&peer.name, &acknowledged],
-                ),
-            ),
-            MessageReceived::Closed { peer } => (
-                Level::Info,
-                trf(
+                );
+                if missing > 0 {
+                    text.push(' ');
+                    text.push_str(&trf("Faltan mensajes anteriores suyos: {}.", &[&missing]));
+                }
+                (if missing > 0 { Level::Warn } else { Level::Ok }, text)
+            }
+            MessageReceived::Closed {
+                peer,
+                missing,
+                unconfirmed,
+            } => {
+                let mut text = trf(
                     "«{}» ha cerrado la conversación: sus claves se han borrado.",
                     &[&peer.name],
-                ),
+                );
+                if missing > 0 {
+                    text.push(' ');
+                    text.push_str(&trf(
+                        "Faltan mensajes suyos que ya no se podrán abrir: {}.",
+                        &[&missing],
+                    ));
+                }
+                if unconfirmed > 0 {
+                    text.push(' ');
+                    text.push_str(&trf(
+                        "Mensajes tuyos que no llegó a confirmar: {}.",
+                        &[&unconfirmed],
+                    ));
+                }
+                let lost = missing > 0 || unconfirmed > 0;
+                (if lost { Level::Warn } else { Level::Info }, text)
+            }
+            MessageReceived::KeyReused { .. } => (
+                Level::Warn,
+                tr("Es un mensaje distinto, cifrado con una clave que ya se había usado: no se puede abrir. Pide que lo escriban otra vez y envía una tarjeta nueva.").to_owned(),
             ),
             MessageReceived::AlreadyOpened { ack_again, .. } => {
                 let mut text =

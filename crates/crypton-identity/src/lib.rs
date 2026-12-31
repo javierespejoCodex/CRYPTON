@@ -409,19 +409,29 @@ impl TrustState {
         )
     }
 
-    /// Transición a *Revocada*. Es absorbente: no se puede revocar dos veces
-    /// ni volver a *Activa*.
-    pub fn revoke(&mut self, reason: RevocationReason, at: u64, who: &Fingerprint) -> Result<()> {
+    /// ¿Añade algo saber ahora que se revocó por `reason`? Sí, si estaba activa o
+    /// si constaba como sustituida y en realidad está comprometida: quien robó la
+    /// clave pudo firmar la sustitución.
+    pub fn is_worsened_by(&self, reason: RevocationReason) -> bool {
         match self {
-            TrustState::Active => {
-                *self = TrustState::Revoked {
-                    reason,
-                    revoked_at_unix: at,
-                };
-                Ok(())
+            TrustState::Active => true,
+            TrustState::Revoked { reason: known, .. } => {
+                *known == RevocationReason::Superseded && reason == RevocationReason::Compromised
             }
-            TrustState::Revoked { .. } => Err(Error::IdentityRevoked(who.display_short())),
         }
+    }
+
+    /// Transición a *Revocada*. Es absorbente: no se puede volver a *Activa* ni
+    /// revocar dos veces, salvo para pasar de sustituida a comprometida.
+    pub fn revoke(&mut self, reason: RevocationReason, at: u64, who: &Fingerprint) -> Result<()> {
+        if !self.is_worsened_by(reason) {
+            return Err(Error::IdentityRevoked(who.display_short()));
+        }
+        *self = TrustState::Revoked {
+            reason,
+            revoked_at_unix: at,
+        };
+        Ok(())
     }
 }
 
@@ -1058,7 +1068,17 @@ mod tests {
         let mut s = TrustState::Active;
         s.revoke(RevocationReason::Superseded, 1, &fp).unwrap();
         assert!(!s.is_active());
-        assert!(s.revoke(RevocationReason::Compromised, 2, &fp).is_err());
+        assert!(s.revoke(RevocationReason::Retired, 2, &fp).is_err());
+        // Solo puede empeorar: quien la sustituyó pudo haber robado la clave.
+        s.revoke(RevocationReason::Compromised, 2, &fp).unwrap();
+        assert!(!s.can_decrypt());
+        for reason in [
+            RevocationReason::Superseded,
+            RevocationReason::Retired,
+            RevocationReason::Compromised,
+        ] {
+            assert!(s.revoke(reason, 3, &fp).is_err());
+        }
     }
 
     fn list_fixture() -> (IdentityKeys, PublicIdentity, Fingerprint, Fingerprint) {

@@ -20,16 +20,20 @@ pub struct Argon2Params {
 
 impl Argon2Params {
     pub const MIN_M_COST_KIB: u32 = 8 * 1024;
-    pub const MAX_M_COST_KIB: u32 = 1024 * 1024;
+    pub const MAX_M_COST_KIB: u32 = 256 * 1024;
     pub const MAX_T_COST: u32 = 64;
     pub const MAX_P_COST: u32 = 16;
+    /// Memoria por pasadas: es lo que determina cuánto tarda. Más de cinco veces lo
+    /// que usa el perfil más costoso; una copia ajena no puede pedir minutos.
+    pub const MAX_WORK_KIB: u64 = 1024 * 1024;
 
     /// Rechaza parámetros débiles o abusivos (por ejemplo, un almacén
     /// manipulado que pida 1 TiB de memoria).
     pub fn validate(&self) -> Result<()> {
         let ok = (Self::MIN_M_COST_KIB..=Self::MAX_M_COST_KIB).contains(&self.m_cost_kib)
             && (1..=Self::MAX_T_COST).contains(&self.t_cost)
-            && (1..=Self::MAX_P_COST).contains(&self.p_cost);
+            && (1..=Self::MAX_P_COST).contains(&self.p_cost)
+            && u64::from(self.m_cost_kib) * u64::from(self.t_cost) <= Self::MAX_WORK_KIB;
         if ok {
             Ok(())
         } else {
@@ -168,7 +172,17 @@ mod tests {
         };
         assert!(with(u32::MAX).validate().is_err());
         // Una copia de seguridad preparada no puede agotar la memoria.
-        assert!(with(1024 * 1024 + 1).validate().is_err());
-        assert!(with(1024 * 1024).validate().is_ok());
+        assert!(with(256 * 1024 + 1).validate().is_err());
+        assert!(with(256 * 1024).validate().is_ok());
+        // Ni tardar minutos.
+        let long = |t_cost| Argon2Params {
+            t_cost,
+            ..with(256 * 1024)
+        };
+        assert!(long(4).validate().is_ok());
+        assert!(long(5).validate().is_err());
+        for p in Profile::ALL {
+            assert!(p.argon2().validate().is_ok());
+        }
     }
 }

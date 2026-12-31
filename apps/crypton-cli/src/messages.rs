@@ -16,7 +16,7 @@ use crypton_api::{
 };
 
 use crate::groups::{self, GroupCmd};
-use crate::{print_revocation_list, print_warnings, Ctx};
+use crate::{print_distrusted, print_revocation_list, print_warnings, Ctx};
 
 /// Lo que se lee como mucho; el límite exacto (1 MiB) lo pone el protocolo.
 const MAX_INPUT: usize = 1024 * 1024 + 4;
@@ -495,12 +495,35 @@ fn print_received(
             "Tarjeta de {}: ya puedes escribirle ({messages_left} mensajes).",
             person(&peer)
         ),
-        MessageReceived::Ack { peer, acknowledged } => {
+        MessageReceived::Ack {
+            peer,
+            acknowledged,
+            missing,
+        } => {
             println!("{} confirma {acknowledged} mensajes tuyos.", person(&peer));
+            if missing > 0 {
+                println!("Aviso: ⚠ faltan {missing} mensajes anteriores suyos");
+            }
         }
-        MessageReceived::Closed { peer } => println!(
-            "{} ha cerrado la conversación: sus claves se han borrado.",
-            person(&peer)
+        MessageReceived::Closed {
+            peer,
+            missing,
+            unconfirmed,
+        } => {
+            println!(
+                "{} ha cerrado la conversación: sus claves se han borrado.",
+                person(&peer)
+            );
+            if missing > 0 {
+                println!("Aviso: ⚠ faltan {missing} mensajes suyos que ya no se podrán abrir");
+            }
+            if unconfirmed > 0 {
+                println!("Aviso: ⚠ no llegó a confirmar {unconfirmed} mensajes tuyos");
+            }
+        }
+        MessageReceived::KeyReused { .. } => println!(
+            "Es un mensaje distinto, cifrado con una clave que ya se había usado: no se puede abrir. \
+             Pide que lo escriban otra vez y envía una tarjeta nueva."
         ),
         MessageReceived::AlreadyOpened { peer, ack_again } => {
             println!(
@@ -599,8 +622,10 @@ fn print_conversation(x: &ConversationSummary) {
 
 fn print_applied(done: &NoticeApplied) {
     match done {
-        NoticeApplied::Revoked(id) => {
+        NoticeApplied::Revoked(r) => {
+            let id = &r.identity;
             println!("Revocación aplicada: {} → {}", person(id), id.trust);
+            print_distrusted(r);
         }
         NoticeApplied::RevocationList(r) => print_revocation_list(r),
         NoticeApplied::IdentityChange(i) => {

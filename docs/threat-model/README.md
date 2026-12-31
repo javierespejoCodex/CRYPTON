@@ -45,7 +45,8 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 | Reloj del equipo atrasado para alargar plazos | Se avisa si se atrasa más de 2 minutos con la sesión abierta, o si hay eventos con fecha futura | `monitor` |
 | Actualización maliciosa o antigua (SC-05, R07, R10) | Solo paquetes firmados, de versión posterior y no bloqueada; copia y comprobación antes de sustituir; el medio no cambia si se rechaza; reparación desde la copia firmada de `recovery/` | ST-11, ST-12 |
 | Rastros en el anfitrión (R13) | Desde un medio, datos, registro y temporales van al medio; nada en los directorios de datos ni temporales del anfitrión | IT (`portable.rs`) |
-| Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos, por cuenta | ST-02 |
+| Adivinar la credencial en la aplicación | Espera creciente tras 3 fallos, por cuenta; los intentos simultáneos se prueban de uno en uno | ST-02, `parallel_attempts_are_all_counted` |
+| Copia de seguridad preparada para bloquear el equipo | Límite de memoria (256 MiB) y de trabajo total de Argon2id | `a_hostile_backup_cannot_ask_for_minutes` |
 | Operación fuera del rol (CU-07 3a) | Cada operación se autoriza según el rol de la cuenta; la denegación se registra. La cuenta de operador no envuelve la KEK: no puede desellar ninguna clave aunque se salte la aplicación. El rol se autentica junto a la KEK envuelta: editarlo en disco invalida la cuenta (ADR-0013) | IT |
 | Contacto revocado del que no llegó la revocación (R08, ST-14) | Listas de revocación fechadas y firmadas por una autoridad, con secuencia anti-*rollback*; aviso a partir de 7 días y bloqueo de cifrar a contactos o exigir su firma a partir de 30 (configurable, D-11) | ST-14, IT |
 | Manipulación del contenedor | Cabecera con HMAC; bloques AEAD con índice y marca de último bloque en el nonce | ST-06…ST-09 |
@@ -58,9 +59,9 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 | Suplantación de identidad en documentos | Autofirma Ed25519 y huella ligada a las claves | IT |
 | Documento de contacto cambiado por el de un atacante | Huella en 16 palabras y QR, marca de comprobada que exige coincidencia completa y aviso al cifrar a quien no la tiene (ADR-0018). No resiste a quien pueda modificar la carpeta de datos | IT |
 | Credencial previsible | Se rechazan las más usadas, secuencias y repeticiones; medidor y frase sugerida al azar (56 bits). La estimación es orientativa | IT |
-| Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra | ST-13 |
+| Uso de identidad revocada | Revocación firmada y estado absorbente. Nunca se cifra hacia ella; una identidad comprometida o dada de baja tampoco descifra. Si una sustituida resulta comprometida, su sucesora pierde la marca de comprobada y se avisa. Las revocadas se recuerdan aunque no sean contactos | ST-13, `revision_1_4_1.rs` |
 | Pérdida de claves o de la credencial (R08) | Copia sellada comprobable, certificado de revocación anticipado y rotación con sucesora firmada (ADR-0011) | IT |
-| Credencial expuesta | Cambio de credencial: nueva sal y nueva clave de cuenta que vuelve a envolver la KEK del almacén; la credencial antigua deja de abrirlo | IT |
+| Credencial expuesta | Cambio de credencial: sal, clave de cuenta y KEK nuevas. Con la credencial antigua y una copia antigua no se abre lo creado después. No se renueva la KEK si la comparten varias cuentas: se avisa | `revision_1_4_1.rs` |
 | Suplantación del remitente | Firma Ed25519 opcional de cabecera y bloques, cifrada y ligada al contenedor (ADR-0012, ADR-0016) | IT, ST |
 | Saber para quién es un contenedor o relacionar dos | Entradas de destinatario anónimas y barajadas (CRP 1.0); número de destinatarios ocultable | IT |
 | Revocación falsificada | Registro firmado por la propia identidad, o lista firmada por una autoridad de confianza | IT, fuzzing |
@@ -118,7 +119,8 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
   el del original más `.crp`) tampoco se oculta. Los contenedores antiguos (CRP 0.1 y 0.2) llevan
   además una referencia que permite reconocer a cada destinatario: vuelve a cifrarlos si importa.
 * **Mensajes.** Quien controle el equipo ve lo que se escribe y se lee en él; para lo delicado está el [modo de dos
-  equipos](../user-guide/dos-equipos.md). Restaurar una carpeta de datos antigua devuelve claves ya gastadas. El transporte
+  equipos](../user-guide/dos-equipos.md). Restaurar a mano una carpeta de datos antigua devuelve claves ya gastadas: puede abrirse
+  otra vez un mensaje viejo, y se pierden los que se envíen con ellas. El transporte
   ve cuándo y por dónde pasa cada archivo. Límites completos: § 9 de la [especificación](../specs/mensajes-v0.1.md).
 * **Grupos.** El remitente puede enviar textos distintos a cada miembro: solo se descubre comparando el código. Quien sale
   conserva lo que recibió.
@@ -130,7 +132,9 @@ Si uno no se cumple, las garantías que dependen de él dejan de valer.
 * **Certificados anticipados.** Quien obtenga uno puede revocar la identidad (denegación de
   servicio), aunque no suplantarla.
 * **Copias tras cambiar la credencial.** Las copias anteriores siguen abriéndose con la credencial
-  antigua; hay que destruirlas o rehacerlas.
+  antigua, y lo que contienen no cambia: siguen dando las identidades de entonces. Hay que destruirlas y, si alguien pudo
+  tenerlas, renovar o revocar esas identidades.
+* **Credenciales cambiadas antes de la 1.5.0.** Aquel cambio no renovó la KEK. Hay que cambiarla otra vez.
 * **Separación entre usuario y administrador en el mismo equipo.** Las dos cuentas pueden
   desellar las claves, así que la diferencia entre ellas la impone el software, no la
   criptografía: un usuario con acceso de escritura al directorio de datos y un programa

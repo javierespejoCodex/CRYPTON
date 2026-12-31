@@ -60,6 +60,7 @@ claves: knows my password, colleague, seen, change the password, new password, m
 frases: my ex knows my password | they caught my password | I want to change my password | set another password
 1. Go to **Settings**, type the current one and the new one, and press *Change credential*.
 2. Make a new backup. **Old backups still open with the old password**: destroy them.
+3. If you changed it before version 1.5.0, change it again: that change protected less.
 If they could also have copied your data, renew or revoke your identity in **Identities**.
 
 # Choose a good password
@@ -312,7 +313,7 @@ ver: Delete a contact | Groups
 # Delete a contact
 claves: delete contact, remove contact, erase contact
 frases: remove a person from the list | I have a duplicate contact
-In **Identities**, find the contact and press *Delete*. An administrator account does this. Deleting them does not stop them from opening what you already sent. If you think their keys were stolen, deleting is not enough: use *Revoke…*.
+In **Identities**, find the contact and press *Delete*. An administrator account does this. Deleting them does not stop them from opening what you already sent. If you think their keys were stolen, deleting is not enough: use *Revoke…*. A revoked contact cannot be imported again.
 
 # Use CRYPTON on several computers
 claves: several computers, two computers, desktop and laptop, both, home and work, sync

@@ -18,13 +18,16 @@ use crypton_identity::{fingerprint_of, PrivateIdentity};
 use crypton_keystore::messages::{MessageStore, Piece, Revision};
 use crypton_keystore::Unlocked;
 use crypton_protocol::{
-    Attachment, Body, Card, Channel, Content, Envelope, Lookup, State, MAX_BODY_LEN,
+    Attachment, Body, Card, Channel, Content, Envelope, KeyId, Lookup, State, MAX_BODY_LEN,
 };
 use crypton_storage::{AtomicOutput, Outcome};
 use crypton_types::{Credential, Error, Fingerprint, Result, Secret};
 use serde::{Deserialize, Serialize};
 
-use crate::{now_unix, ActiveKeys, ContactImport, Crypton, IdentitySummary, RevocationListReport};
+use crate::{
+    now_unix, ActiveKeys, ContactImport, Crypton, IdentitySummary, RevocationApplied,
+    RevocationListReport,
+};
 
 mod groups;
 
@@ -74,6 +77,127 @@ fn received_piece(id: &str) -> String {
 
 fn sent_piece(id: &str) -> String {
     format!("s{}", &id[..32])
+}
+
+/// Claves de otros ya gastadas en conversaciones que se borraron, hasta que
+/// caducan. Solo sus resúmenes: no dicen de quién eran.
+#[derive(Default)]
+struct Spent {
+    revision: Option<Revision>,
+    keys: Vec<(KeyId, u64)>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSpent {
+    format: String,
+    keys: Vec<(String, u64)>,
+}
+
+impl Spent {
+    const FORMAT: &'static str = "crypton-spent/v1";
+    /// Las etiquetas de las conversaciones miden 64 bytes: no pueden coincidir.
+    const LABEL: &'static [u8] = b"gastadas";
+
+    fn record_name(store: &MessageStore) -> String {
+        store.name_for(Self::LABEL)
+    }
+
+    fn parse(data: &[u8]) -> Option<Vec<(KeyId, u64)>> {
+        let text = core::str::from_utf8(data).ok()?;
+        let s: StoredSpent = crypton_storage::read_json_str(text, "").ok()?;
+        let key = |(k, e): &(String, u64)| {
+            let mut id = [0; 32];
+            hex::decode_to_slice(k, &mut id).ok()?;
+            Some((KeyId::from_bytes(id), *e))
+        };
+        (s.format == Self::FORMAT)
+            .then(|| s.keys.iter().map(key).collect())
+            .flatten()
+    }
+
+    fn load(store: &MessageStore, now: u64) -> Result<Self> {
+        let name = Self::record_name(store);
+        let r = match store.load(&name) {
+            Ok(Some(r)) => r,
+            Ok(None) => return Ok(Self::default()),
+            // No se puede recuperar, y no debe impedir usar los mensajes.
+            Err(Error::Corrupt(_)) => {
+                store.discard_damaged(&name)?;
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(e),
+        };
+        let mut keys = Self::parse(r.data.expose())
+            .ok_or_else(|| Error::Corrupt("claves gastadas guardadas".into()))?;
+        keys.retain(|(_, e)| *e > now);
+        Ok(Self {
+            revision: Some(r.revision),
+            keys,
+        })
+    }
+
+    fn save(&self, store: &MessageStore) -> Result<()> {
+        let name = Self::record_name(store);
+        match &self.revision {
+            Some(r) if self.keys.is_empty() => return store.remove(&name, r),
+            None if self.keys.is_empty() => return Ok(()),
+            _ => {}
+        }
+        let json = crypton_storage::to_json_pretty(&StoredSpent {
+            format: Self::FORMAT.into(),
+            keys: self
+                .keys
+                .iter()
+                .map(|(k, e)| (hex::encode(k.as_bytes()), *e))
+                .collect(),
+        })?;
+        store.commit(
+            &name,
+            self.revision.as_ref(),
+            json.as_bytes(),
+            &[],
+            &BTreeSet::new(),
+        )?;
+        Ok(())
+    }
+
+    fn remember(
+        store: &MessageStore,
+        keys: impl Iterator<Item = (KeyId, u64)>,
+        now: u64,
+    ) -> Result<()> {
+        let mut all = Self::load(store, now)?;
+        for (k, e) in keys.filter(|(_, e)| *e > now) {
+            if !all.keys.iter().any(|(o, _)| *o == k) {
+                all.keys.push((k, e));
+            }
+        }
+        all.save(store)
+    }
+
+    /// Borra las caducadas.
+    fn tidy(store: &MessageStore, now: u64) -> Result<()> {
+        let all = Self::load(store, 0)?;
+        if all.keys.iter().any(|(_, e)| *e <= now) {
+            Self::load(store, now)?.save(store)?;
+        }
+        Ok(())
+    }
+}
+
+/// Etiqueta con la que se guardó un registro, por su contenido.
+pub(crate) fn label_of(data: &[u8]) -> Option<Vec<u8>> {
+    if Spent::parse(data).is_some() {
+        return Some(Spent::LABEL.to_vec());
+    }
+    if groups::is_record(data) {
+        return Some(groups::LABEL.to_vec());
+    }
+    let (len, rest) = data.split_first_chunk::<4>()?;
+    let channel = rest.get(..u32::from_be_bytes(*len) as usize)?;
+    let c = Channel::from_secret_bytes(channel).ok()?;
+    Some([c.me().as_bytes().as_slice(), c.peer().as_bytes()].concat())
 }
 
 impl Conversation {
@@ -244,7 +368,7 @@ pub struct MessageView {
 /// Qué cambió al aplicar un aviso.
 #[derive(Debug)]
 pub enum NoticeApplied {
-    Revoked(IdentitySummary),
+    Revoked(RevocationApplied),
     RevocationList(RevocationListReport),
     IdentityChange(ContactImport),
 }
@@ -294,9 +418,15 @@ pub enum MessageReceived {
     Ack {
         peer: IdentitySummary,
         acknowledged: usize,
+        /// Mensajes anteriores que no han llegado.
+        missing: u64,
     },
     Closed {
         peer: IdentitySummary,
+        /// Mensajes anteriores que no han llegado: ya no se podrán abrir.
+        missing: u64,
+        /// Mensajes propios que no confirmó antes de cerrar.
+        unconfirmed: usize,
     },
     /// Ya se había abierto. `ack_again`: el otro no recibió la confirmación y
     /// se le enviará de nuevo con la próxima.
@@ -304,6 +434,10 @@ pub enum MessageReceived {
         peer: Option<IdentitySummary>,
         ack_again: bool,
     },
+    /// Es otro mensaje, cifrado para una clave que ya se usó: quien lo envió
+    /// restauró datos antiguos. No se puede abrir. `peer` es de quién era la
+    /// clave: no consta que lo enviara él.
+    KeyReused { peer: Option<IdentitySummary> },
 }
 
 /// Conversación con las dos partes comprobadas y las claves propias abiertas.
@@ -319,8 +453,8 @@ impl Crypton {
     fn load_conversations(&self, store: &MessageStore) -> Result<(Vec<Conversation>, usize)> {
         let (records, mut damaged) = store.load_all()?;
         let mut list = vec![];
-        let groups = Groups::record_name(store);
-        for r in records.into_iter().filter(|r| r.name != groups) {
+        let others = [Groups::record_name(store), Spent::record_name(store)];
+        for r in records.into_iter().filter(|r| !others.contains(&r.name)) {
             match Conversation::decode(r.name, r.revision, r.data.expose()) {
                 Ok(c) => list.push(c),
                 Err(_) => damaged += 1,
@@ -339,6 +473,7 @@ impl Crypton {
     ) -> Result<()> {
         let ids = self.identities();
         let find = |fp| ids.iter().find(|i| i.fingerprint == fp);
+        Spent::tidy(store, now)?;
         for c in list {
             let before = c.channel.to_secret_bytes()?;
             c.channel.purge(now);
@@ -356,7 +491,9 @@ impl Crypton {
 
     /// Limpieza al iniciar sesión. Un fallo no impide entrar.
     pub(crate) fn tidy_messages(&self, unlocked: &Unlocked) {
-        let store = self.keystore.messages(unlocked);
+        let Ok(store) = self.keystore.messages(unlocked) else {
+            return;
+        };
         if let Ok((mut list, _)) = self.load_conversations(&store) {
             let _ = self.tidy_conversations(&store, &mut list, now_unix());
         }
@@ -416,7 +553,7 @@ impl Crypton {
     ) -> Result<Ready> {
         let mut warnings = self.revocation_check(true)?;
         warnings.extend(unverified_warning(&peer));
-        let store = self.keystore.messages(unlocked);
+        let store = self.keystore.messages(unlocked)?;
         let conversation = self.conversation(&store, &me.fingerprint, &peer.fingerprint)?;
         let keys = self.keystore.identity_keys(unlocked, &me.fingerprint)?;
         Ok(Ready {
@@ -530,7 +667,14 @@ impl Crypton {
         output: &Path,
         overwrite: bool,
     ) -> Result<MessageReport> {
+        let closes = matches!(content, Content::Close);
         let outgoing = r.conversation.channel.prepare(content, now_unix())?;
+        let pending = r.conversation.channel.pending().len();
+        if closes && pending > 0 {
+            r.warnings.push(format!(
+                "se cierra con {pending} mensajes tuyos sin confirmar: si no le han llegado, ya no podrá abrirlos"
+            ));
+        }
         let key = RecipientKey {
             fingerprint: Fingerprint::from_bytes(*outgoing.key.id().as_bytes()),
             // La suite híbrida no la usa.
@@ -644,7 +788,7 @@ impl Crypton {
         overwrite: bool,
     ) -> Result<PathBuf> {
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(&unlocked)?;
         let (mut list, _) = self.load_conversations(&store)?;
         self.tidy_conversations(&store, &mut list, now_unix())?;
         let all: Vec<_> = list
@@ -680,7 +824,7 @@ impl Crypton {
     fn receive_inner(&self, credential: &Credential, input: &Path) -> Result<MessageReceived> {
         let raw = read_limited(input)?;
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(&unlocked)?;
         let (mut list, damaged) = self.load_conversations(&store)?;
         let now = now_unix();
         self.tidy_conversations(&store, &mut list, now)?;
@@ -738,6 +882,7 @@ impl Crypton {
                 }
                 return Ok(MessageReceived::AlreadyOpened { peer, ack_again });
             }
+            Lookup::KeyReused => return Ok(MessageReceived::KeyReused { peer }),
         };
         // `tidy_conversations` ya cerró las de contactos que no están activos.
         let peer = peer
@@ -766,11 +911,19 @@ impl Crypton {
         match received.content {
             Content::Ack => {
                 c.save(&store, &[])?;
-                Ok(MessageReceived::Ack { peer, acknowledged })
+                Ok(MessageReceived::Ack {
+                    peer,
+                    acknowledged,
+                    missing: received.missing,
+                })
             }
             Content::Close => {
                 c.save(&store, &[])?;
-                Ok(MessageReceived::Closed { peer })
+                Ok(MessageReceived::Closed {
+                    peer,
+                    missing: received.missing,
+                    unconfirmed: received.unconfirmed,
+                })
             }
             Content::Text { .. } | Content::Notice(_) => {
                 let item = InboxItem {
@@ -841,10 +994,20 @@ impl Crypton {
         }
         let public = self.document_of(&issuer)?.verify()?;
         let mut c = self.conversation(store, me, &issuer)?;
+        if c.revision.is_none() {
+            // Puede ser una tarjeta de una conversación que se borró.
+            c.channel.forbid_keys(Spent::load(store, now)?.keys);
+        }
         c.channel.import_card(card, &public, now)?;
+        let messages_left = c.channel.messages_left(now);
+        if messages_left == 0 {
+            return Err(Error::Message(
+                "esta tarjeta ya se gastó o es de una conversación cerrada: pide una nueva".into(),
+            ));
+        }
         c.save(store, &[])?;
         Ok(MessageReceived::Card {
-            messages_left: c.channel.messages_left(now),
+            messages_left,
             peer,
         })
     }
@@ -852,7 +1015,7 @@ impl Crypton {
     /// Conversaciones, sin abrir el contenido de ningún mensaje.
     pub fn conversations(&self, credential: &Credential) -> Result<Conversations> {
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(&unlocked)?;
         let (mut list, damaged) = self.load_conversations(&store)?;
         let now = now_unix();
         self.tidy_conversations(&store, &mut list, now)?;
@@ -915,7 +1078,7 @@ impl Crypton {
         f: impl FnOnce(&MessageStore, &mut Conversation, usize) -> Result<T>,
     ) -> Result<T> {
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(&unlocked)?;
         let (mut list, _) = self.load_conversations(&store)?;
         let all: Vec<_> = list
             .iter()
@@ -1021,13 +1184,18 @@ impl Crypton {
         peer: &Fingerprint,
     ) -> Result<()> {
         let unlocked = self.unlock_for(credential, Operation::Messages)?;
-        let store = self.keystore.messages(&unlocked);
+        let store = self.keystore.messages(&unlocked)?;
         let label = [me.as_bytes().as_slice(), peer.as_bytes()].concat();
         let name = store.name_for(&label);
         let record = store
             .load(&name)?
             .ok_or_else(|| Error::Policy("no hay ninguna conversación con ese contacto".into()))?;
-        store.remove(&name, &record.revision)?;
+        let c = Conversation::decode(record.name, record.revision, record.data.expose())?;
+        Spent::remember(&store, c.channel.spent_keys(), now_unix())?;
+        let revision = c
+            .revision
+            .ok_or(Error::Crypto("conversación sin guardar"))?;
+        store.remove(&name, &revision)?;
         self.event("message.delete-conversation", Outcome::Ok, None);
         Ok(())
     }

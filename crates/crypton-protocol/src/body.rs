@@ -314,7 +314,13 @@ impl Body {
                 group,
             },
             (2, true, 0) => Content::Ack,
-            (3, true, 1) => Content::Notice(attachments.remove(0)),
+            (3, true, 1) => {
+                // Antes de gastar la clave: un aviso que no es texto no se podría leer.
+                if core::str::from_utf8(attachments[0].data.expose()).is_err() {
+                    return Err(ProtocolError::Malformed("el aviso no es legible"));
+                }
+                Content::Notice(attachments.remove(0))
+            }
             (4, true, 0) => Content::Close,
             _ => return Err(ProtocolError::Malformed("tipo o contenido no válido")),
         };

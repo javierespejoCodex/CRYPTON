@@ -21,7 +21,7 @@ La alternativa 3, en la carpeta `mensajes/`:
   sin cerrar o un envío sin acuse (este, ya cifrado para el destinatario).
 * **Manda el estado.** Se escriben las piezas nuevas, después el estado de una vez, y al final se borran las piezas que
   ya no nombra. Un corte deja el estado anterior o el nuevo; lo sobrante se borra en el cambio siguiente.
-* Todo va sellado con XChaCha20-Poly1305 y el nombre del archivo autenticado. El estado, con una clave derivada (HKDF) de la
+* Todo va sellado con ChaCha20-Poly1305 (nonce de 96 bits al azar) y el nombre del archivo autenticado. El estado, con una clave derivada (HKDF) de la
   clave del almacén; **cada pieza, con su propia clave al azar, que solo está en el estado**. Al cerrar un mensaje
   desaparece su clave: aunque Windows no deje borrar el archivo (por ejemplo, porque lo tiene abierto el antivirus),
   ya no se puede abrir. El nombre es un HMAC de las dos huellas: no dice quiénes son.

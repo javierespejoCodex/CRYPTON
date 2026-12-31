@@ -22,9 +22,13 @@ use crypton_crypto::{aead, hash, kdf, rng};
 use crypton_storage::{ensure_private_dir, leftover_temps, AtomicOutput, WriteLock};
 use crypton_types::{Error, Result, Secret};
 
-use crate::{read_opt, Keystore, Unlocked};
+use crate::{disk_accounts_tag, read_opt, Keystore, LabelOf, Unlocked};
 
 pub const MESSAGES_DIR: &str = "mensajes";
+/// Las conversaciones selladas con la clave nueva mientras se renueva.
+const STAGED_DIR: &str = "mensajes.nuevo";
+/// Demuestra, sellada, que [`STAGED_DIR`] está completa y con qué clave.
+const STAGED_MARK: &str = "completa";
 
 const INFO: &[u8] = b"CRYPTON/v1/keystore/messages";
 const AAD: &[u8] = b"CRYPTON/v1/keystore/messages/";
@@ -64,6 +68,8 @@ pub struct MessageStore {
     home: PathBuf,
     dir: PathBuf,
     key: Key,
+    /// Las cuentas con las que se obtuvo la clave: si cambian, puede ser otra.
+    accounts: [u8; 32],
 }
 
 impl core::fmt::Debug for MessageStore {
@@ -73,16 +79,103 @@ impl core::fmt::Debug for MessageStore {
 }
 
 impl Keystore {
-    pub fn messages(&self, unlocked: &Unlocked) -> MessageStore {
-        MessageStore {
-            home: self.home.clone(),
-            dir: self.home.join(MESSAGES_DIR),
-            key: kdf::hkdf_sha256(unlocked.kek.expose(), &[], INFO),
+    /// Falla si otro proceso ha cambiado las cuentas: quizá también la clave.
+    pub fn messages(&self, unlocked: &Unlocked) -> Result<MessageStore> {
+        let store = self.message_store(unlocked)?;
+        store.check_accounts()?;
+        if store.home.join(STAGED_DIR).exists() {
+            let _turn = WriteLock::acquire(&store.home)?;
+            store.check_accounts()?;
+            store.finish_renewal()?;
         }
+        Ok(store)
     }
 }
 
 impl MessageStore {
+    pub(crate) fn new(home: &Path, unlocked: &Unlocked, accounts: [u8; 32]) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            dir: home.join(MESSAGES_DIR),
+            key: kdf::hkdf_sha256(unlocked.kek.expose(), &[], INFO),
+            accounts,
+        }
+    }
+
+    fn check_accounts(&self) -> Result<()> {
+        if disk_accounts_tag(&self.home)? != self.accounts {
+            return Err(Error::ChangedElsewhere);
+        }
+        Ok(())
+    }
+
+    /// Copia todo, sellado con la clave de `to`, en una carpeta aparte. Hay que
+    /// tener el turno.
+    pub(crate) fn stage_renewal(&self, to: &Self, label_of: LabelOf<'_>) -> Result<()> {
+        let staged = Self {
+            home: to.home.clone(),
+            dir: to.home.join(STAGED_DIR),
+            key: Secret::new(*to.key.expose()),
+            accounts: to.accounts,
+        };
+        let files = self.file_names()?;
+        let suffix = format!(".{STATE_EXT}");
+        if !files.iter().any(|f| f.ends_with(&suffix)) {
+            return Ok(());
+        }
+        ensure_private_dir(&staged.dir)?;
+        for file in files {
+            let Some(name) = file.strip_suffix(&suffix) else {
+                continue;
+            };
+            let opened = match self.load(name) {
+                Ok(r) => r.and_then(|r| label_of(r.data.expose()).map(|l| (r, l))),
+                Err(Error::Corrupt(_)) => None,
+                Err(e) => return Err(e),
+            };
+            let Some((record, label)) = opened else {
+                // Dañada: ya no se podía abrir, pero tiene que seguir constando.
+                std::fs::copy(self.dir.join(&file), staged.dir.join(&file))?;
+                continue;
+            };
+            let new = staged.name_for(&label);
+            let mut keys = BTreeMap::new();
+            for id in record.revision.keys.keys() {
+                let key = Secret::new(rng::random_array::<32>()?);
+                match self.piece(name, id, &record.revision) {
+                    Ok(data) => {
+                        staged.write(&key, &piece_file(&new, id), data.expose())?;
+                    }
+                    // Seguirá faltando, sin impedir abrir lo demás.
+                    Err(Error::Corrupt(_)) => {}
+                    Err(e) => return Err(e),
+                }
+                keys.insert(id.clone(), key);
+            }
+            let state = encode_state(&keys, record.data.expose());
+            staged.write(&staged.key, &format!("{new}{suffix}"), state.expose())?;
+        }
+        staged.write(&staged.key, STAGED_MARK, &[])?;
+        Ok(())
+    }
+
+    /// Pone en su sitio lo que dejó `stage_renewal`, si es de esta clave, o lo
+    /// descarta: entonces la clave no llegó a cambiar. Hay que tener el turno.
+    pub(crate) fn finish_renewal(&self) -> Result<()> {
+        let staged = self.home.join(STAGED_DIR);
+        if !staged.is_dir() {
+            return Ok(());
+        }
+        let ours = read_opt(&staged.join(STAGED_MARK))?
+            .is_some_and(|raw| Self::unseal(&self.key, STAGED_MARK, &raw).is_ok());
+        if !ours {
+            return retry(|| std::fs::remove_dir_all(&staged));
+        }
+        retry(|| std::fs::remove_dir_all(&self.dir))?;
+        retry(|| std::fs::rename(&staged, &self.dir))?;
+        remove(&self.dir.join(STAGED_MARK))
+    }
+
     /// Nombre de archivo para una conversación: no revela `label`.
     pub fn name_for(&self, label: &[u8]) -> String {
         let mac = hash::hmac_sha256(self.key.expose(), label);
@@ -187,6 +280,7 @@ impl MessageStore {
             ensure_private_dir(&self.dir)?;
         }
         let _turn = WriteLock::acquire(&self.home)?;
+        self.check_accounts()?;
         self.check(name, expected)?;
         let mut keys: BTreeMap<String, Key> = expected
             .iter()
@@ -255,9 +349,17 @@ impl MessageStore {
         Self::unseal(key, &file, &raw)
     }
 
+    /// Borra un estado que no se puede abrir.
+    pub fn discard_damaged(&self, name: &str) -> Result<()> {
+        let _turn = WriteLock::acquire(&self.home)?;
+        self.check_accounts()?;
+        remove(&self.dir.join(format!("{name}.{STATE_EXT}")))
+    }
+
     /// Borra una conversación entera.
     pub fn remove(&self, name: &str, expected: &Revision) -> Result<()> {
         let _turn = WriteLock::acquire(&self.home)?;
+        self.check_accounts()?;
         self.check(name, Some(expected))?;
         // Sin el estado no hay claves: el resto se queda en nada.
         remove(&self.dir.join(format!("{name}.{STATE_EXT}")))?;
@@ -267,9 +369,14 @@ impl MessageStore {
 
 /// Borra un archivo. En Windows, el antivirus puede tenerlo abierto un momento.
 fn remove(path: &Path) -> Result<()> {
+    retry(|| std::fs::remove_file(path))
+}
+
+/// Lo que ya no existe cuenta como hecho.
+fn retry(op: impl Fn() -> std::io::Result<()>) -> Result<()> {
     let mut tries = 0;
     loop {
-        match std::fs::remove_file(path) {
+        match op() {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound && tries < 5 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(20));
@@ -336,7 +443,7 @@ mod tests {
         } else {
             Keystore::create(home, Profile::Minimal, &cred).unwrap()
         };
-        ks.messages(&ks.unlock(&cred).unwrap())
+        ks.messages(&ks.unlock(&cred).unwrap()).unwrap()
     }
 
     #[test]
@@ -378,6 +485,49 @@ mod tests {
         }
         s.remove(&n, &r2).unwrap();
         assert!(s.load(&n).unwrap().is_none());
+    }
+
+    /// Corte al renovar la clave cuando `keystore.json` ya es el nuevo y las
+    /// conversaciones aún no están en su sitio: se termina al abrirlas.
+    #[test]
+    fn an_interrupted_renewal_is_finished_later() {
+        let dir = tempdir().unwrap();
+        let old = store(dir.path());
+        let n = old.name_for(b"ana");
+        old.commit(&n, None, b"uno", &[piece("a", b"1")], &keep(&["a"]))
+            .unwrap();
+        let (mensajes, before) = (dir.path().join(MESSAGES_DIR), dir.path().join("antes"));
+        std::fs::create_dir(&before).unwrap();
+        for f in old.file_names().unwrap() {
+            std::fs::copy(mensajes.join(&f), before.join(&f)).unwrap();
+        }
+
+        let cred = credential("una-credencial-larga");
+        let mut ks = Keystore::open(dir.path()).unwrap();
+        let access = ks.unlock_account("admin", &cred).unwrap();
+        let label = |_: &[u8]| Some(b"ana".to_vec());
+        assert_eq!(
+            ks.renew_master(&access, &cred, &label).unwrap(),
+            crate::Renewal::Renewed
+        );
+        let new = store(dir.path());
+        assert!(new.load(&n).unwrap().is_none(), "nombre nuevo");
+
+        // Se vuelve a como estaba justo antes de colocar las conversaciones.
+        std::fs::remove_dir_all(&mensajes).unwrap();
+        std::fs::rename(&before, &mensajes).unwrap();
+        old.stage_renewal(&new, &label).unwrap();
+        assert!(dir.path().join(STAGED_DIR).join(STAGED_MARK).exists());
+
+        let s = store(dir.path());
+        assert!(!dir.path().join(STAGED_DIR).exists());
+        let r = s.load(&s.name_for(b"ana")).unwrap().unwrap();
+        assert_eq!(r.data.expose().as_slice(), b"uno");
+        let p = s.piece(&s.name_for(b"ana"), "a", &r.revision).unwrap();
+        assert_eq!(p.expose().as_slice(), b"1");
+        assert_eq!(s.load_all().unwrap().0.len(), 1);
+        // Con la clave antigua ya no se abre ni se escribe nada.
+        assert!(old.commit(&n, None, b"x", &[], &keep(&[])).is_err());
     }
 
     #[test]

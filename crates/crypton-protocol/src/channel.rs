@@ -118,6 +118,8 @@ pub enum Lookup {
     /// Ya se abrió. Si es exactamente el mismo mensaje, el otro no recibió el
     /// acuse: queda pendiente otra vez y hay que guardar el canal.
     AlreadyOpened { ack_again: bool },
+    /// Es otro mensaje, cifrado para una clave que ya se usó: no se puede abrir.
+    KeyReused,
 }
 
 /// Mensaje aceptado.
@@ -130,6 +132,8 @@ pub struct Received {
     pub acknowledged: Vec<[u8; 32]>,
     /// Mensajes anteriores de esta serie que no han llegado.
     pub missing: u64,
+    /// Con un cierre: mensajes propios que se quedan sin confirmar.
+    pub unconfirmed: usize,
     /// La fecha es posterior al reloj de este equipo.
     pub from_the_future: bool,
 }
@@ -148,7 +152,8 @@ pub struct Channel {
     batch: u64,
     own_keys: Vec<OwnKey>,
     peer_keys: Vec<OfferedKey>,
-    /// Claves del otro ya gastadas, hasta que caducan: nunca se repiten.
+    /// Claves del otro ya gastadas o descartadas: nunca se repiten. Se recuerdan
+    /// un plazo más después de caducar, por si el reloj saltó y se corrige.
     spent: BTreeMap<KeyId, u64>,
     /// Claves propias ya usadas, para distinguir un duplicado.
     opened: BTreeMap<KeyId, Opened>,
@@ -215,7 +220,8 @@ impl Channel {
     pub fn purge(&mut self, now: u64) {
         self.own_keys.retain(|k| k.key.expires > now);
         self.peer_keys.retain(|k| k.expires > now);
-        self.spent.retain(|_, e| *e > now);
+        self.spent
+            .retain(|_, e| e.saturating_add(MAX_VALIDITY_SECS) > now);
         self.opened.retain(|_, o| o.expires > now);
         self.pending.retain(|p| p.expires > now);
     }
@@ -224,9 +230,25 @@ impl Channel {
     pub fn close(&mut self) {
         self.state = State::Closed;
         self.own_keys.clear();
-        self.peer_keys.clear();
+        // El otro borra las suyas al recibir el cierre: ya no sirven.
+        for k in self.peer_keys.drain(..) {
+            self.spent.insert(k.id(), k.expires);
+        }
         self.pending.clear();
         self.owed.clear();
+    }
+
+    /// Claves del otro que no se pueden volver a usar, y cuándo caducan. Hay que
+    /// conservarlas aunque se borre la conversación.
+    pub fn spent_keys(&self) -> impl Iterator<Item = (KeyId, u64)> + '_ {
+        self.spent.iter().map(|(k, e)| (*k, *e))
+    }
+
+    /// Recupera lo que dio [`Channel::spent_keys`] en una conversación borrada.
+    pub fn forbid_keys(&mut self, keys: impl IntoIterator<Item = (KeyId, u64)>) {
+        self.spent.extend(keys);
+        let spent = &self.spent;
+        self.peer_keys.retain(|k| !spent.contains_key(&k.id()));
     }
 
     /// Una tarjeta nueva, propia o del otro, empieza otra conversación.
@@ -419,8 +441,10 @@ impl Channel {
         let Some(done) = self.opened.get(&envelope.key) else {
             return Err(ProtocolError::UnknownKey);
         };
-        let same = done.message == envelope.message_id();
-        let ack_again = same && self.state != State::Closed && done.expires > now;
+        if done.message != envelope.message_id() {
+            return Ok(Lookup::KeyReused);
+        }
+        let ack_again = self.state != State::Closed && done.expires > now;
         if ack_again {
             let id = done.message;
             self.owe(id);
@@ -519,7 +543,9 @@ impl Channel {
         if body.content.wants_ack() {
             self.owe(message);
         }
+        let mut unconfirmed = 0;
         if matches!(body.content, Content::Close) {
+            unconfirmed = self.pending.len();
             self.close();
         }
         Ok(Received {
@@ -528,6 +554,7 @@ impl Channel {
             content: body.content,
             acknowledged,
             missing,
+            unconfirmed,
             from_the_future: body.created > now,
         })
     }
@@ -849,6 +876,9 @@ mod tests {
         a.purge(999);
         assert_eq!(count(&a), [TARGET_KEYS, TARGET_KEYS, 1, 1, 1]);
         a.purge(1000);
+        assert_eq!(count(&a), [0, 0, 1, 0, 0]);
+        // Las gastadas no abren nada: solo evitan repetirlas.
+        a.purge(1000 + MAX_VALIDITY_SECS);
         assert_eq!(count(&a), [0; 5]);
     }
 
@@ -887,14 +917,15 @@ mod tests {
         let again = |c: &mut Channel, inner: &[u8]| {
             let envelope = Envelope { key: sent.0, inner };
             match c.lookup(&envelope, 0).unwrap() {
-                Lookup::AlreadyOpened { ack_again } => (ack_again, c.owed_acks()),
+                Lookup::AlreadyOpened { ack_again } => (Some(ack_again), c.owed_acks()),
+                Lookup::KeyReused => (None, c.owed_acks()),
                 Lookup::Open(_) => panic!("la clave ya se borró"),
             }
         };
-        assert_eq!(again(&mut b, b"otro"), (false, 0));
-        assert_eq!(again(&mut b, b"cifrado"), (true, 1));
+        assert_eq!(again(&mut b, b"otro"), (None, 0));
+        assert_eq!(again(&mut b, b"cifrado"), (Some(true), 1));
         b.close();
-        assert_eq!(again(&mut b, b"cifrado"), (false, 0));
+        assert_eq!(again(&mut b, b"cifrado"), (Some(false), 0));
     }
 
     /// Usar una clave de una tarjeta no demuestra nada: pudo cogerla otro. Usar

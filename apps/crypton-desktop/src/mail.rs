@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crypton_api::{
     Conversations, Credential, Crypton, Error, Fingerprint, GroupEdit, GroupReport, GroupSummary,
-    MessageDraft, MessageReceived, MessageReport, MessageView, NoticeApplied, RevocationListReport,
-    Secret,
+    MessageDraft, MessageReceived, MessageReport, MessageView, NoticeApplied, RevocationApplied,
+    RevocationListReport, Secret,
 };
 
 use crate::i18n::{self, tr, trf};
@@ -256,16 +256,31 @@ pub fn run(c: &mut Crypton, cred: &Credential, action: Action) -> Result<Outcome
 
 fn applied(done: NoticeApplied) -> Outcome {
     match done {
-        NoticeApplied::Revoked(id) => Outcome::Message(trf(
-            "Revocación aplicada: «{}» ({}) › {}",
-            &[
-                &id.name,
-                &id.fingerprint.display_short(),
-                &i18n::trust(&id.trust),
-            ],
-        )),
+        NoticeApplied::Revoked(r) => revocation_applied(&r),
         NoticeApplied::RevocationList(r) => Outcome::Message(list_applied(&r)),
         NoticeApplied::IdentityChange(r) => Outcome::ContactImported(r),
+    }
+}
+
+pub fn revocation_applied(r: &RevocationApplied) -> Outcome {
+    let id = &r.identity;
+    let done = trf(
+        "Revocación aplicada: «{}» ({}) › {}",
+        &[
+            &id.name,
+            &id.fingerprint.display_short(),
+            &i18n::trust(&id.trust),
+        ],
+    );
+    match &r.distrusted {
+        Some(new) => Outcome::MessageAndWarning(
+            done,
+            trf(
+                "La identidad nueva de «{}» ({}) la anunció una clave que pudo estar robada. Compara su huella con esa persona antes de cifrarle nada.",
+                &[&new.name, &new.fingerprint.display_short()],
+            ),
+        ),
+        None => Outcome::Message(done),
     }
 }
 

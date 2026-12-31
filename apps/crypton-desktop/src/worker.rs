@@ -311,13 +311,16 @@ impl Job {
 pub enum Outcome {
     Initialized(Credential, AccountSummary),
     Restored(Credential, AccountSummary),
-    CredentialChanged(Credential),
+    /// Con un aviso si la clave del almacén no se pudo renovar.
+    CredentialChanged(Credential, Option<String>),
     /// Con los intentos fallidos que hubo antes de entrar.
     Unlocked(Credential, AccountSummary, FailedLogins),
     Diagnosed(DiagnosticReport),
     /// Archivo de clave creado (ruta) o retirado (`None`).
-    KeyFileChanged(Option<PathBuf>),
+    KeyFileChanged(Option<PathBuf>, Option<String>),
     Message(String),
+    /// Hecho, pero hay algo que hacer además.
+    MessageAndWarning(String, String),
     ContactImported(ContactImport),
     Encrypted(EncryptReport),
     /// Lote: contenedores creados y, si se detuvo, el archivo que falló.
@@ -580,8 +583,8 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
         Job::Init { .. } | Job::Restore { .. } => unreachable!("tratado arriba"),
         Job::VerifyBackup { .. } | Job::CheckCopy { .. } => unreachable!("tratado arriba"),
         Job::ChangeCredential { current, new } => {
-            c.change_credential(&current, &new)?;
-            Ok(Outcome::CredentialChanged(new))
+            let warning = c.change_credential(&current, &new)?;
+            Ok(Outcome::CredentialChanged(new, warning))
         }
         Job::Rotate {
             credential,
@@ -664,15 +667,16 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             Some(path) => {
                 let kf = KeyFile::generate()?;
                 kf.write_new(&path)?;
-                if let Err(e) = c.set_account_key_file(&credential, Some(kf)) {
-                    let _ = std::fs::remove_file(&path);
-                    return Err(e);
-                }
-                Ok(Outcome::KeyFileChanged(Some(path)))
+                let warning = c
+                    .set_account_key_file(&credential, Some(kf))
+                    .inspect_err(|_| {
+                        let _ = std::fs::remove_file(&path);
+                    })?;
+                Ok(Outcome::KeyFileChanged(Some(path), warning))
             }
             None => {
-                c.set_account_key_file(&credential, None)?;
-                Ok(Outcome::KeyFileChanged(None))
+                let warning = c.set_account_key_file(&credential, None)?;
+                Ok(Outcome::KeyFileChanged(None, warning))
             }
         },
         Job::CreateIdentity { credential, name } => {
@@ -687,15 +691,8 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             Ok(Outcome::ContactImported(r))
         }
         Job::ImportRevocation { path } => {
-            let id = c.import_revocation(&crypton_api::read_document(&path)?)?;
-            Ok(Outcome::Message(trf(
-                "Revocación aplicada: «{}» ({}) › {}",
-                &[
-                    &id.name,
-                    &id.fingerprint.display_short(),
-                    &i18n::trust(&id.trust),
-                ],
-            )))
+            let r = c.import_revocation(&crypton_api::read_document(&path)?)?;
+            Ok(mail::revocation_applied(&r))
         }
         Job::ExportIdentity { fingerprint, path } => {
             let doc = c.export_identity(&fingerprint.to_hex())?;
@@ -749,8 +746,12 @@ fn run(job: Job, slot: &mut Option<Crypton>) -> Result<Outcome, Error> {
             )))
         }
         Job::RemoveAccount { credential, name } => {
-            let a = c.remove_account(&credential, &name)?;
-            Ok(Outcome::Message(trf("Cuenta «{}» eliminada.", &[&a.name])))
+            let (a, warning) = c.remove_account(&credential, &name)?;
+            let done = trf("Cuenta «{}» eliminada.", &[&a.name]);
+            Ok(match warning {
+                Some(w) => Outcome::MessageAndWarning(done, i18n::tr_dyn(&w)),
+                None => Outcome::Message(done),
+            })
         }
         Job::UnblockAccount { credential, name } => {
             let a = c.unblock_account(&credential, &name)?;
@@ -1207,7 +1208,7 @@ mod tests {
             },
         );
         assert!(
-            matches!(d.result, Ok(Outcome::CredentialChanged(_))),
+            matches!(d.result, Ok(Outcome::CredentialChanged(_, None))),
             "{:?}",
             d.result
         );
@@ -1293,7 +1294,10 @@ mod tests {
                 output: Some(kf.clone()),
             },
         );
-        assert!(matches!(d.result, Ok(Outcome::KeyFileChanged(Some(_)))));
+        assert!(matches!(
+            d.result,
+            Ok(Outcome::KeyFileChanged(Some(_), None))
+        ));
         assert!(kf.is_file());
         assert!(d.view.accounts[0].key_file);
 
@@ -1323,7 +1327,7 @@ mod tests {
                 output: None,
             },
         );
-        assert!(matches!(d.result, Ok(Outcome::KeyFileChanged(None))));
+        assert!(matches!(d.result, Ok(Outcome::KeyFileChanged(None, None))));
         let (mut w, _) = Worker::new(&home);
         assert!(run_job(&mut w, unlock(None)).result.is_ok());
     }

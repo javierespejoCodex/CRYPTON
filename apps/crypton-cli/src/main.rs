@@ -689,13 +689,15 @@ fn run(cli: Cli) -> Result<(), Error> {
 
         Cmd::Contact(ContactCmd::ImportRevocation { file }) => {
             let mut c = ctx.open()?;
-            let id = c.import_revocation(&crypton_api::read_document(&file)?)?;
+            let r = c.import_revocation(&crypton_api::read_document(&file)?)?;
+            let id = &r.identity;
             println!(
                 "Revocación aplicada: {} ({}) → {}",
                 id.name,
                 id.fingerprint.display_short(),
                 id.trust
             );
+            print_distrusted(&r);
             if let Some(next) = id.successor {
                 println!(
                     "Su sucesora firmada es {next}. Importa su documento con `crypton contact import`."
@@ -965,9 +967,10 @@ fn run(cli: Cli) -> Result<(), Error> {
             let account = c.current_account()?;
             let current = ctx.credential(&format!("Credencial actual de «{account}»: "))?;
             let new = ctx.new_credential("Credencial nueva")?;
-            c.change_credential(&current, &new)?;
+            let warning = c.change_credential(&current, &new)?;
             println!("Credencial de «{account}» cambiada.");
             println!("Las copias de seguridad anteriores siguen usando la credencial antigua: haz una copia nueva.");
+            print_warnings(warning.as_slice());
         }
 
         Cmd::Credential(CredentialCmd::KeyFile(KeyFileCmd::Create { output })) => {
@@ -985,10 +988,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             let cred = ctx.credential(&format!("Credencial de «{account}»: "))?;
             let kf = KeyFile::generate()?;
             kf.write_new(&output)?;
-            if let Err(e) = c.set_account_key_file(&cred, Some(kf)) {
+            let warning = c.set_account_key_file(&cred, Some(kf)).inspect_err(|_| {
                 let _ = std::fs::remove_file(&output);
-                return Err(e);
-            }
+            })?;
             println!(
                 "La cuenta «{account}» exige desde ahora el archivo de clave {}.",
                 output.display()
@@ -997,14 +999,16 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!(
                 "Las copias de seguridad anteriores siguen sin exigirlo: haz una copia nueva."
             );
+            print_warnings(warning.as_slice());
         }
 
         Cmd::Credential(CredentialCmd::KeyFile(KeyFileCmd::Remove)) => {
             let mut c = ctx.open()?;
             let account = c.current_account()?;
             let cred = ctx.credential(&format!("Credencial de «{account}»: "))?;
-            c.set_account_key_file(&cred, None)?;
+            let warning = c.set_account_key_file(&cred, None)?;
             println!("La cuenta «{account}» ya no exige archivo de clave.");
+            print_warnings(warning.as_slice());
         }
 
         Cmd::BackupCheck { input } => {
@@ -1159,8 +1163,9 @@ fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Account(AccountCmd::Remove { name }) => {
             let mut c = ctx.open()?;
             let cred = ctx.credential_for(&c)?;
-            let a = c.remove_account(&cred, &name)?;
+            let (a, warning) = c.remove_account(&cred, &name)?;
             println!("Cuenta eliminada: {} ({})", a.name, a.role);
+            print_warnings(warning.as_slice());
         }
 
         Cmd::Account(AccountCmd::Unblock { name }) => {
@@ -1328,6 +1333,17 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+fn print_distrusted(r: &crypton_api::RevocationApplied) {
+    if let Some(new) = &r.distrusted {
+        println!(
+            "Aviso: ⚠ la identidad nueva de «{}» ({}) la anunció una clave que pudo estar robada: \
+             compara su huella con esa persona antes de cifrarle nada",
+            new.name,
+            new.fingerprint.display_short()
+        );
+    }
 }
 
 fn print_warnings(warnings: &[String]) {

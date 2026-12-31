@@ -156,6 +156,10 @@ pub fn authenticate(
     policy: &LockoutPolicy,
 ) -> Result<Access> {
     let name = ks.account(account)?.name.clone();
+    // De uno en uno: si varios procesos probaran a la vez, todos leerían el mismo
+    // contador. Si no hay dónde esperar turno (carpeta de solo lectura), se sigue:
+    // tampoco se podría guardar el contador.
+    let _turn = ks.attempt_turn().ok();
     let mut st = ks.auth_state(&name)?;
     if st.locked_until_unix > now {
         return Err(Error::Locked {

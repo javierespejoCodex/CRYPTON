@@ -864,7 +864,7 @@ impl CryptonApp {
                 );
                 self.section = Section::Identities;
             }
-            Ok(Outcome::CredentialChanged(c)) => {
+            Ok(Outcome::CredentialChanged(c, warning)) => {
                 // La sesión sigue activa, ahora con la credencial nueva.
                 self.session
                     .on_authenticated(SessionCredential::new(&c), now);
@@ -873,8 +873,11 @@ impl CryptonApp {
                     Level::Ok,
                     tr("Credencial cambiada. Las copias anteriores siguen usando la credencial antigua: haz una copia nueva."),
                 );
+                if let Some(w) = warning {
+                    self.push(Level::Warn, tr_dyn(&w));
+                }
             }
-            Ok(Outcome::KeyFileChanged(path)) => {
+            Ok(Outcome::KeyFileChanged(path, warning)) => {
                 if let Some(me) = self.me.as_mut() {
                     me.key_file = path.is_some();
                 }
@@ -888,6 +891,9 @@ impl CryptonApp {
                         self.login_key_file = Some(p);
                     }
                     None => self.push(Level::Ok, tr("Tu cuenta ya no exige archivo de clave.")),
+                }
+                if let Some(w) = warning {
+                    self.push(Level::Warn, tr_dyn(&w));
                 }
             }
             Ok(Outcome::Unlocked(c, me, failed)) => {
@@ -914,6 +920,13 @@ impl CryptonApp {
                 );
                 self.last_check = Some((now, "diagnóstico del almacén"));
                 self.diagnostic = Some(r);
+            }
+            Ok(Outcome::MessageAndWarning(m, w)) => {
+                if origin == Some(Section::Messages) {
+                    self.mail.note(format!("{m} {w}"));
+                }
+                self.push(Level::Ok, m);
+                self.push(Level::Warn, w);
             }
             Ok(Outcome::Message(m)) => {
                 self.new_identity_name.clear();

@@ -60,6 +60,7 @@ claves: saben mi contraseña, sabe mi clave, compañero, visto, cambiar la contr
 frases: mi ex conoce mi contraseña | me han pillado la clave | quiero cambiar la contraseña | poner otra contraseña
 1. Ve a **Configuración**, escribe la actual y la nueva, y pulsa *Cambiar credencial*.
 2. Haz una copia de seguridad nueva. **Las copias antiguas siguen abriéndose con la contraseña antigua**: destrúyelas.
+3. Si la cambiaste antes de la versión 1.5.0, cámbiala otra vez: aquel cambio protegía menos.
 Si además pudieron copiar tus datos, renueva o revoca tu identidad en **Identidades**.
 
 # Elegir una buena contraseña
@@ -312,7 +313,7 @@ ver: Eliminar un contacto | Grupos
 # Eliminar un contacto
 claves: eliminar contacto, borrar contacto, quitar contacto
 frases: borrar a una persona de la lista | tengo un contacto repetido
-En **Identidades**, busca el contacto y pulsa *Eliminar*. Lo hace una cuenta de administrador. Eliminarlo no le impide abrir lo que ya le enviaste. Si crees que le han robado las claves, no basta con eliminarlo: usa *Revocar…*.
+En **Identidades**, busca el contacto y pulsa *Eliminar*. Lo hace una cuenta de administrador. Eliminarlo no le impide abrir lo que ya le enviaste. Si crees que le han robado las claves, no basta con eliminarlo: usa *Revocar…*. Un contacto revocado no se puede volver a importar.
 
 # Usar CRYPTON en varios equipos
 claves: varios equipos, dos ordenadores, sobremesa y portátil, los dos, casa y trabajo, sincronizar

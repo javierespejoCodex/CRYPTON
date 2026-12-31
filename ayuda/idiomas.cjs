@@ -1,6 +1,6 @@
 // Los dos idiomas de la ayuda: sus archivos y los textos fijos de la página.
 "use strict";
-const VERSION = "1.4.1";
+const VERSION = "1.5.0";
 module.exports = {
   es: {
     fichas: "fichas.md", temas: "temas.txt", preguntas: "preguntas.json", salida: "Ayuda de CRYPTON.html",

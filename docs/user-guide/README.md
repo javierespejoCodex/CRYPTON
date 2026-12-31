@@ -180,7 +180,7 @@ Genera `<huella>.revocation.json`. Distribúyelo a tus contactos, que lo aplican
 crypton contact import-revocation <archivo>
 ```
 
-Una identidad revocada no se reactiva: crea una nueva y comparte su documento.
+Una identidad revocada no se reactiva, tampoco eliminando el contacto y volviéndolo a importar: crea una nueva y comparte su documento.
 
 ### 6 bis. Listas de revocación y antigüedad máxima (ST-14)
 
@@ -240,6 +240,10 @@ crypton identity export-change <huella-antigua> -o ana.cambio.json  # volver a g
 crypton identity revocation-cert Ana -o ana.cert.json   # revocación anticipada para guardar aparte
 crypton backup-check copia.json                         # comprobar una copia sin restaurarla
 ```
+
+Al cambiar la credencial, poner o quitar el archivo de clave o eliminar una cuenta se renueva también la clave del almacén: con la
+credencial antigua y una copia antigua no se abre lo que crees después. Si varias cuentas de administrador o de usuario la
+comparten no se puede renovar, y se avisa. **Si cambiaste la credencial con una versión anterior a la 1.5.0, cámbiala otra vez.**
 
 Procedimientos completos y qué hacer en cada incidente: [manual de recuperación](recuperacion.md).
 

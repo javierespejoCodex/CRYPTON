@@ -366,7 +366,7 @@ fn st13_revoked_identity_cannot_operate() {
         .is_err());
 
     // Alice recibe el registro (offline) y deja de poder cifrar para Bob.
-    let id = alice.c.import_revocation(&record).unwrap();
+    let id = alice.c.import_revocation(&record).unwrap().identity;
     assert!(!id.trust.is_active());
     let p = alice.file("nuevo.txt");
     fs::write(&p, b"hola").unwrap();
@@ -593,7 +593,7 @@ fn revocation_certificate_recovers_from_lost_keystore() {
 
     // Bob pierde el equipo y la credencial; distribuye el certificado.
     drop(bob);
-    let id = alice.c.import_revocation(&cert).unwrap();
+    let id = alice.c.import_revocation(&cert).unwrap().identity;
     assert!(!id.trust.is_active());
     assert!(id.successor.is_none());
 }

@@ -87,11 +87,12 @@ autenticarse contra el almacén, con la misma política de intentos que la CLI.
 | Archivo | Contenido | Secretos |
 |---|---|---|
 | `keystore.json` (`crypton-keystore/v1`) | cuentas (nombre, rol, parámetros Argon2id y sal, KEK del almacén **envuelta**; el operador solo tiene un bloque de comprobación), identidades propias con claves privadas **selladas**, autoridades y política de revocación | solo sellados |
-| `mensajes/` | por conversación, un estado (`.conv`) y sus mensajes (`.pieza`), todo **sellado**; fuera de las copias de seguridad (ADR-0021) | sí, selladas |
-| `contacts.json` | documentos públicos de terceros, su estado, quién los revocó y cuándo se comprobó su huella | no |
+| `mensajes/` | por conversación, un estado (`.conv`) y sus mensajes (`.pieza`), todo **sellado**; fuera de las copias de seguridad (ADR-0021). También las claves gastadas de conversaciones borradas, hasta que caducan. `mensajes.nuevo/` solo existe mientras se renueva la KEK | sí, selladas |
+| `contacts.json` | documentos públicos de terceros, su estado, quién los revocó y cuándo se comprobó su huella; huellas revocadas que no son contactos | no |
 | `backup-state.json` | fecha de la última copia y huellas propias que incluía, para recordarla | no |
 | `auth-state.json` | contador de intentos y fin de bloqueo de cada cuenta | no |
 | `almacen.lock` | vacío: turno exclusivo para escribir. Antes de guardar se comprueba que `keystore.json` y `contacts.json` son los que se leyeron; si no, `ChangedElsewhere` | no |
+| `intentos.lock` | vacío: turno para probar una credencial | no |
 | `events.log` | eventos JSONL: hora, operación, resultado, huella corta | no |
 
 Una cuenta puede exigir además un **archivo de clave** (`"factor": "keyfile"`, ADR-0014): su

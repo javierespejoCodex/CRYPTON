@@ -62,7 +62,7 @@ referencia de «estado conocido».
   * las copias v0 se restauran igual.
 * `init` crea la cuenta `admin` (administrador).
 * Con una sola cuenta no hace falta indicarla. Con varias, `--account` o `CRYPTON_ACCOUNT`.
-* Contador de intentos por cuenta. El administrador puede desbloquear otras cuentas.
+* Contador de intentos por cuenta. Los intentos se prueban de uno en uno (`intentos.lock`): en paralelo no se saltan la espera. El administrador puede desbloquear otras cuentas.
 * `crypton-auth::authorize` aplica CU-07 completo: autentica, comprueba el permiso y destruye el
   material si se deniega (`Forbidden`, código de salida 6). La denegación se registra.
 * Matriz de permisos:

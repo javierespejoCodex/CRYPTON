@@ -108,6 +108,7 @@ pub fn send(
 pub enum Outcome {
     New(Received),
     Duplicate { ack_again: bool },
+    Reused,
 }
 
 pub fn receive(channel: &mut Channel, me: &Person, file: &[u8], now: u64) -> Result<Outcome> {
@@ -120,6 +121,7 @@ pub fn receive(channel: &mut Channel, me: &Person, file: &[u8], now: u64) -> Res
             Ok(Outcome::New(channel.accept(&envelope, signer, &body, now)?))
         }
         Lookup::AlreadyOpened { ack_again } => Ok(Outcome::Duplicate { ack_again }),
+        Lookup::KeyReused => Ok(Outcome::Reused),
     }
 }
 

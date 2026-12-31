@@ -308,7 +308,7 @@ fn st21_an_old_copy_of_the_store() {
     send(&old, "Blas", "segundo", &e.path("m2")).unwrap();
     assert!(matches!(
         receive(&e.blas, &e.path("m2")),
-        Err(Error::Message(_)) | Ok(MessageReceived::AlreadyOpened { .. })
+        Ok(MessageReceived::KeyReused { .. })
     ));
     assert_eq!(only(&e.blas).inbox.len(), 1);
 }
@@ -459,7 +459,7 @@ fn a_notice_revokes_only_when_applied() {
     assert!(e.blas.apply_notice(&cred, &text.id).is_err());
     assert!(matches!(
         e.blas.apply_notice(&cred, &got.id).unwrap(),
-        NoticeApplied::Revoked(id) if id.name == "Ana"
+        NoticeApplied::Revoked(id) if id.identity.name == "Ana"
     ));
     assert!(!e.blas.resolve("Ana").unwrap().trust.is_active());
 }

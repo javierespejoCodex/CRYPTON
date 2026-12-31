@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.5.0] — 2026-12-31
+
+Corrige los fallos encontrados en una revisión hecha con una IA (no es una auditoría). Los contenedores y los mensajes no cambian de
+formato y los almacenes anteriores se abren sin hacer nada. **Si cambiaste la credencial con una versión anterior, cámbiala otra vez.**
+
+- **Cambiar la credencial renueva la clave del almacén.** Antes, quien tuviera la credencial antigua y una copia antigua del almacén podía
+  abrir también lo creado después. Igual al poner o quitar el archivo de clave y al eliminar una cuenta. Con varias cuentas que
+  comparten la clave no se puede: se avisa.
+- **Clave robada tras sustituirla:** una identidad sustituida puede pasar a comprometida. Se retira la marca de comprobada a la sucesora que
+  anunció y se avisa.
+- **Revocaciones recordadas:** las de personas que aún no son contactos ya no se pierden, y eliminar un contacto revocado no lo rehabilita.
+- **Intentos en paralelo:** varios programas a la vez podían probar credenciales sin que contaran todas.
+- **Copias de seguridad preparadas:** una podía tener el equipo ocupado casi un minuto. Se limita el trabajo que puede pedir.
+- **Tarjetas antiguas:** volver a abrir la tarjeta de una conversación borrada o cerrada hacía perder mensajes. Ahora no se reutiliza ninguna clave.
+- **Mensajes que faltan:** se avisa también al recibir un acuse o un cierre, y al cerrar con mensajes sin confirmar. Un mensaje distinto cifrado
+  con una clave repetida ya no se confunde con uno ya abierto.
+- **Aviso ilegible:** se rechaza sin gastar la clave.
+- Documentación corregida: qué puede hacer un destinatario con la firma, qué ocurre al restaurar una carpeta a mano y qué no cubre el modelo formal.
+- Volver a la 1.4.1 con el mismo almacén no se recomienda: olvidaría las revocaciones recordadas y podría avisar de una conversación dañada.
+
 ## [1.4.1] — 2026-12-30
 
 Dos refuerzos de seguridad. Cifrado, formatos y almacén no cambian.

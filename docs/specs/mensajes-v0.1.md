@@ -27,6 +27,9 @@ Un par X-Wing que el destinatario crea para **un contacto y un solo mensaje**. S
 * **No entra en las copias de seguridad.**
 * Para enviar se usa la que más tarde caduca, que es la que con más seguridad conserva el otro.
 * Quien la usa para enviar la descarta **antes** de escribir el contenedor. Nunca cifra dos mensajes con la misma.
+* Las claves del otro ya gastadas se recuerdan hasta 90 días después de que caduquen, por si se corrige el reloj, y no se
+  vuelven a aceptar de una tarjeta. Al cerrar cuentan como gastadas todas las suyas. Al borrar una conversación se
+  conservan sus identificadores (`H(clave)`), sellados y sin decir de quién eran, hasta que caducan (como mucho 90 días).
 
 ## 3. Tarjeta
 
@@ -94,13 +97,14 @@ Cualquier fallo descarta el archivo, sin responder y sin mostrar el contenido. E
 
 1. Abrir el exterior con la clave de identidad y buscar la clave de recepción. Si no está, distinguir en el aviso
    **local** «ya abierto» (se recuerda su identificador hasta que caduque) de «clave desconocida». Si es exactamente el
-   mismo mensaje ya abierto, el otro no recibió el acuse: se deja preparado de nuevo.
+   mismo mensaje ya abierto, el otro no recibió el acuse: se deja preparado de nuevo. Si es otro mensaje para una clave
+   ya usada, se dice que es distinto y que no se puede abrir: el otro repitió la clave (§ 9).
 2. Abrir el interior y verificar su firma.
 3. El firmante es el contacto para el que se creó esa clave, no está revocado y coincide con la huella del
    remitente. La huella del destinatario es la propia. La clave usada es la misma en las dos capas.
 4. No ha caducado. No se rechaza por estar fechado en el futuro, porque un equipo sin red puede tener mal el reloj; se avisa.
-5. El contador no se ha visto en esa serie. Se recuerdan las 4 últimas series. Se admiten huecos y desorden, y se avisa de los que falten.
-6. El cuerpo ocupa exactamente lo declarado y el relleno son ceros.
+5. El contador no se ha visto en esa serie. Se recuerdan las 4 últimas series. Se admiten huecos y desorden, y se avisa de los que falten, también al recibir un acuse o un cierre.
+6. El cuerpo ocupa exactamente lo declarado y el relleno son ceros. El contenido de un aviso es UTF-8.
 
 Después, en **una sola escritura**: guardar el mensaje sellado como «sin cerrar», borrar la clave privada, anotar el
 contador, añadir las claves nuevas y preparar el acuse. Solo entonces se muestra. Al cerrarlo se borra, salvo que
@@ -115,7 +119,7 @@ verificado», no «leído». No produce otro acuse.
 |---|---|
 | Iniciada | Se envía o se recibe el primer mensaje |
 | Establecida | Se recibe del otro un acuse, o un mensaje cifrado con una clave que se le envió en la conversación |
-| Cerrada | Una de las partes la cierra, o se revoca una identidad. No se reabre: se empieza otra |
+| Cerrada | Una de las partes la cierra, o se revoca una identidad. No se reabre: se empieza otra. Lo que siguiera en camino ya no se podrá abrir: se avisa a quien cierra de cuántos mensajes suyos no están confirmados, y al otro de cuántos le faltan |
 
 Si el contacto **renueva** su identidad, los mensajes de la nueva se aceptan solo después de importar el cambio firmado
 ([ADR-0018](../adr/0018-huella-en-palabras-y-cambio-de-identidad.md)), y con una tarjeta nueva.
@@ -160,7 +164,11 @@ Límites:
 * Quien robe el almacén abierto puede leer lo que siga llegando a las claves que hubiera en él, hasta que se gasten o caduquen.
 * Un SSD o un USB puede conservar datos borrados, sellados con la clave del almacén.
 * Si se restaura un almacén antiguo copiando la carpeta, reaparecen claves gastadas: un mensaje viejo se podría abrir otra
-  vez. La restauración normal no las incluye.
+  vez. Además, ese equipo volvería a cifrar con claves que el otro ya borró: esos mensajes **se pierden**, y el otro solo
+  ve que la clave ya se había usado. La restauración normal no las incluye. Tras copiar una carpeta a mano, borra las
+  conversaciones y empieza con tarjetas nuevas.
+* Una tarjeta emitida antes de cerrar o borrar la conversación, y que nunca se llegó a importar, no se reconoce como antigua: sus
+  mensajes no se podrían abrir. Usa siempre la última.
 * La firma permite al destinatario demostrar ante otros quién escribió el mensaje.
 * En un grupo, el remitente puede mentir en la lista o enviar textos distintos: solo se descubre comparando el código.
   Los archivos creados a la vez y de tamaño parecido sugieren un grupo.

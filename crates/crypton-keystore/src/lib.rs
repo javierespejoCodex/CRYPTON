@@ -41,6 +41,7 @@ use crypton_types::words::WORDS;
 use crypton_types::{
     credential_check, Argon2Params, Credential, Error, Fingerprint, Profile, Result, Role, Secret,
 };
+use messages::MessageStore;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -69,6 +70,9 @@ const ACCOUNT_CHECK_AAD: &[u8] = b"CRYPTON/v1/keystore/account-check";
 const KEY_FILE_INFO: &[u8] = b"CRYPTON/v1/account-key/key-file";
 
 pub const KEY_FILE_FORMAT: &str = "crypton-keyfile/v1";
+/// Turno para probar una credencial. No es el de escribir: derivar la clave
+/// tarda, y no debe frenar a los demás.
+const ATTEMPT_LOCK_FILE: &str = "intentos.lock";
 /// Valor de `Account::factor` cuando la cuenta exige archivo de clave.
 const FACTOR_KEY_FILE: &str = "keyfile";
 
@@ -447,6 +451,17 @@ struct KeystoreFileV0 {
     identities: Vec<StoredIdentity>,
 }
 
+fn v0_account(kdf: KdfRecord, check: SealedBlob) -> Account {
+    Account {
+        name: DEFAULT_ADMIN_ACCOUNT.into(),
+        role: Role::Admin,
+        created_unix: 0,
+        kdf,
+        master: SlotMaster::Direct { check },
+        factor: None,
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 enum AnyKeystore {
@@ -455,6 +470,14 @@ enum AnyKeystore {
 }
 
 impl AnyKeystore {
+    /// Solo las cuentas, sin comprobar el resto.
+    fn accounts(self) -> Vec<Account> {
+        match self {
+            AnyKeystore::V1(f) => f.accounts,
+            AnyKeystore::V0(v0) => vec![v0_account(v0.kdf, v0.check)],
+        }
+    }
+
     fn into_current(self) -> Result<KeystoreFile> {
         let file = match self {
             AnyKeystore::V1(f) => f,
@@ -468,14 +491,7 @@ impl AnyKeystore {
                 KeystoreFile {
                     format: KEYSTORE_FORMAT.into(),
                     profile: v0.profile,
-                    accounts: vec![Account {
-                        name: DEFAULT_ADMIN_ACCOUNT.into(),
-                        role: Role::Admin,
-                        created_unix: 0,
-                        kdf: v0.kdf,
-                        master: SlotMaster::Direct { check: v0.check },
-                        factor: None,
-                    }],
+                    accounts: vec![v0_account(v0.kdf, v0.check)],
                     identities: v0.identities,
                     revocation: RevocationPolicy::default(),
                 }
@@ -490,6 +506,41 @@ impl AnyKeystore {
 struct ContactsFile {
     format: String,
     contacts: Vec<Contact>,
+    /// Revocadas que no están entre los contactos: ni al importarlas (de nuevo)
+    /// pueden quedar activas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    revoked: Vec<KnownRevoked>,
+}
+
+/// Identidad revocada de la que no se guarda el documento.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct KnownRevoked {
+    fingerprint: String,
+    trust: TrustState,
+}
+
+impl ContactsFile {
+    fn known_revoked(&self, fp: &Fingerprint) -> bool {
+        let hex = fp.to_hex();
+        self.revoked.iter().any(|r| r.fingerprint == hex)
+    }
+
+    fn remember_revoked(&mut self, fp: &Fingerprint, trust: TrustState) {
+        let hex = fp.to_hex();
+        match self.revoked.iter_mut().find(|r| r.fingerprint == hex) {
+            Some(r) => {
+                if let TrustState::Revoked { reason, .. } = trust {
+                    if r.trust.is_worsened_by(reason) {
+                        r.trust = trust;
+                    }
+                }
+            }
+            None => self.revoked.push(KnownRevoked {
+                fingerprint: hex,
+                trust,
+            }),
+        }
+    }
 }
 
 impl Default for ContactsFile {
@@ -497,6 +548,7 @@ impl Default for ContactsFile {
         Self {
             format: CONTACTS_FORMAT.into(),
             contacts: vec![],
+            revoked: vec![],
         }
     }
 }
@@ -717,6 +769,20 @@ fn build_account(
 ) -> Result<Account> {
     validate_account_name(name)?;
     check_credential_policy(credential)?;
+    wrap_account(name, role, credential, params, master, now, factor)
+}
+
+/// Como [`build_account`], para una credencial que ya se usaba: no se le exige la
+/// política de las nuevas.
+fn wrap_account(
+    name: &str,
+    role: Role,
+    credential: &Credential,
+    params: Argon2Params,
+    master: Option<&Unlocked>,
+    now: u64,
+    factor: Option<&KeyFile>,
+) -> Result<Account> {
     let (kdf, salt) = new_kdf(params)?;
     let key = account_key(credential, &salt, &params, factor)?;
     let master = if role.has_key_access() {
@@ -997,9 +1063,23 @@ impl Keystore {
     /// contactos: ver `import_revocation_list`.
     fn commit(&mut self, contacts: Option<ContactsFile>, file: Option<KeystoreFile>) -> Result<()> {
         let _turn = WriteLock::acquire(&self.home)?;
+        self.commit_in_turn(contacts, file)
+    }
+
+    fn check_unchanged(&self) -> Result<()> {
         if read_disk(&self.home)?.1.hashes != self.seen.hashes {
             return Err(Error::ChangedElsewhere);
         }
+        Ok(())
+    }
+
+    /// `commit` para quien ya tiene el turno.
+    fn commit_in_turn(
+        &mut self,
+        contacts: Option<ContactsFile>,
+        file: Option<KeystoreFile>,
+    ) -> Result<()> {
+        self.check_unchanged()?;
         if let Some(c) = contacts {
             write_json_atomic(&self.home.join(CONTACTS_FILE), &c)?;
             self.contacts = c;
@@ -1112,7 +1192,91 @@ impl Keystore {
         self.commit_file(file)
     }
 
-    /// Elimina una cuenta. Nunca deja el almacén sin administrador.
+    /// Cambia la clave del almacén por otra al azar y vuelve a sellar con ella las
+    /// identidades y las conversaciones. Sin esto, quien tuviera una credencial
+    /// antigua y una copia antigua de `keystore.json` sacaría de ahí la clave, y
+    /// con ella abriría también lo creado después.
+    ///
+    /// `access` es de la cuenta que lo pide y `credential`, la que tiene ahora. Si
+    /// otra cuenta comparte la clave no se puede: haría falta su credencial.
+    /// Después, `access` ya no abre nada.
+    pub fn renew_master(
+        &mut self,
+        access: &Access,
+        credential: &Credential,
+        label_of: LabelOf<'_>,
+    ) -> Result<Renewal> {
+        let Some(old) = access.keys.as_ref() else {
+            return Ok(Renewal::NotNeeded);
+        };
+        let others = self
+            .file
+            .accounts
+            .iter()
+            .any(|a| a.role.has_key_access() && !a.name.eq_ignore_ascii_case(&access.account));
+        if others {
+            return Ok(Renewal::Shared);
+        }
+        let idx = self.file.account_index(&access.account)?;
+        let new = Unlocked {
+            kek: Secret::new(rng::random_array::<32>()?),
+        };
+        let mut file = self.file.clone();
+        let a = &self.file.accounts[idx];
+        let factor =
+            if a.requires_key_file() {
+                Some(self.key_file.as_ref().ok_or_else(|| {
+                    Error::Policy("falta el archivo de clave de la cuenta".into())
+                })?)
+            } else {
+                None
+            };
+        file.accounts[idx] = wrap_account(
+            &a.name,
+            a.role,
+            credential,
+            a.kdf.params,
+            Some(&new),
+            a.created_unix,
+            factor,
+        )?;
+        for id in &mut file.identities {
+            let aad = identity_aad(&id.document.fingerprint()?);
+            if let Custody::Sealed(blob) = &mut id.custody {
+                let keys = unseal(old.kek.expose(), &aad, blob).map_err(corrupt_sealed)?;
+                *blob = seal(new.kek.expose(), &aad, keys.expose())?;
+            }
+        }
+
+        let _turn = WriteLock::acquire(&self.home)?;
+        self.check_unchanged()?;
+        let from = self.message_store(old)?;
+        from.finish_renewal()?;
+        let to = MessageStore::new(&self.home, &new, accounts_tag(&file.accounts)?);
+        // Lo que manda es `keystore.json`: hasta que se escribe vale todo lo
+        // anterior; después, lo nuevo, aunque quede por colocar en su sitio. Si
+        // algo lo interrumpe, se termina o se descarta la próxima vez que se use.
+        from.stage_renewal(&to, label_of)?;
+        self.commit_in_turn(None, Some(file))?;
+        let _ = to.finish_renewal();
+        Ok(Renewal::Renewed)
+    }
+
+    fn message_store(&self, unlocked: &Unlocked) -> Result<MessageStore> {
+        Ok(MessageStore::new(
+            &self.home,
+            unlocked,
+            accounts_tag(&self.file.accounts)?,
+        ))
+    }
+
+    /// Espera su turno para probar una credencial.
+    pub fn attempt_turn(&self) -> Result<WriteLock> {
+        WriteLock::acquire_named(&self.home, ATTEMPT_LOCK_FILE)
+    }
+
+    /// Elimina una cuenta. Nunca deja el almacén sin administrador. Quien la usaba
+    /// pudo quedarse con la clave del almacén: ver [`Keystore::renew_master`].
     pub fn remove_account(&mut self, name: &str) -> Result<Account> {
         let idx = self.file.account_index(name)?;
         let mut file = self.file.clone();
@@ -1136,8 +1300,8 @@ impl Keystore {
 
     /// Cambia la credencial de la cuenta autenticada en `access` (RF-16):
     /// sal nueva y los parámetros indicados (permite recalibrar Argon2id,
-    /// D-09). Vuelve a envolver la KEK del almacén; las claves privadas no se
-    /// tocan. La escritura es atómica. Las copias de seguridad hechas antes
+    /// D-09). Vuelve a envolver la KEK del almacén, que no cambia: para eso
+    /// está [`Keystore::renew_master`]. La escritura es atómica. Las copias de seguridad hechas antes
     /// siguen abriéndose con la credencial antigua.
     pub fn change_credential(
         &mut self,
@@ -1513,6 +1677,9 @@ impl Keystore {
                 Error::IdentityRevoked(fp.display_short())
             });
         }
+        if self.contacts.known_revoked(&fp) {
+            return Err(Error::IdentityRevoked(fp.display_short()));
+        }
         let mut contacts = self.contacts.clone();
         contacts.contacts.push(Contact {
             document,
@@ -1577,6 +1744,9 @@ impl Keystore {
         let new = change
             .verify(&self.contacts.contacts[i].document.verify()?)?
             .fingerprint();
+        if self.contacts.known_revoked(&new) {
+            return Err(Error::IdentityRevoked(new.display_short()));
+        }
         let mut contacts = self.contacts.clone();
         let c = &mut contacts.contacts[i];
         if c.trust.is_active() {
@@ -1622,7 +1792,10 @@ impl Keystore {
             ));
         }
         let mut contacts = self.contacts.clone();
-        contacts.contacts.remove(i);
+        let gone = contacts.contacts.remove(i);
+        if !gone.trust.is_active() {
+            contacts.remember_revoked(fp, gone.trust);
+        }
         self.commit_contacts(contacts)
     }
 
@@ -1647,6 +1820,7 @@ impl Keystore {
         let mut contacts = self.contacts.clone();
         let c = &mut contacts.contacts[i];
         c.trust.revoke(reason, now, fp)?;
+        c.revocation = None;
         c.revoked_by = Some(RevokedBy::Admin {
             account: admin_account.to_owned(),
         });
@@ -1654,13 +1828,18 @@ impl Keystore {
     }
 
     /// Aplica un registro de revocación recibido. Verifica la firma con la
-    /// clave de la identidad revocada. Idempotente si ya estaba revocada.
+    /// clave de la identidad revocada. Idempotente si ya estaba revocada, salvo
+    /// que constara como sustituida y ahora se sepa que está comprometida: deja
+    /// de valer también la sucesora que firmó.
     pub fn apply_revocation(&mut self, record: RevocationRecord) -> Result<Fingerprint> {
         let fp = record.fingerprint()?;
         if let Some(i) = self.find_contact(&fp) {
             let public = self.contacts.contacts[i].document.verify()?;
             record.verify(&public)?;
-            if self.contacts.contacts[i].trust.is_active() {
+            if self.contacts.contacts[i]
+                .trust
+                .is_worsened_by(record.reason)
+            {
                 let mut contacts = self.contacts.clone();
                 let c = &mut contacts.contacts[i];
                 c.trust.revoke(record.reason, record.revoked_at_unix, &fp)?;
@@ -1806,21 +1985,27 @@ impl Keystore {
             .file
             .identities
             .iter()
-            .map(|i| (&i.document, i.trust))
+            .map(|i| (i.document.fingerprint(), i.trust))
             .chain(
                 self.contacts
                     .contacts
                     .iter()
-                    .map(|c| (&c.document, c.trust)),
+                    .map(|c| (c.document.fingerprint(), c.trust)),
+            )
+            .chain(
+                self.contacts
+                    .revoked
+                    .iter()
+                    .map(|r| (Fingerprint::from_hex(&r.fingerprint), r.trust)),
             );
         let mut entries = Vec::new();
-        for (doc, trust) in revoked {
+        for (fp, trust) in revoked {
             if let TrustState::Revoked {
                 reason: reason @ (RevocationReason::Compromised | RevocationReason::Retired),
                 revoked_at_unix,
             } = trust
             {
-                let fp = doc.fingerprint()?;
+                let fp = fp?;
                 if &fp != issuer {
                     entries.push(RevocationListEntry::new(&fp, reason, revoked_at_unix));
                 }
@@ -1904,31 +2089,37 @@ impl Keystore {
         let mut newly_revoked = Vec::new();
         let mut unknown_entries = 0;
         for (fp, reason, at) in entries {
-            let slot = if let Some(i) = file
-                .identities
-                .iter()
-                .position(|x| x.document.fingerprint().ok() == Some(fp))
-            {
-                let x = &mut file.identities[i];
-                Some((&mut x.trust, &mut x.revoked_by))
-            } else {
-                contacts
-                    .contacts
-                    .iter()
-                    .position(|x| x.document.fingerprint().ok() == Some(fp))
-                    .map(|i| {
-                        let c = &mut contacts.contacts[i];
-                        (&mut c.trust, &mut c.revoked_by)
-                    })
-            };
-            match slot {
-                Some((trust, revoked_by)) if trust.is_active() => {
-                    trust.revoke(reason, at, &fp)?;
-                    *revoked_by = Some(by.clone());
-                    newly_revoked.push(fp);
+            let is = |d: &IdentityDocument| d.fingerprint().ok() == Some(fp);
+            let revoked = if let Some(x) = file.identities.iter_mut().find(|x| is(&x.document)) {
+                // De una propia sustituida se conserva la capacidad de descifrar.
+                let new = x.trust.is_active();
+                if new {
+                    x.trust.revoke(reason, at, &fp)?;
+                    x.revoked_by = Some(by.clone());
                 }
-                Some(_) => {}
-                None => unknown_entries += 1,
+                new
+            } else if let Some(c) = contacts.contacts.iter_mut().find(|c| is(&c.document)) {
+                let new = c.trust.is_worsened_by(reason);
+                if new {
+                    c.trust.revoke(reason, at, &fp)?;
+                    // Si nombraba a una sucesora, ya no la avala.
+                    c.revocation = None;
+                    c.revoked_by = Some(by.clone());
+                }
+                new
+            } else {
+                contacts.remember_revoked(
+                    &fp,
+                    TrustState::Revoked {
+                        reason,
+                        revoked_at_unix: at,
+                    },
+                );
+                unknown_entries += 1;
+                false
+            };
+            if revoked {
+                newly_revoked.push(fp);
             }
         }
         let auth = &mut file.revocation.authorities[a];
@@ -2078,6 +2269,31 @@ impl Keystore {
         ks.save_new()?;
         Ok(ks)
     }
+}
+
+/// Resultado de [`Keystore::renew_master`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renewal {
+    Renewed,
+    /// Otras cuentas usan la misma clave.
+    Shared,
+    /// La cuenta no tiene acceso a la clave.
+    NotNeeded,
+}
+
+/// Con qué etiqueta se guardó un registro de `mensajes/`, según su contenido.
+pub type LabelOf<'a> = &'a dyn Fn(&[u8]) -> Option<Vec<u8>>;
+
+/// Identifica las cuentas y, con ellas, la clave del almacén que envuelven.
+fn accounts_tag(accounts: &[Account]) -> Result<[u8; 32]> {
+    let json = serde_json::to_vec(accounts).map_err(|e| Error::Corrupt(e.to_string()))?;
+    Ok(hash::sha256(&json))
+}
+
+/// Las cuentas que hay ahora en disco.
+fn disk_accounts_tag(home: &Path) -> Result<[u8; 32]> {
+    let any: AnyKeystore = read_json(&home.join(KEYSTORE_FILE))?;
+    accounts_tag(&any.accounts())
 }
 
 /// Resumen de una copia de seguridad comprobada.

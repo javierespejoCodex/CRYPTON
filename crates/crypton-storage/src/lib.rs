@@ -214,11 +214,16 @@ pub const LOCK_FILE: &str = "almacen.lock";
 impl WriteLock {
     /// Espera su turno. Cada escritura dura milisegundos.
     pub fn acquire(dir: &Path) -> Result<Self> {
+        Self::acquire_named(dir, LOCK_FILE)
+    }
+
+    /// Otro turno, independiente del de escribir.
+    pub fn acquire_named(dir: &Path, name: &str) -> Result<Self> {
         let f = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(dir.join(LOCK_FILE))?;
+            .open(dir.join(name))?;
         match f.lock() {
             Ok(()) => Ok(Self(f)),
             // Sistema de archivos sin bloqueos: queda la comprobación de que

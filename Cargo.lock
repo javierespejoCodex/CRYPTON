@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-api"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-core",
  "crypton-guardian",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-assistant-bench"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-guardian",
  "crypton-sandbox",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-auth"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-hardening",
  "crypton-keystore",
@@ -1003,7 +1003,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-bench"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-api",
  "crypton-crypto",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-cli"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "clap",
  "crypton-api",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-core"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-auth",
  "crypton-crypto",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-crypto"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-desktop"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "arboard",
  "crypton-api",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-format"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-crypto",
  "crypton-types",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-guardian"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-types",
  "crypton-update",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-hardening"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "rustix 1.1.6",
  "tempfile",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-identity"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-crypto",
  "crypton-types",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-keystore"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-crypto",
  "crypton-hardening",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-platform"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-hardening",
  "crypton-types",
@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-protocol"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-crypto",
  "crypton-format",
@@ -1169,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-release"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "clap",
  "crypton-platform",
@@ -1180,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-sandbox"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "close_fds",
  "crypton-guardian",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-storage"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-platform",
  "crypton-types",
@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-testkit"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-crypto",
  "crypton-identity",
@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-types"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "hex",
  "serde",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "crypton-update"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "crypton-crypto",
  "crypton-platform",

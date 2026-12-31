@@ -11,7 +11,7 @@ use proptest::prelude::*;
 fn accepted(o: Outcome) -> Received {
     match o {
         Outcome::New(r) => r,
-        Outcome::Duplicate { .. } => panic!("no era nuevo"),
+        o => panic!("no era nuevo: {o:?}"),
     }
 }
 
@@ -552,6 +552,7 @@ proptest! {
                             prop_assert!(acked[to] <= opened[1 - to]);
                         }
                         Outcome::Duplicate { .. } => prop_assert!(*times > 0, "se perdió"),
+                        Outcome::Reused => prop_assert!(false, "clave repetida"),
                     }
                     *times += 1;
                 }
@@ -595,6 +596,36 @@ fn a_spent_card_does_not_reopen_a_conversation() {
     for _ in 1..TARGET_KEYS {
         send(&mut cb, &b, &a, Content::text("x"), NOW).unwrap();
     }
+    send(&mut cb, &b, &a, Content::Close, NOW).unwrap();
+    assert_eq!(cb.import_card(&card, &a.public, NOW), Ok(0));
+    assert_eq!(cb.state(), State::Closed);
+}
+
+/// Ni las que quedaban sin usar (el otro ya las borró), ni las gastadas aunque el
+/// reloj saltara más allá de su caducidad y se corrigiera después.
+#[test]
+fn old_cards_never_bring_back_dead_keys() {
+    let (a, b) = (Person::new("Ana"), Person::new("Blas"));
+    let (mut ca, mut cb) = (a.channel(&b), b.channel(&a));
+    let card = ca.issue_card(&a.keys, NOW).unwrap();
+    cb.import_card(&card, &a.public, NOW).unwrap();
+    let file = send(&mut cb, &b, &a, Content::text("uno"), NOW).unwrap();
+    accepted(receive(&mut ca, &a, &file, NOW).unwrap());
+    let mut jumped = cb.clone();
+    jumped.purge(NOW + MAX_VALIDITY_SECS + 86_400);
+    assert_eq!(
+        jumped.import_card(&card, &a.public, NOW),
+        Ok(TARGET_KEYS - 1)
+    );
+
+    // Borrada la conversación, solo quedan las gastadas.
+    let mut again = b.channel(&a);
+    again.forbid_keys(cb.spent_keys());
+    assert_eq!(
+        again.import_card(&card, &a.public, NOW),
+        Ok(TARGET_KEYS - 1)
+    );
+
     send(&mut cb, &b, &a, Content::Close, NOW).unwrap();
     assert_eq!(cb.import_card(&card, &a.public, NOW), Ok(0));
     assert_eq!(cb.state(), State::Closed);

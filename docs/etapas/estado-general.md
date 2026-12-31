@@ -1,6 +1,6 @@
 # Estado general del proyecto frente a la memoria técnica
 
-Fecha: 2026-12-30 (actualizado con las decisiones del autor). Versión entregable: **1.4.1**. Referencia: memoria técnica
+Fecha: 2026-12-31 (actualizado con las decisiones del autor). Versión entregable: **1.5.0**. Referencia: memoria técnica
 BITCRAFT-CRYPTON-MT-001 v2.0 (cap. 1 «Objetivos generales», cap. 14 «Plan maestro», cap. 15
 «Criterios de aceptación» y cap. 17 «Qué se considera éxito de la fase inicial»).
 
@@ -19,7 +19,7 @@ decisión o revisión) · **No iniciado**.
 | 6 | Diagnóstico y recuperación sin dar a la IA control sobre secretos | **Cumplido** ([etapa-4.md](etapa-4.md)) | Diagnóstico sin desellar claves; Guardian con recomendaciones por reglas fijas; reparación firmada del software; copias comprobables y restaurables desde la interfaz | Nada más en esta etapa: el asistente de IA se midió y no mejora a las reglas ([informe](../measurements/2026-12-23-asistente.md)) |
 | 7 | USB criptográfico y terminal autónomo reparables y robustos | **No iniciado** | El medio portable software es el precursor | Etapas 5–7, tras la puerta G4 |
 | 8 | Documentar decisiones, amenazas, pruebas y límites | **Cumplido** (con decisiones abiertas) | 26 ADR, modelo formal de los mensajes, modelo de amenazas, especificaciones CRP y del medio, guía de usuario, especificación de interfaz, mediciones, estado de la etapa 2 | Cerrar los ADR en «propuesta» (0003 y 0005) y declarar estable el 0016 |
-| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 461 pruebas, vectores, *fuzzing* ([calidad de las pruebas](../measurements/2026-12-23-cobertura-y-fuzzing.md)); CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
+| 9 | Prácticas profesionales: módulos, pruebas, CI, control de versiones | **Cumplido** | *Workspace* modular; 477 pruebas, vectores, *fuzzing* ([calidad de las pruebas](../measurements/2026-12-23-cobertura-y-fuzzing.md)); CI con formato, *clippy*, pruebas en tres plataformas, política de dependencias, *fuzzing* y mediciones; Git y GitHub | — |
 
 ## 2. Etapas del plan maestro
 
@@ -32,7 +32,7 @@ decisión o revisión) · **No iniciado**.
 | 4 | CRYPTON Guardian | **Terminada; cierre provisional** ([etapa-4.md](etapa-4.md)). Diagnóstico por reglas, vigilancia, motor de políticas y reparación firmada. El asistente de IA se midió y se descartó. Falta la revisión externa |
 | 5–8 | Hardware y validación | **No iniciadas.** Solo después de la puerta G4 («nada de hardware» hasta cerrar la etapa 1) |
 
-**Dónde estamos:** al final de la etapa 4, la última sin hardware. La versión entregable es la 1.4.1, que incluye lo
+**Dónde estamos:** al final de la etapa 4, la última sin hardware. La versión entregable es la 1.5.0, que incluye lo
 añadido en las etapas 3 y 4. Lo siguiente es la **revisión externa** ([guía](../revision/guia-revisor.md)). La puerta G4
 no se puede cruzar todavía.
 

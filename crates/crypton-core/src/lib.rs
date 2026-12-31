@@ -20,7 +20,7 @@ use crypton_format::{
 use crypton_identity::{
     fingerprint_of, IdentityDocument, KeyToken, PrivateIdentity, RevocationList, RevocationRecord,
 };
-use crypton_keystore::{Access, Keystore, ReceivedIdentity, Unlocked};
+use crypton_keystore::{Access, Keystore, ReceivedIdentity, Renewal, Unlocked};
 use crypton_storage::{AtomicOutput, BulkWriter, EventLog, Outcome};
 use serde::{Deserialize, Serialize};
 
@@ -232,6 +232,15 @@ pub struct RevocationListReport {
     pub sequence: u64,
     pub newly_revoked: Vec<IdentitySummary>,
     pub unknown_entries: usize,
+}
+
+/// Revocación aplicada.
+#[derive(Debug, Clone)]
+pub struct RevocationApplied {
+    pub identity: IdentitySummary,
+    /// La identidad nueva que había anunciado: la firma que la avalaba pudo ser
+    /// de quien robó la clave. Sigue activa, pero hay que comprobar su huella.
+    pub distrusted: Option<IdentitySummary>,
 }
 
 /// Estado de la carpeta de datos `home` y de su registro. No abre el almacén.
@@ -739,7 +748,7 @@ impl Crypton {
         &mut self,
         credential: &Credential,
         new: Option<KeyFile>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let access = self.authorize(credential, Operation::ChangeOwnCredential)?;
         let enabling = new.is_some();
         let event = if enabling {
@@ -758,11 +767,36 @@ impl Crypton {
                     Some(&format!("account={}", access.account)),
                 );
                 self.note_credential_change();
-                Ok(())
+                Ok(self.renew_master(&access, credential))
             }
             Err(e) => {
                 self.event(event, Outcome::Failed, None);
                 Err(e)
+            }
+        }
+    }
+
+    /// Renueva la clave del almacén. Si no se puede, devuelve por qué: lo que se
+    /// pidió ya está hecho, pero protege menos.
+    fn renew_master(&mut self, access: &Access, credential: &Credential) -> Option<String> {
+        let r = self
+            .keystore
+            .renew_master(access, credential, &messages::label_of);
+        match r {
+            Ok(Renewal::NotNeeded) => None,
+            Ok(Renewal::Renewed) => {
+                self.event("master.renew", Outcome::Ok, None);
+                None
+            }
+            Ok(Renewal::Shared) => Some(
+                "otras cuentas usan la misma clave del almacén y no se ha podido renovar: quien tenga una credencial anterior y una copia antigua podría abrir también lo nuevo. Se renueva sola al eliminar las demás cuentas"
+                    .into(),
+            ),
+            Err(e) => {
+                self.event("master.renew", Outcome::Failed, None);
+                Some(format!(
+                    "no se ha podido renovar la clave del almacén ({e}): vuelve a cambiar la credencial"
+                ))
             }
         }
     }
@@ -887,14 +921,16 @@ impl Crypton {
         }
     }
 
-    /// Elimina una cuenta. Solo un administrador; nunca el último.
+    /// Elimina una cuenta. Solo un administrador; nunca el último. Si la cuenta
+    /// tenía acceso a las claves, renueva la del almacén; devuelve un aviso si no
+    /// se pudo.
     pub fn remove_account(
         &mut self,
         credential: &Credential,
         name: &str,
-    ) -> Result<AccountSummary> {
+    ) -> Result<(AccountSummary, Option<String>)> {
         let summary = self.account_summary(name)?;
-        self.authorize(credential, Operation::ManageAccounts)?;
+        let access = self.authorize(credential, Operation::ManageAccounts)?;
         self.keystore.remove_account(name)?;
         self.event(
             "account.remove",
@@ -908,7 +944,12 @@ impl Crypton {
         {
             self.account = None;
         }
-        Ok(summary)
+        let warning = summary
+            .role
+            .has_key_access()
+            .then(|| self.renew_master(&access, credential))
+            .flatten();
+        Ok((summary, warning))
     }
 
     /// Desbloquea una cuenta bloqueada por intentos fallidos (transición
@@ -1312,7 +1353,7 @@ impl Crypton {
     ///
     /// No exige autenticación: solo puede quitar confianza y su firma se
     /// comprueba con la clave de la identidad revocada (ADR-0013).
-    pub fn import_revocation(&mut self, record_json: &str) -> Result<IdentitySummary> {
+    pub fn import_revocation(&mut self, record_json: &str) -> Result<RevocationApplied> {
         if matches!(
             ReceivedIdentity::parse(record_json),
             Ok(ReceivedIdentity::Change(_))
@@ -1323,10 +1364,22 @@ impl Crypton {
         }
         let rec: RevocationRecord =
             crypton_storage::read_json_str(record_json, "registro de revocación")?;
+        // Si constaba como sustituida, a quién avaló.
+        let vouched = rec.fingerprint().ok().and_then(|fp| {
+            let ids = self.identities();
+            let next = ids.iter().find(|i| i.fingerprint == fp)?.successor?;
+            ids.into_iter()
+                .find(|i| i.fingerprint == next && i.trust.is_active())
+        });
         match self.keystore.apply_revocation(rec) {
             Ok(fp) => {
                 self.event("revocation.import", Outcome::Ok, Some(&fp.display_short()));
-                self.resolve(&fp.to_hex())
+                let identity = self.resolve(&fp.to_hex())?;
+                let distrusted = vouched.filter(|_| identity.successor.is_none());
+                Ok(RevocationApplied {
+                    identity,
+                    distrusted,
+                })
             }
             Err(e) => {
                 self.event("revocation.import", Outcome::Denied, None);
@@ -1890,9 +1943,14 @@ impl Crypton {
     // ---- ciclo de vida de claves (RF-16, CU-15) ------------------------
 
     /// Cambia la credencial de la cuenta en uso. Deriva una clave nueva con
-    /// los parámetros actuales del perfil y vuelve a envolver la clave
-    /// maestra; las claves privadas no cambian.
-    pub fn change_credential(&mut self, current: &Credential, new: &Credential) -> Result<()> {
+    /// los parámetros actuales del perfil y renueva la del almacén, para que la
+    /// credencial anterior no abra nada de lo que se guarde después. Las
+    /// identidades no cambian. Devuelve un aviso si la del almacén no se renovó.
+    pub fn change_credential(
+        &mut self,
+        current: &Credential,
+        new: &Credential,
+    ) -> Result<Option<String>> {
         if current.expose() == new.expose() {
             return Err(Error::Policy(
                 "la credencial nueva debe ser distinta de la actual".into(),
@@ -1904,7 +1962,7 @@ impl Crypton {
             Ok(_) => {
                 self.event("credential.change", Outcome::Ok, None);
                 self.note_credential_change();
-                Ok(())
+                Ok(self.renew_master(&access, new))
             }
             Err(e) => {
                 self.event("credential.change", Outcome::Failed, None);

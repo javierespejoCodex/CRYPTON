@@ -38,6 +38,9 @@ real un acuse puede cubrir varios mensajes, así que el resumen sí hace falta.
   fechas.
 * **Es una simplificación.** Cada contenedor es un cifrado para una clave más una firma. No incluye varias
   claves nuevas por mensaje, acuses de varios mensajes, contadores, caducidades, avisos ni cierres.
+* **No cubre el robo de claves entregadas dentro de un mensaje.** Solo se roban las privadas de un solo uso de una tarjeta.
+* **No cubre la vida del almacén:** borrar, cerrar y volver a empezar una conversación, o restaurar una carpeta antigua. Lo
+  comprueban las pruebas (`revision_1_4_1.rs`).
 * **No modela los grupos.** Cada copia es un mensaje entre dos, que sí está cubierto; la lista de miembros y el código común
   (§ 8 de la especificación) solo los comprueban las pruebas.
 * **Supone comprobada la huella.** Se parte de que cada uno tiene la identidad correcta del otro.
